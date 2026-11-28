@@ -19,7 +19,7 @@ jobs:
     name: analyze (${{ matrix.language }})
     # Fork and Dependabot PRs get a read-only token, so the SARIF upload would
     # fail with 403. They are scanned after the merge, on push to main.
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork && github.event.pull_request.user.login != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
