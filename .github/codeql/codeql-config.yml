@@ -4,4 +4,4 @@ name: haetae CodeQL config
 # (see third_party/ar/README.haetae.md). Findings there are the upstream
 # project's, not ours; they are tracked through govulncheck and Dependabot.
 paths-ignore:
-  - third_party
+  - third_party/**
