@@ -629,11 +629,11 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       await sample.waitFor({ state: "visible", timeout: 2000 });
       const html = await sample.evaluate((el) => el.innerHTML);
       const text = await sample.innerText();
-      assert.match(text, /<script>/);
-      assert.match(text, /<img /);
+      assert.match(text, /<script>/i);
+      assert.match(text, /<img /i);
       assert.equal(await sample.locator("script").count(), 0);
       assert.equal(await sample.locator("img").count(), 0);
-      assert.ok(!html.includes("<script>"), "raw script element in sample HTML");
+      assert.ok(!/<script\b/i.test(html), "raw script element in sample HTML");
       assert.ok(!/<img\b/i.test(html), "raw img element in sample HTML");
     });
     const xss = await page.evaluate(() => window.__xss);
