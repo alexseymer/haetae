@@ -1,0 +1,7 @@
+name: haetae CodeQL config
+
+# third_party/ holds vendored code that we only patch for known advisories
+# (see third_party/ar/README.haetae.md). Findings there are the upstream
+# project's, not ours; they are tracked through govulncheck and Dependabot.
+paths-ignore:
+  - third_party
