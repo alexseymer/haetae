@@ -48,7 +48,7 @@ The reply reads "The operator is unavailable (reason); rule alerts are active." 
 
 Open **Settings**, **Chat channels** and check that the channel is `enabled`. A channel that needs two settings, such as Slack, stays off if one is missing; the server log at start says `chat service started` with the list of channels. Check that your account is linked under **Linked accounts**, because alerts go only to linked accounts, and link codes last just ten minutes. Remember that only high and critical alerts are sent right away; the others wait for the briefing, and muted alerts are not sent at all.
 
-If a button gets "Action not allowed.", only a linked administrator can press it. If email does not arrive, check the mail settings and the server log. In Slack, linking needs `link CODE` as a direct message without a slash, and Signal needs your own `signal-cli`. Delivery errors appear in the server log as `chat delivery failed`, and delivery is tried up to eight times.
+If a button gets "Action not allowed.", only a linked administrator can press it. If email does not arrive, check the mail settings and the server log. In Slack, linking needs `link CODE` as a direct message without a slash, and Signal needs the optional Compose profile `signal` plus `HAETAE_SIGNAL_URL` (see [Signal](../guides/signal)). Delivery errors appear in the server log as `chat delivery failed`, and delivery is tried up to eight times.
 
 ## Memory is high
 

@@ -81,7 +81,11 @@ func buildChatChannels(publicURL string) (channels []chat.Channel, attach func(*
 		}))
 	}
 	if u := os.Getenv("HAETAE_SIGNAL_URL"); u != "" {
-		sig = &signal.Channel{URL: u, Client: chat.NewHTTPClient(0)}
+		sig = &signal.Channel{
+			URL:     u,
+			Account: os.Getenv("HAETAE_SIGNAL_ACCOUNT"),
+			Client:  chat.NewHTTPClient(0),
+		}
 		channels = append(channels, sig)
 	}
 

@@ -43,7 +43,7 @@ These narrowings apply to the numbers above. None of them is hidden in a test.
 
 Tracked for after 0.8.0 (issue #13 and below):
 
-- The Signal bridge expects a signal-cli REST endpoint that the stack does not ship.
+- Signal ships as an optional Compose profile `signal`; the bridge is covered by a JSON-RPC contract test against a stub. A live run against a real Signal account is still outstanding (needs a maintainer number).
 - The vulnerability matcher reports a distro it cannot recognise without an explicit "unsupported" state; the `scanned` map of the image-update loop is never pruned.
 - `ai_actions` has no `approved_by` (the pressing account is only linked through the inbound chat message).
 - Reasons for a provider timeout read "provider unreachable".

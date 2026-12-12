@@ -35,7 +35,7 @@ export const DOC_LINKS: Array<{ doc: DocName; label: string; blurb: string }> = 
   { doc: "install", label: "Install", blurb: "Run the server and get a first login." },
   { doc: "enroll", label: "Enroll a host", blurb: "Connect a server with one command." },
   { doc: "deploy", label: "Deploy apps", blurb: "Git or compose file, domains, rollback." },
-  { doc: "chat", label: "Chat and alerts", blurb: "Telegram, Slack, email, Signal, the daily briefing." },
+  { doc: "chat", label: "Chat and alerts", blurb: "Telegram, Slack, email, optional Signal, the daily briefing." },
   { doc: "ai-operator", label: "AI operator", blurb: "What it does, autonomy levels, the daily cap." },
   { doc: "security", label: "Security scanning", blurb: "Vulnerabilities, misconfigurations, image updates." },
   { doc: "troubleshooting", label: "Troubleshooting", blurb: "When something does not work." },

@@ -24,7 +24,7 @@ const OVERVIEW: Array<{ title: string; text: string; link?: ReactNode }> = [
   },
   {
     title: "Chat",
-    text: "Haetae reports in chat: incident messages, a short daily briefing, and answers to your questions. Web chat is always on; Telegram, Slack, email and Signal can be linked in Settings.",
+    text: "Haetae reports in chat: incident messages, a short daily briefing, and answers to your questions. Web chat is always on; Telegram, Slack and email can be linked in Settings. Signal needs the optional signal-cli Compose profile first.",
     link: <Link to="/chat">Go to Chat</Link>,
   },
   {

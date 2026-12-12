@@ -360,7 +360,7 @@ export function ChatPage() {
       {noChannel ? (
         <p className="muted" role="note">
           No chat channel is linked to your account yet, so incident messages only show up here.{" "}
-          <Link to="/settings?tab=chat">Link Telegram, Slack, email or Signal</Link> to get them
+          <Link to="/settings?tab=chat">Link Telegram, Slack or email</Link> (Signal needs the optional profile) to get them
           in your chat app too.
         </p>
       ) : null}

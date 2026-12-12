@@ -158,8 +158,9 @@ create_user_env() {
 # HAETAE_SMTP_USER=
 # HAETAE_SMTP_PASS=
 # HAETAE_SMTP_INSECURE=1 allows plain-text SMTP (testing only)
-# Chat: Signal (URL of your signal-cli REST add-on)
-# HAETAE_SIGNAL_URL=
+# Chat: Signal (optional compose profile "signal"; see docs/guides/signal.md)
+# HAETAE_SIGNAL_URL=http://signal:8080/api/v1/rpc
+# HAETAE_SIGNAL_ACCOUNT=+15551234567
 
 # AI provider (without these only rule-based alerts run)
 # HAETAE_AI_PROVIDER=
@@ -262,10 +263,29 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+  # Optional Signal add-on (JSON-RPC HTTP). Not started by default.
+  # Enable: docker compose --profile signal up -d
+  # Then set HAETAE_SIGNAL_URL=http://signal:8080/api/v1/rpc in haetae.env
+  # (and HAETAE_SIGNAL_ACCOUNT after you register or link a number). See docs/guides/signal.md.
+  signal:
+    profiles: ["signal"]
+    image: ghcr.io/asamk/signal-cli:0.14.11-native@sha256:39ce1b736bf745eb88251b95a086e0d548ad89cfec84792d02e7753becd7d065
+    command: ["daemon", "--http=0.0.0.0:8080"]
+    volumes:
+      - signal:/var/lib/signal-cli
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: "1.0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # No ports: reachable only on the Compose network as http://signal:8080
 
 volumes:
   db:
   data:
+  signal:
 COMPOSE
 
 ENV_FILE="$HAETAE_DIR/.env"
