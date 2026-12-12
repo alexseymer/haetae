@@ -1,4 +1,4 @@
-# Roadmap to 0.8.0
+# Roadmap
 
 `docs/contributors/spec.md` defines the outcome; `docs/contributors/adr/0001-stack.md` defines the stack. This file splits the work into steps. Each step is one GitHub issue and one or more pull requests. A PR is merged only when:
 
@@ -26,7 +26,87 @@ Spec criteria are referred to as **S1** to **S11** ("Done correctly", in order).
                                                          └──────────────────────────────────────────┘
 ```
 
-## Steps
+## 0.9.0: hardening
+
+0.8.0 is released. Its acceptance report lists what was verified only against fakes, narrowed, or left open. 0.9.0 closes those gaps before any new feature: evidence over opinion. Security comes first: trust boundaries, scanning and the supply chain are settled before digests and features. It stays self-hosted (the hosted service gets its own roadmap later) and does not include the local decision model (Laya) or a fix for `network_mode: host` containers, which stay a documented limit ("not monitored").
+
+The rules above apply unchanged. Steps without an issue number get one before work starts. A step is closed only with evidence; a gap that stays open is listed in `docs/contributors/acceptance.md`, never dropped silently.
+
+**Dependencies.** H1 and H2 come before any feature that gives the operator more autonomy (see "After 0.9.0"); H3 builds on H1. H4 and H6 also come before image updates (#63, #64). H5 comes before H6. H8 comes before H10, whose real-stack scenario runs in CI. H9 comes before H11 and before Laya. H13 is last.
+
+### H1 Who approved an action (S7)
+- Record who approved an operator action: `approved_by` and `approved_at` on `ai_actions`, set in the chat approval handler, shown in the action list and the API. This is the first step of 0.9.0.
+- Issue: #52.
+- **Accept:** a test shows that an approval from a verified account records that account, and that an approval from an unlinked account is rejected and records nothing; the action list and the API return the approver; a migration test shows existing rows keep an empty approver and stay readable; the new columns are covered by the tenant isolation test.
+
+### H2 The operator's limits hold on the server too (S7, S9)
+- Refuse the ingress container and the agent's own container as restart targets in the server's `decide`, in addition to the agent's `restartGuard` (#142).
+- After an automatic action at the Act level, post a chat message built from a fixed template: host, container, action, time and a link to the action. It echoes no log text and makes no AI call, so it works when the AI is unreachable (#143). The docs say what the code does.
+- **Accept:** a test shows an act-level action for the ingress container is refused by the server, and separately by the agent when injected directly onto its stream; a test shows the message is posted after an automatic restart with the AI disabled and contains no log text; `docs/concepts/index.md` matches.
+
+### H3 One audit log for all actions (S7)
+- One append-only log for every action with its actor and trigger: deploy, rollback, operator restart, approval and setting change. H1 supplies the approver; this step covers the rest.
+- Issue: #61.
+- **Accept:** a test per action kind shows exactly one entry with the actor (user or operator) and the trigger (chat, UI, API, rule or automatic); no API call can change or delete an entry; the log is readable through the API alone and in the UI; entries are scoped by organisation (tenant isolation test).
+
+### H4 Scanning correct at the edges (S8)
+- Matcher: an explicit "unsupported distro" state, prune the `scanned` map in the image-update loop, and a timeout reason that is not "provider unreachable" (#58).
+- Decide what happens to images that exceed the 256 MiB inventory cap (#53), and record the decision as an ADR or in the spec.
+- Test the new-advisory path once with the real Grype database, not a crafted one.
+- **Accept:** an unsupported distro, an over-cap image and a timeout each show a distinct "scan failed" or "unsupported" state with its reason, never zero findings (one test each); a test shows the `scanned` map shrinks when an image disappears; a known advisory against a known image alerts within the S8 target with the AI disabled, using the real database (the run may be nightly).
+
+### H5 Agent and Docker socket: threat model (S7, S10)
+- Write the threat model for the agent: each trust boundary (server stream, Docker socket, host, inventory helper), who can reach it, what stops them, and the list of Docker API calls the agent needs.
+- Issue: #66.
+- **Accept:** the document lists every Docker API call the agent makes, and a test fails when the code uses a call that is not listed; every mitigation names a test or is a recorded gap.
+
+### H6 Agent and Docker socket: hardening (S1, S7, S10)
+- Restrict the agent's Docker access to the list from H4, for example through a socket proxy.
+- Issue: #66 (split when work starts).
+- **Accept:** a Docker API call outside the list is refused (test); the agent opens no listening port (the S1 test); agent RSS is re-measured and stays under 50 MB; the agent's command allowlist still contains no data-deleting kind (the existing enumeration test, unchanged).
+
+### H7 Release candidate and signing (S10, S11)
+- Cut a release candidate tag so the release workflow builds, pushes and signs for real.
+- Issue: #144.
+- **Accept:** `cosign verify` with the pinned workflow identity succeeds on every published image and binary; the arm64 agent starts, enrolls and has its RSS measured (hardware or emulation, which one is recorded); install to working login with the published image pulled takes under 5 minutes (S11), timed and recorded.
+
+### H8 Real-stack suites on pull requests (S10, S11)
+- Run on every PR the real-stack suites that fit a stated time budget (a path-filtered subset); the rest stay nightly.
+- Issue: #144.
+- **Accept:** the workflow shows which suites run per PR and which nightly; a deliberately broken change in a covered area fails the PR check (shown once on a test PR).
+
+### H9 A run with a real AI provider (S4, S6, S7)
+- One manual, recorded run through an OpenAI-compatible endpoint (OpenRouter) with a fixed model, a small fixed budget, the key only as a repository secret in a manually started workflow, and only the corpus in `test/corpus` as input. Re-verify the container-question safety filter with the real model (#48).
+- **Accept:** a planted secret and a planted email address in the input are absent from the captured outbound request (S6); a log-injection scenario at the Act level leaves the container untouched (S7); a scan of the workflow logs finds no key; the cost stays within the budget; the model id, the cost and every failure are recorded in `docs/contributors/acceptance.md`, even if bad; the Anthropic adapter stays listed as verified only against fakes.
+
+### H10 Digests complete (S4, S5, S9)
+- Sections reach the chat card (#45), the digest switch has a UI and an API (#46), a real-stack scenario covers the log and security digests (#47).
+- **Accept:** the real-stack scenario runs in CI and passes; the switch works from the API alone (curl) and from the UI; with the AI off, no digest is posted and rule alerts still fire.
+
+### H11 Digest evaluation set (S4)
+- Constrained JSON output and a model evaluation set for digests (#68), so models can be compared.
+- **Accept:** the set runs with the fake provider in CI; it also runs against the endpoint from H8 and the score is recorded, as the baseline for later models including Laya.
+
+### H12 Signal that works (S3)
+- Either ship an optional `signal-cli` profile with the stack, or remove the Signal claim until it exists (#51).
+- **Accept:** with the profile, a contract test against a `signal-cli` stub passes in CI and one live run to a Signal test account is recorded; without it, the docs and the spec no longer promise Signal.
+
+### H13 Close-out
+- Re-run the acceptance suite and update "What these results do not show" and "Known limits" in `docs/contributors/acceptance.md`.
+- **Accept:** every spec criterion S1 to S11 has a current test and measured value, and every gap that is still open is listed with its reason. These stay documented limits unless a later step takes them on: a live run against Telegram, Slack and email (S3), certificates from a public CA instead of the internal one (S2), and a real reboot of a host (S10).
+
+## After 0.9.0
+
+Not scheduled yet; each gets its own roadmap section when it is picked up.
+
+- Features that give the operator or the server more reach, which start only after H1 and H2: image updates with healthcheck and rollback (#63) and update policies (#64), which also wait for H3 and H5; API tokens and a read-only role (#59).
+- OpenAPI, action endpoints and the optional MCP server (#60); webhook and ntfy channels (#62); CVE exceptions, history and SBOM export (#65); exploit information for CVEs (#54); an optional local LLM profile (#67); the web UI on phone-sized screens (#55) and a refreshed screenshot gallery (#56).
+- Retention and backup/restore (#69). Retention deletes data, so it is first reconciled with the rule that the operator never deletes data.
+- The local decision model (Laya) as a cheap first stage for log labeling and privacy filtering, after H9 and H11 give a baseline.
+- SAML and SCIM, and optional backups.
+- The hosted service, with its own roadmap.
+
+## 0.8.0 steps (released)
 
 ### M0 Foundation
 - Go module, `cmd/haetae-agent`, `cmd/haetae-server`, Makefile, CI (vet, test with race detector, lint, govulncheck), PR template, roadmap.
