@@ -39,7 +39,9 @@ var AllowedCalls = []AllowedCall{
 var idSegment = regexp.MustCompile(`^(?:[0-9a-fA-F]{12,64}|[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127})$`)
 
 // nameSegment is one path segment of an image ref (no slash, no "."/"..").
-var nameSegment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$`)
+// An optional content digest suffix @sha256:<64 hex> is allowed (image refs
+// only; container {id} uses idSegment, which rejects @).
+var nameSegment = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}(?:@sha256:[0-9a-fA-F]{64})?$`)
 
 type compiledCall struct {
 	method string
@@ -130,7 +132,8 @@ func MatchAllowed(method, path string) (AllowedCall, bool) {
 	if !compileOK {
 		return AllowedCall{}, false
 	}
-	method = strings.ToUpper(method)
+	// Method compared exactly (no ToUpper): Docker clients send canonical
+	// verbs; a lowercase "get" is refused.
 	path = stripAPIVersion(path)
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]

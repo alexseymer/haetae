@@ -1,9 +1,11 @@
 package dockerapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -116,6 +118,44 @@ func TestMatchAllowedAcceptsImageNameWithSlash(t *testing.T) {
 	}
 }
 
+func TestMatchAllowedAcceptsImageDigestRef(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, ref := range []string{
+		"repo@" + digest,
+		"ghcr.io/org/app@" + digest,
+		"app:1.2.3@" + digest,
+	} {
+		path := "/" + APIVersion + "/images/" + ref + "/json"
+		if _, ok := MatchAllowed(http.MethodGet, path); !ok {
+			t.Fatalf("MatchAllowed GET %s = false, want true", path)
+		}
+	}
+}
+
+func TestMatchAllowedRejectsAtInContainerID(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("b", 64)
+	for _, id := range []string{
+		"abcd@" + digest,
+		"mycontainer@sha256:" + strings.Repeat("c", 64),
+		"name@evil",
+	} {
+		path := "/" + APIVersion + "/containers/" + id + "/json"
+		if _, ok := MatchAllowed(http.MethodGet, path); ok {
+			t.Fatalf("MatchAllowed GET %s = true, want false (@ not allowed in container id)", path)
+		}
+	}
+}
+
+func TestMatchAllowedRejectsLowercaseMethod(t *testing.T) {
+	path := "/" + APIVersion + "/version"
+	if _, ok := MatchAllowed("get", path); ok {
+		t.Fatal(`MatchAllowed("get", /version) = true, want false (exact method)`)
+	}
+	if _, ok := MatchAllowed(http.MethodGet, path); !ok {
+		t.Fatal("MatchAllowed GET /version = false, want true")
+	}
+}
+
 func TestInspectImageMultiSegmentThroughFilter(t *testing.T) {
 	var gotPath string
 	c := startUnixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +186,157 @@ func TestCallNotAllowedErrorMessage(t *testing.T) {
 	}
 	if !errors.Is(err, ErrCallNotAllowed) {
 		t.Fatal("Is ErrCallNotAllowed failed")
+	}
+}
+
+func TestTransportRefusesOpaqueAndFragment(t *testing.T) {
+	var hits atomic.Uint64
+	c := startUnixServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+	}))
+	resetRefusedCalls()
+
+	for _, tc := range []struct {
+		name string
+		mut  func(*http.Request)
+	}{
+		{"opaque", func(r *http.Request) { r.URL.Opaque = "//docker/v1.41/version" }},
+		{"fragment", func(r *http.Request) { r.URL.Fragment = "x" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.base+"/version", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.mut(req)
+			resp, err := c.http.Do(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+				t.Fatalf("unexpected response status %d", resp.StatusCode)
+			}
+			if !errors.Is(err, ErrCallNotAllowed) {
+				t.Fatalf("err = %v, want ErrCallNotAllowed", err)
+			}
+		})
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("socket received %d requests", hits.Load())
+	}
+}
+
+func TestTransportRefusesLowercaseMethod(t *testing.T) {
+	var hits atomic.Uint64
+	c := startUnixServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+	}))
+	resetRefusedCalls()
+	req, err := http.NewRequestWithContext(context.Background(), "get", c.base+"/version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.http.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+		t.Fatalf("unexpected response status %d", resp.StatusCode)
+	}
+	if !errors.Is(err, ErrCallNotAllowed) {
+		t.Fatalf("err = %v, want ErrCallNotAllowed", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("socket received %d requests", hits.Load())
+	}
+}
+
+func TestRefusalLoggingRateLimitAndPathTruncation(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	var clock atomic.Int64
+	clock.Store(base.UnixNano())
+	prevNow := refuseNow
+	refuseNow = func() time.Time { return time.Unix(0, clock.Load()) }
+	t.Cleanup(func() { refuseNow = prevNow })
+
+	resetRefusedCalls()
+	longPath := "/info/" + strings.Repeat("p", 300)
+
+	// First refusal for "other": one log line.
+	logRefusal(http.MethodGet, longPath, &CallNotAllowedError{Method: http.MethodGet, Path: longPath})
+	first := buf.String()
+	if strings.Count(first, "dockerapi: refused disallowed Engine API call") != 1 {
+		t.Fatalf("first log count = %d, want 1; got %q", strings.Count(first, "dockerapi: refused"), first)
+	}
+	trunc := truncateLoggedPath(longPath)
+	if len(trunc) != maxLoggedPathBytes {
+		t.Fatalf("truncateLoggedPath len = %d, want %d", len(trunc), maxLoggedPathBytes)
+	}
+	// slog text handler emits path=<value>; value must be the truncated form.
+	if !strings.Contains(first, "path="+trunc) {
+		t.Fatalf("expected path=%s in log: %q", trunc, first)
+	}
+	if strings.Contains(first, "path="+longPath) {
+		t.Fatalf("full path must not appear as path= attribute: %q", first)
+	}
+
+	buf.Reset()
+	// Immediate retries: suppressed, no new log.
+	for i := 0; i < 5; i++ {
+		logRefusal(http.MethodGet, longPath, &CallNotAllowedError{Method: http.MethodGet, Path: longPath})
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("expected no log within 30s window, got %q", buf.String())
+	}
+
+	// Advance past 30s: one summary line with suppressed count.
+	clock.Store(base.Add(31 * time.Second).UnixNano())
+	logRefusal(http.MethodGet, longPath, &CallNotAllowedError{Method: http.MethodGet, Path: longPath})
+	second := buf.String()
+	if strings.Count(second, "dockerapi: refused disallowed Engine API call") != 1 {
+		t.Fatalf("summary log count = %d, want 1; got %q", strings.Count(second, "dockerapi: refused"), second)
+	}
+	if !strings.Contains(second, "suppressed=") {
+		t.Fatalf("summary missing suppressed count: %q", second)
+	}
+
+	buf.Reset()
+	// Different AllowedCalls pattern bucket: first log again.
+	badID := "/containers/bad@id/json"
+	logRefusal(http.MethodGet, badID, &CallNotAllowedError{Method: http.MethodGet, Path: badID})
+	if strings.Count(buf.String(), "dockerapi: refused disallowed Engine API call") != 1 {
+		t.Fatalf("expected first log for pattern bucket, got %q", buf.String())
+	}
+	if !strings.Contains(buf.String(), "path_pattern=") {
+		t.Fatalf("expected path_pattern in log: %q", buf.String())
+	}
+}
+
+func TestRefuseLogKeyBounded(t *testing.T) {
+	ensureCompiled()
+	keys := map[string]struct{}{}
+	for _, c := range AllowedCalls {
+		keys[refuseLogKey(c.Method, c.Path)] = struct{}{}
+		keys[refuseLogKey(c.Method, "/"+APIVersion+c.Path)] = struct{}{}
+	}
+	keys[refuseLogKey(http.MethodGet, "/info")] = struct{}{}
+	keys[refuseLogKey(http.MethodDelete, "/containers/abcdef123456/json")] = struct{}{}
+	keys[refuseLogKey("get", "/version")] = struct{}{}
+	if _, ok := keys["other"]; !ok {
+		t.Fatal(`expected "other" bucket for unmatched paths`)
+	}
+	for k := range keys {
+		if k != "other" && !strings.Contains(k, "/") && k != "" {
+			// pattern keys look like "GET /version"
+			continue
+		}
+		if strings.Contains(k, "abcdef") || strings.Contains(k, "info") {
+			t.Fatalf("key %q must not embed raw path", k)
+		}
+	}
+	if len(keys) > len(AllowedCalls)+1 {
+		t.Fatalf("key space size %d > AllowedCalls+1 (%d)", len(keys), len(AllowedCalls)+1)
 	}
 }
 
