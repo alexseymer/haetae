@@ -86,7 +86,10 @@ func (p *pendingStore) ListUnmatchedSboms(context.Context, uuid.UUID, string, in
 	return rows, nil
 }
 func (p *pendingStore) LoadSbom(_ context.Context, org uuid.UUID, img string) (store.Sbom, error) {
-	return store.Sbom{OrgID: org, ImageID: img}, nil
+	return store.Sbom{
+		OrgID: org, ImageID: img, DistroName: "alpine", DistroVersion: "3.20",
+		Packages: []store.SbomPackage{{Name: "busybox", Version: "1.36.0", Type: "apk"}},
+	}, nil
 }
 func (p *pendingStore) ReplaceFindings(context.Context, uuid.UUID, string, []store.Finding) error {
 	return nil

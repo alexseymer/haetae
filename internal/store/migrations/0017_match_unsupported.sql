@@ -3,4 +3,5 @@
 
 ALTER TABLE image_match_state DROP CONSTRAINT IF EXISTS image_match_state_status_check;
 ALTER TABLE image_match_state ADD CONSTRAINT image_match_state_status_check
-  CHECK (status IN ('ok', 'failed', 'unsupported', 'pending'));
+  CHECK (status IN ('ok', 'failed', 'unsupported', 'pending')) NOT VALID;
+ALTER TABLE image_match_state VALIDATE CONSTRAINT image_match_state_status_check;

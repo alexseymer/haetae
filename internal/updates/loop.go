@@ -84,20 +84,31 @@ func (l *Loop) tick(ctx context.Context) {
 		return
 	}
 	live := make(map[string]struct{})
+	listingFailed := false
 	for _, orgID := range orgs {
-		l.tickOrg(ctx, orgID, live)
+		if err := l.tickOrg(ctx, orgID, live); err != nil {
+			listingFailed = true
+		}
 	}
-	l.pruneScanned(live)
+	// Incomplete live set must not prune; a listing error would drop digests
+	// that are still present on wait/eligible rows.
+	if !listingFailed {
+		l.pruneScanned(live)
+	}
 }
 
-func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID, live map[string]struct{}) {
+func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID, live map[string]struct{}) error {
 	auto, err := l.Store.OrgAutoPull(ctx, orgID)
 	if err != nil {
-		return
+		return nil
 	}
 	// Re-run Decide for rows still waiting, every tick: the decision depends on
 	// time (48 h) and on the candidate scan, not only on the daily report.
-	waiting, _ := l.Store.ListImageUpdatesByDecision(ctx, orgID, []string{DecisionWait})
+	waiting, err := l.Store.ListImageUpdatesByDecision(ctx, orgID, []string{DecisionWait})
+	if err != nil {
+		l.Log.Debug("updates list wait", "org", orgID, "err", err)
+		return err
+	}
 	for _, u := range waiting {
 		if u.CandidateDigest != "" {
 			live[u.CandidateDigest] = struct{}{}
@@ -114,11 +125,12 @@ func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID, live map[string]str
 		}
 	}
 	if !auto {
-		return
+		return nil
 	}
 	eligible, err := l.Store.ListImageUpdatesByDecision(ctx, orgID, []string{DecisionEligible, DecisionEligibleCriticalFix})
 	if err != nil {
-		return
+		l.Log.Debug("updates list eligible", "org", orgID, "err", err)
+		return err
 	}
 	for _, u := range eligible {
 		if u.CandidateDigest != "" {
@@ -126,6 +138,7 @@ func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID, live map[string]str
 		}
 		l.sendPull(ctx, u)
 	}
+	return nil
 }
 
 // pruneScanned drops ScanImage TTL entries whose candidate digest is no longer

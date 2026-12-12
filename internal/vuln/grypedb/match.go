@@ -173,27 +173,87 @@ func (m *Matcher) Match(ctx context.Context, sbom Sbom) ([]Finding, time.Time, e
 }
 
 func distroFromSbom(sbom Sbom) *distro.Distro {
-	name := strings.TrimSpace(strings.ToLower(sbom.DistroName))
-	if name == "" {
+	mapped, ok := resolveDistroMappedName(sbom)
+	if !ok {
 		return nil
 	}
 	ver := strings.TrimSpace(sbom.DistroVersion)
-	return distro.NewFromNameVersion(name, ver)
+	return distro.NewFromNameVersion(mapped, ver)
 }
 
-// checkDistroSupported rejects distro names Grype does not know. An empty
-// DistroName is allowed (language ecosystems still match). An unknown name
-// must not proceed to MatchOK with zero findings. DistroIDLike is ignored
-// here because distroFromSbom only uses DistroName.
+// resolveDistroMappedName tries DistroName, then each DistroIDLike token
+// (space-separated), and returns the first key present in distro.IDMapping.
+func resolveDistroMappedName(sbom Sbom) (string, bool) {
+	for _, cand := range distroNameCandidates(sbom) {
+		if _, ok := distro.IDMapping[cand]; ok {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
+func distroNameCandidates(sbom Sbom) []string {
+	var out []string
+	if name := strings.TrimSpace(strings.ToLower(sbom.DistroName)); name != "" {
+		out = append(out, name)
+	}
+	for _, part := range strings.Fields(strings.ToLower(sbom.DistroIDLike)) {
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// hasOSPackages reports whether the SBOM has OS packages that need a distro
+// for Grype to match (deb/apk/rpm/alpm, or a PURL with a distro= qualifier).
+func hasOSPackages(sbom Sbom) bool {
+	for _, p := range sbom.Packages {
+		switch strings.ToLower(strings.TrimSpace(p.Type)) {
+		case "deb", "apk", "rpm", "alpm":
+			return true
+		}
+		if purlHasDistroQualifier(p.PURL) {
+			return true
+		}
+	}
+	return false
+}
+
+func purlHasDistroQualifier(purl string) bool {
+	if purl == "" {
+		return false
+	}
+	pu, err := packageurl.FromString(purl)
+	if err != nil {
+		return strings.Contains(purl, "distro=")
+	}
+	for _, q := range pu.Qualifiers {
+		if q.Key == "distro" && q.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// checkDistroSupported rejects distros Grype cannot match. DistroName is tried
+// first, then each DistroIDLike token; the first IDMapping hit is accepted
+// (same resolution as distroFromSbom). An empty name with no IDLike hit is
+// allowed only when there are no OS packages (distroless/scratch with language
+// packages). An unknown name must not proceed to MatchOK with zero findings.
 func checkDistroSupported(sbom Sbom) error {
+	if _, ok := resolveDistroMappedName(sbom); ok {
+		return nil
+	}
 	name := strings.TrimSpace(strings.ToLower(sbom.DistroName))
+	ver := strings.TrimSpace(sbom.DistroVersion)
 	if name == "" {
+		if hasOSPackages(sbom) {
+			return &UnsupportedDistroError{Name: "", Version: ver}
+		}
 		return nil
 	}
-	if _, ok := distro.IDMapping[name]; ok {
-		return nil
-	}
-	return &UnsupportedDistroError{Name: name, Version: strings.TrimSpace(sbom.DistroVersion)}
+	return &UnsupportedDistroError{Name: name, Version: ver}
 }
 
 func packagesFromSbom(sbom Sbom, d *distro.Distro) []grypePkg.Package {

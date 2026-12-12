@@ -2,6 +2,7 @@ package updates
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -284,5 +285,36 @@ func TestLoopPrunesScannedWhenImageDisappears(t *testing.T) {
 	defer l.mu.Unlock()
 	if len(l.scanned) != 0 {
 		t.Fatalf("scanned not pruned after image disappeared: %v", l.scanned)
+	}
+}
+
+type errListStore struct {
+	memLoopStore
+	listErr error
+}
+
+func (e *errListStore) ListImageUpdatesByDecision(ctx context.Context, orgID uuid.UUID, decisions []string) ([]store.ImageUpdate, error) {
+	if e.listErr != nil {
+		return nil, e.listErr
+	}
+	return e.memLoopStore.ListImageUpdatesByDecision(ctx, orgID, decisions)
+}
+
+func TestLoopSkipsPruneWhenListingErrors(t *testing.T) {
+	digest := "sha256:" + "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	st := &errListStore{
+		memLoopStore: memLoopStore{auto: false, updates: map[string][]store.ImageUpdate{}},
+	}
+	l := NewLoop(st, &memSender{}, nil)
+	l.mu.Lock()
+	l.scanned[digest] = time.Now()
+	l.mu.Unlock()
+
+	st.listErr = errors.New("db unavailable")
+	l.tick(context.Background())
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.scanned[digest]; !ok {
+		t.Fatal("scanned entry pruned despite listing error")
 	}
 }

@@ -325,6 +325,12 @@ func (m *Manager) MatchImage(ctx context.Context, orgID uuid.UUID, imageID strin
 	if err != nil {
 		return err
 	}
+	// Empty inventory must never look like a clean scan (S8): the Security tab
+	// ignores match.error when status is ok, so store MatchFailed instead.
+	if len(sb.Packages) == 0 {
+		_ = m.st.SetMatchState(ctx, orgID, imageID, store.MatchFailed, "empty SBOM: no packages found", nil)
+		return nil
+	}
 	findings, built, err := matcher.Match(ctx, FromStoreSbom(sb))
 	if err != nil {
 		status := store.MatchFailed
@@ -338,13 +344,7 @@ func (m *Manager) MatchImage(ctx context.Context, orgID uuid.UUID, imageID strin
 		_ = m.st.SetMatchState(ctx, orgID, imageID, store.MatchFailed, err.Error(), nil)
 		return err
 	}
-	// Empty inventory is a successful match (no findings), not a failed scan.
-	// Callers surface "no packages" so the UI never reads this as "no vulnerabilities".
-	msg := ""
-	if len(sb.Packages) == 0 {
-		msg = "no packages"
-	}
-	return m.st.SetMatchState(ctx, orgID, imageID, store.MatchOK, msg, &built)
+	return m.st.SetMatchState(ctx, orgID, imageID, store.MatchOK, "", &built)
 }
 
 // RematchAll rematches every stored SBOM with bounded concurrency.

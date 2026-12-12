@@ -107,7 +107,7 @@ func (m *memVulnStore) SetMatchState(_ context.Context, orgID uuid.UUID, imageID
 	return nil
 }
 
-func TestMatchImageEmptySbomReportsNoPackages(t *testing.T) {
+func TestMatchImageEmptySbomIsMatchFailed(t *testing.T) {
 	org := uuid.New()
 	st := newMemVulnStore()
 	st.sboms[st.key(org, "scratch")] = store.Sbom{
@@ -121,15 +121,15 @@ func TestMatchImageEmptySbomReportsNoPackages(t *testing.T) {
 	if err := mgr.MatchImage(context.Background(), org, "scratch"); err != nil {
 		t.Fatal(err)
 	}
+	if fake.Calls != 0 {
+		t.Fatalf("matcher calls = %d, want 0 (empty SBOM must not MatchOK)", fake.Calls)
+	}
 	ms := st.match[st.key(org, "scratch")]
-	if ms.Status != store.MatchOK {
-		t.Fatalf("status = %q, want ok (empty SBOM is not a failed scan)", ms.Status)
+	if ms.Status != store.MatchFailed {
+		t.Fatalf("status = %q, want failed (never clean zero findings)", ms.Status)
 	}
-	if ms.Error != "no packages" {
-		t.Fatalf("error = %q, want %q (not 'no vulnerabilities')", ms.Error, "no packages")
-	}
-	if len(st.findings[st.key(org, "scratch")]) != 0 {
-		t.Fatalf("findings = %+v, want none", st.findings[st.key(org, "scratch")])
+	if ms.Error != "empty SBOM: no packages found" {
+		t.Fatalf("error = %q, want empty SBOM reason", ms.Error)
 	}
 }
 

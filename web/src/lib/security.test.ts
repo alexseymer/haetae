@@ -111,6 +111,24 @@ describe("security helpers", () => {
     ).toBe("Scan failed: unsupported distro: notadistribution 1.0");
   });
 
+  it("shows empty SBOM match failure, not Scanned", () => {
+    expect(
+      containerScanStatusLine(
+        baseContainer({
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          match: {
+            status: "failed",
+            error: "empty SBOM: no packages found",
+            dbBuiltAt: null,
+          },
+          summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0, total: 0 },
+        }),
+        () => "1 hr ago",
+        () => "d",
+      ),
+    ).toBe("Scan failed: empty SBOM: no packages found");
+  });
+
   it("links CVE ids only via https URLs", () => {
     expect(
       vulnIdHref("CVE-1", ["http://evil.example/x", "https://nvd.nist.gov/vuln/detail/CVE-1"]),
