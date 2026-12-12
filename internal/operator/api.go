@@ -135,7 +135,7 @@ type Verdict struct {
 type Operator interface {
 	// Available reports whether AI work can run for the org right now, and
 	// if not, why, as a short phrase for a user ("not configured", "turned
-	// off", "daily usage cap reached", "provider unreachable").
+	// off", "daily usage cap reached", "provider timed out", "provider unreachable").
 	Available(ctx context.Context, orgID uuid.UUID) (ok bool, reason string)
 	// Ask answers a free-text question from a verified chat account or the web.
 	Ask(ctx context.Context, orgID uuid.UUID, question string) (Answer, error)

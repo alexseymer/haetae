@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -129,6 +130,30 @@ func TestMatchImageEmptySbomReportsNoPackages(t *testing.T) {
 	}
 	if len(st.findings[st.key(org, "scratch")]) != 0 {
 		t.Fatalf("findings = %+v, want none", st.findings[st.key(org, "scratch")])
+	}
+}
+
+func TestMatchImageUnsupportedDistro(t *testing.T) {
+	org := uuid.New()
+	st := newMemVulnStore()
+	st.sboms[st.key(org, "img-un")] = store.Sbom{
+		OrgID: org, ImageID: "img-un", DistroName: "notadistribution", DistroVersion: "9",
+		Packages: []store.SbomPackage{{Name: "libfoo", Version: "1.0.0", Type: "apk"}},
+	}
+	fake := &vuln.FakeMatcher{Err: &grypedb.UnsupportedDistroError{Name: "notadistribution", Version: "9"}}
+	mgr := vuln.NewManager(st, vuln.Config{ListingURL: "off", DataDir: t.TempDir()}, nil, nil)
+	mgr.SetMatcherForTest(fake)
+
+	err := mgr.MatchImage(context.Background(), org, "img-un")
+	if !errors.Is(err, grypedb.ErrUnsupportedDistro) {
+		t.Fatalf("err = %v, want ErrUnsupportedDistro", err)
+	}
+	ms := st.match[st.key(org, "img-un")]
+	if ms.Status != store.MatchUnsupported {
+		t.Fatalf("status = %q, want unsupported", ms.Status)
+	}
+	if !strings.Contains(ms.Error, "notadistribution") {
+		t.Fatalf("error = %q, want distro in reason", ms.Error)
 	}
 }
 

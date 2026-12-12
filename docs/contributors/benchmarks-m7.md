@@ -42,7 +42,7 @@ docker run --rm --memory <256m|128m> --memory-swap <same> --cpus 1 \
   alpine:3.20 /haetae-inventory --docker-image <image id>
 ```
 
-Record exit code, `OOMKilled`, wall time, helper `peakRssBytes` when JSON is produced, and cgroup `memory.peak` when readable. On OOM the agent launcher sets status `oom` with error `inventory out of memory`; the UI line is **Scan failed: inventory out of memory** (evidence shorthand: **scan failed: oom**).
+Record exit code, `OOMKilled`, wall time, helper `peakRssBytes` when JSON is produced, and cgroup `memory.peak` when readable. On OOM the agent launcher sets status `oom` with an error that names the cap (`image over inventory cap (N MiB)`); the UI line is **Scan failed: image over inventory cap (N MiB)** (evidence shorthand: **scan failed: oom**).
 
 ### Results
 

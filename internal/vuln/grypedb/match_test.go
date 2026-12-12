@@ -2,8 +2,10 @@ package grypedb_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +98,32 @@ func TestMatchEmptySbom(t *testing.T) {
 		if len(findings) != 0 {
 			t.Fatalf("Match(%+v): findings = %#v, want none (caller reports 'no packages', not a failed scan)", sbom, findings)
 		}
+	}
+}
+
+func TestMatchUnsupportedDistro(t *testing.T) {
+	dir := t.TempDir()
+	if err := grypedb.BuildDB(dir, time.Now().UTC(), nil); err != nil {
+		t.Fatalf("BuildDB: %v", err)
+	}
+	m, err := grypedb.OpenMatcher(dir)
+	if err != nil {
+		t.Fatalf("OpenMatcher: %v", err)
+	}
+	defer m.Close()
+
+	findings, _, err := m.Match(context.Background(), grypedb.Sbom{
+		ImageID: "img", DistroName: "notadistribution", DistroVersion: "1.0",
+		Packages: []grypedb.Package{{Name: "libfoo", Version: "1.0.0", Type: "apk"}},
+	})
+	if !errors.Is(err, grypedb.ErrUnsupportedDistro) {
+		t.Fatalf("err = %v, want ErrUnsupportedDistro", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("findings = %#v, want none (never a clean zero)", findings)
+	}
+	if !strings.Contains(err.Error(), "notadistribution") {
+		t.Fatalf("reason missing distro name: %v", err)
 	}
 }
 

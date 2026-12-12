@@ -196,9 +196,10 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 		}
 	}
 	if oom {
+		cap := l.memBytes()
 		return LaunchResult{
 			Status:     StatusOOM,
-			Error:      "inventory out of memory",
+			Error:      clipError(fmt.Sprintf("image over inventory cap (%s)", formatMemCap(cap))),
 			Limited:    limited,
 			PeakMemory: peak,
 		}
@@ -383,6 +384,23 @@ func parseBytes(v string) (int64, error) {
 		return 0, err
 	}
 	return n * mult, nil
+}
+
+// formatMemCap renders the inventory memory cap for scan failure reasons.
+func formatMemCap(n int64) string {
+	if n <= 0 {
+		return "0 B"
+	}
+	switch {
+	case n%(1<<30) == 0:
+		return fmt.Sprintf("%d GiB", n>>30)
+	case n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }
 
 // limitWriter stops after max bytes (keeps writing discarded).

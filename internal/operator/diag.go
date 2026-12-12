@@ -59,7 +59,7 @@ func Classify(err error) Failure {
 	case errors.Is(err, context.Canceled) && !hasPE:
 		f.Class, f.Reason = ClassCanceled, "request cancelled"
 	case (hasPE && pe.Timeout) || (!hasPE && errors.Is(err, context.DeadlineExceeded)):
-		f.Class, f.Reason = ClassTimeout, "provider unreachable: the provider did not answer in time"
+		f.Class, f.Reason = ClassTimeout, "provider timed out: the provider did not answer in time"
 		f.Hint = "The model may be slow or overloaded. Try again, or choose a faster model."
 	case errors.Is(err, provider.ErrBlocked):
 		f.Class = ClassBlocked
@@ -97,7 +97,7 @@ func Classify(err error) Failure {
 		}
 		f.Hint = "Check HAETAE_AI_BASE_URL, DNS and the server's outbound network access."
 	default:
-		f.Reason = "provider unreachable"
+		f.Reason = "the operator could not complete this request"
 	}
 	f.Reason = cleanReason(f.Reason)
 	return f

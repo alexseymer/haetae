@@ -83,12 +83,14 @@ func (l *Loop) tick(ctx context.Context) {
 		l.Log.Debug("updates list orgs", "err", err)
 		return
 	}
+	live := make(map[string]struct{})
 	for _, orgID := range orgs {
-		l.tickOrg(ctx, orgID)
+		l.tickOrg(ctx, orgID, live)
 	}
+	l.pruneScanned(live)
 }
 
-func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID) {
+func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID, live map[string]struct{}) {
 	auto, err := l.Store.OrgAutoPull(ctx, orgID)
 	if err != nil {
 		return
@@ -97,6 +99,9 @@ func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID) {
 	// time (48 h) and on the candidate scan, not only on the daily report.
 	waiting, _ := l.Store.ListImageUpdatesByDecision(ctx, orgID, []string{DecisionWait})
 	for _, u := range waiting {
+		if u.CandidateDigest != "" {
+			live[u.CandidateDigest] = struct{}{}
+		}
 		res := l.decide(ctx, u)
 		if res.NeedsCandidateScan {
 			l.maybeScan(ctx, u)
@@ -116,7 +121,22 @@ func (l *Loop) tickOrg(ctx context.Context, orgID uuid.UUID) {
 		return
 	}
 	for _, u := range eligible {
+		if u.CandidateDigest != "" {
+			live[u.CandidateDigest] = struct{}{}
+		}
 		l.sendPull(ctx, u)
+	}
+}
+
+// pruneScanned drops ScanImage TTL entries whose candidate digest is no longer
+// present on any wait/eligible row, so the map cannot grow without bound.
+func (l *Loop) pruneScanned(live map[string]struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for dig := range l.scanned {
+		if _, ok := live[dig]; !ok {
+			delete(l.scanned, dig)
+		}
 	}
 }
 

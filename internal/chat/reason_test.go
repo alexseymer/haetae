@@ -25,7 +25,7 @@ func TestReasonForExplainsProviderFailures(t *testing.T) {
 			t.Errorf("reasonFor = %q, want %q", got, want)
 		}
 	}
-	if got := reasonFor(context.DeadlineExceeded); !strings.Contains(got, "provider unreachable") {
+	if got := reasonFor(context.DeadlineExceeded); !strings.Contains(got, "provider timed out") || strings.Contains(got, "unreachable") {
 		t.Errorf("timeout reason = %q", got)
 	}
 	if got := unavailableReply(reasonFor(wrap(provider.ErrAuth, 401, ""))); got !=

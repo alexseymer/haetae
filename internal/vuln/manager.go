@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -326,7 +327,11 @@ func (m *Manager) MatchImage(ctx context.Context, orgID uuid.UUID, imageID strin
 	}
 	findings, built, err := matcher.Match(ctx, FromStoreSbom(sb))
 	if err != nil {
-		_ = m.st.SetMatchState(ctx, orgID, imageID, store.MatchFailed, err.Error(), nil)
+		status := store.MatchFailed
+		if errors.Is(err, grypedb.ErrUnsupportedDistro) {
+			status = store.MatchUnsupported
+		}
+		_ = m.st.SetMatchState(ctx, orgID, imageID, status, err.Error(), nil)
 		return err
 	}
 	if err := m.st.ReplaceFindings(ctx, orgID, imageID, ToStoreFindings(findings)); err != nil {

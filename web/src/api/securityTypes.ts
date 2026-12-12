@@ -7,7 +7,7 @@ export type ScanStatus =
   | "pending"
   | "none";
 
-export type MatchStatus = "ok" | "failed" | "pending" | "none";
+export type MatchStatus = "ok" | "failed" | "unsupported" | "pending" | "none";
 
 export interface SeveritySummary {
   critical: number;

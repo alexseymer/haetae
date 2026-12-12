@@ -247,3 +247,42 @@ func TestLoopScansYoungCriticalOnce(t *testing.T) {
 		t.Fatalf("ScanImage count=%d cmds=%v", n, sender.cmds)
 	}
 }
+
+func TestLoopPrunesScannedWhenImageDisappears(t *testing.T) {
+	org := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	host := uuid.New()
+	created := time.Now().Add(-24 * time.Hour)
+	digest := "sha256:" + "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	sender := &memSender{}
+	st := &memLoopStore{
+		auto: false,
+		updates: map[string][]store.ImageUpdate{
+			DecisionWait: {{
+				OrgID: org, HostID: host, ContainerID: "c1",
+				Image: "busybox:latest", RunningDigest: "sha256:run",
+				CandidateDigest: digest, CandidateCreated: &created,
+				Decision: DecisionWait,
+			}},
+		},
+	}
+	l := NewLoop(st, sender, nil)
+	l.Lookup = fakeLookup{
+		running: []Finding{{VulnID: "CVE-1", Severity: "critical"}},
+		candOK:  false,
+	}
+	l.tick(context.Background())
+	l.mu.Lock()
+	if _, ok := l.scanned[digest]; !ok {
+		l.mu.Unlock()
+		t.Fatal("expected digest in scanned after ScanImage")
+	}
+	l.mu.Unlock()
+
+	st.updates[DecisionWait] = nil
+	l.tick(context.Background())
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.scanned) != 0 {
+		t.Fatalf("scanned not pruned after image disappeared: %v", l.scanned)
+	}
+}
