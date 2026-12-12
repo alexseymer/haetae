@@ -156,9 +156,10 @@ jobs:
   # scripts/changed-suites.sh; the full matrix stays in nightly.yml.
   #
   # Per-PR budget: only matching nightly legs, as a matrix in parallel.
-  # Wall-clock ≤ 60 minutes (same upper bound as test-security in nightly).
-  # Runner-minutes = sum of matching leg timeouts (40–60 each). Docs-only and
-  # unrelated paths print nothing and skip this job.
+  # Wall-clock is the longest leg (about 40 minutes in practice, 60 at most).
+  # Only documentation-only changes skip this job; every other path selects at
+  # least test-alerts (see scripts/changed-suites.sh). The worst case is five
+  # legs. A newer push cancels the run of the older one.
   select-suites:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -173,15 +174,18 @@ jobs:
       - name: Select real-stack targets for changed paths
         id: select
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          base="${{ github.event.pull_request.base.sha }}"
-          mapfile -t files < <(git diff --name-only "${base}...HEAD")
-          suites=$(printf '%s\n' "${files[@]}" | bash scripts/changed-suites.sh || true)
+          # NUL-separated and without rename detection: odd file names and the old
+          # path of a rename must still select their suites. A crash of the script
+          # fails the job instead of selecting nothing.
+          suites=$(git diff --name-only -z --no-renames "${BASE_SHA}...HEAD" | bash scripts/changed-suites.sh -z)
           if [ -z "$suites" ]; then
             echo "any=false" >> "$GITHUB_OUTPUT"
             echo "suites=[]" >> "$GITHUB_OUTPUT"
-            echo "No real-stack suites for this diff"
+            echo "Documentation only: no real-stack suites"
             exit 0
           fi
           json=$(printf '%s\n' "$suites" | jq -R . | jq -s -c .)

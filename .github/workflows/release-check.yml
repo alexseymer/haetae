@@ -19,7 +19,7 @@ permissions:
   # no packages write, no id-token — verify only
 
 concurrency:
-  group: release-check-${{ github.ref }}
+  group: release-check-${{ inputs.version }}
   cancel-in-progress: true
 
 jobs:
@@ -28,19 +28,24 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Verify release (cosign + SHA256SUMS)
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ inputs.image }}
           VERSION: ${{ inputs.version }}
-        run: make verify-release IMAGE="$IMAGE" VERSION="$VERSION"
+        run: bash scripts/verify-release.sh "$IMAGE" "$VERSION"
 
   smoke-arm64:
+    needs: verify   # never run binaries that did not verify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Download arm64 agent and server from the release
         env:
@@ -53,7 +58,10 @@ jobs:
           gh release download "v${version}" --repo alexseymer/haetae \
             --pattern 'haetae-agent-linux-arm64' \
             --pattern 'haetae-server-linux-arm64' \
+            --pattern 'SHA256SUMS' \
             --dir bin/arm64-smoke
+          # Checksums before anything is executed.
+          (cd bin/arm64-smoke && sha256sum -c --ignore-missing SHA256SUMS)
           chmod +x bin/arm64-smoke/haetae-*-linux-arm64
       - name: Smoke arm64 --version under qemu
         run: bash scripts/smoke-arm64.sh bin/arm64-smoke

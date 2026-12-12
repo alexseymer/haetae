@@ -10,7 +10,6 @@
 # Text in, exit code out. Needs: cosign, gh, sha256sum. No secrets.
 set -euo pipefail
 
-COSIGN_CERT_IDENTITY_REGEXP='^https://github\.com/alexseymer/haetae/\.github/workflows/release\.yml@refs/tags/v'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 REPO='alexseymer/haetae'
 
@@ -50,6 +49,11 @@ TAG="v${VERSION}"
 command -v cosign >/dev/null || { echo "cosign not found on PATH" >&2; exit 1; }
 command -v gh >/dev/null || { echo "gh not found on PATH" >&2; exit 1; }
 
+# The identity is the release workflow of THIS repository on exactly the tag being
+# verified (anchored, dots escaped): the signature of another version does not pass.
+TAG_RE=${TAG//./\\.}
+COSIGN_CERT_IDENTITY_REGEXP="^https://github\\.com/alexseymer/haetae/\\.github/workflows/release\\.yml@refs/tags/${TAG_RE}\$"
+
 echo "cosign verify ${IMAGE}"
 cosign verify "$IMAGE" \
   --certificate-identity-regexp "$COSIGN_CERT_IDENTITY_REGEXP" \
@@ -65,7 +69,19 @@ gh release download "$TAG" --repo "$REPO" \
   --pattern 'SHA256SUMS' \
   --dir "$TMP"
 
+# The downloaded files and the files SHA256SUMS lists must be exactly the same set:
+# an extra asset that nobody checksummed, or a shortened SHA256SUMS, is a failure.
+listed=$(awk '{print $2}' "$TMP/SHA256SUMS" | sed 's/^\*//' | LC_ALL=C sort)
+present=$(find "$TMP" -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort)
+if [[ "$listed" != "$present" ]]; then
+  echo "assets and SHA256SUMS differ" >&2
+  diff <(printf '%s\n' "$listed") <(printf '%s\n' "$present") >&2 || true
+  exit 1
+fi
+
 echo "sha256sum -c SHA256SUMS"
 (cd "$TMP" && sha256sum -c SHA256SUMS)
+echo "note: SHA256SUMS proves integrity of the files against that list, not provenance;"
+echo "      only the image is signed (see docs/contributors/release.md)."
 
 echo "ok ${IMAGE} ${TAG}"
