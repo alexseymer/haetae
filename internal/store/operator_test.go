@@ -120,21 +120,36 @@ func TestOperatorActionLifecycle(t *testing.T) {
 	if _, err := o.s.GetAction(ctx, o.orgB.ID, a.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign GetAction err = %v", err)
 	}
-	if _, err := o.s.ClaimApprovedAction(ctx, o.orgB.ID, a.ID, userA.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgB.ID, a.ID, userA.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign claim err = %v", err)
 	}
-	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, uuid.Nil); err == nil {
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, uuid.Nil, time.Time{}); err == nil {
 		t.Fatal("nil approvedBy accepted")
 	}
+	// An approver from another Organisation is refused and records nothing.
+	userB, err := o.s.UserByEmail(ctx, "b@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userB.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("foreign approver claim err = %v", err)
+	}
+	// A proposal created before notBefore has expired and is not claimed.
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Now().Add(time.Hour)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired claim err = %v", err)
+	}
+	if still, err := o.s.GetAction(ctx, o.orgA.ID, a.ID); err != nil || still.Outcome != "awaiting_approval" || still.ApprovedBy != nil {
+		t.Fatalf("after refused claims: %+v, %v", still, err)
+	}
 	before := time.Now().UTC().Add(-time.Second)
-	c, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID)
+	c, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Time{})
 	if err != nil || c.Outcome != "sent" || c.Origin != "approved" {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
 	if c.ApprovedBy == nil || *c.ApprovedBy != userA.ID || c.ApprovedAt == nil || c.ApprovedAt.Before(before) {
 		t.Fatalf("approver not recorded: by=%v at=%v", c.ApprovedBy, c.ApprovedAt)
 	}
-	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("second claim err = %v", err)
 	}
 	list, err := o.s.ListActions(ctx, o.orgA.ID, 10)
@@ -179,7 +194,7 @@ func TestOperatorTablesIsolatedByRLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, pending.ID, userA.ID)
+	claimed, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, pending.ID, userA.ID, time.Time{})
 	if err != nil || claimed.ApprovedBy == nil {
 		t.Fatalf("claim = %+v, %v", claimed, err)
 	}

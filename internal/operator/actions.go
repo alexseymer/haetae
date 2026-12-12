@@ -265,7 +265,7 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		s.actMu.Unlock()
 		return refuse("restart limit reached")
 	}
-	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID, approvedBy)
+	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID, approvedBy, s.cfg.Now().Add(-approvalTTL))
 	s.actMu.Unlock()
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

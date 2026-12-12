@@ -279,8 +279,11 @@ func (s *Store) GetAction(ctx context.Context, orgID, id uuid.UUID) (AIAction, e
 
 // ClaimApprovedAction atomically moves an awaiting_approval action to sent
 // with origin approved and records who approved it. Only one caller can win;
-// the others get ErrNotFound. approvedBy must be a real users.id.
-func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id, approvedBy uuid.UUID) (AIAction, error) {
+// the others get ErrNotFound. approvedBy must be an enabled user of the same
+// Organisation. A proposal created before notBefore has expired and is not
+// claimed (a zero notBefore means no limit), so an expired proposal never gets
+// an approver, even when an approval races the expiry check in the caller.
+func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id, approvedBy uuid.UUID, notBefore time.Time) (AIAction, error) {
 	if approvedBy == uuid.Nil {
 		return AIAction{}, fmt.Errorf("store: ClaimApprovedAction: approvedBy required")
 	}
@@ -288,7 +291,9 @@ func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id, approvedBy u
 		UPDATE ai_actions SET outcome = 'sent', origin = 'approved',
 			approved_by = $3, approved_at = now()
 		WHERE org_id = $1 AND id = $2 AND outcome = 'awaiting_approval'
-		RETURNING `+aiActionCols, orgID, id, approvedBy))
+		  AND created_at >= $4
+		  AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND org_id = $1 AND disabled_at IS NULL)
+		RETURNING `+aiActionCols, orgID, id, approvedBy, notBefore))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AIAction{}, ErrNotFound
 	}
