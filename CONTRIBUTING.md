@@ -71,7 +71,7 @@ It runs every suite in sequence (they share Docker and two cores, so never in pa
 - Go standard `regexp` (RE2) only; no backtracking regex engines, especially in the redaction path.
 - Tests sit next to the code (`_test.go`). Tests that need Docker or PostgreSQL use the `integration` build tag.
 - Commit messages: imperative subject under 72 characters; the body explains why.
-- Work follows [docs/contributors/roadmap.md](docs/contributors/roadmap.md): one GitHub issue per step. A change is done when it meets the relevant "Done correctly" criteria in the spec and stays inside "Out of scope for v1".
+- Work follows [docs/contributors/roadmap.md](docs/contributors/roadmap.md): one GitHub issue per step. A change is done when it meets the relevant "Done correctly" criteria in the spec and stays inside "Out of scope".
 - Do not weaken a hard constraint to make a test pass; fix the code or record the miss. The constraints:
   - the agent uses under 50 MB RAM, needs no inbound port and reconnects by itself;
   - with a non-local AI, personal data and secrets are removed on the host first, and if that fails nothing is sent;
