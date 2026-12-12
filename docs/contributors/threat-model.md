@@ -28,8 +28,8 @@ Related: [architecture.md](architecture.md) (trust model overview), [design/m7-s
 
 - **Who can reach it.** The agent process (and anything that shares its credentials), `haetae-inventory` while a scan runs, and any other host user/process that can open the socket. The agent uses `internal/agent/dockerapi` for monitoring, logs, scans, security facts, image pull and restart. Deploy and ingress also call the `docker` / `docker compose` CLI against the same socket (`internal/agent/deploy`, `internal/agent/ingress`) — that path is **not** covered by `AllowedCalls`.
 - **What an attacker gains.** Full Docker control: create privileged containers, mount the host, escape to root. Reading inspect/logs can expose env and secrets if clients decode them.
-- **What stops them today.** The agent never listens on a port (S1 test above). `dockerapi` decodes only needed inspect fields; env/cmd/arbitrary labels are omitted (`TestInspectContainer`, `TestInspectImageOmitsEnv` in `internal/agent/dockerapi`). Bodies and log lines are bounded (`TestBodyLimit`, `MaxLogLine`). Restart rejects bad container refs before building a URL (`TestRestartContainerRejectsBadRef`). The documented call list is `AllowedCalls` below; `TestClientRequestsMatchAllowedCalls` fails if the Client issues an unlisted call or if the list has orphans; `TestAllowedCallsDocTable` keeps this document in sync. Misconfig scan reports a mounted docker.sock as critical (`internal/agent/secfacts`).
-- **Gaps.** **No enforcement yet:** any code that can dial the socket can call any Engine API. H6 must refuse calls outside `AllowedCalls` (roadmap). Deploy/ingress CLI usage can issue Engine operations far outside this list (**gap** until H6 decides how CLI deploys interact with the proxy). `InspectNetwork` exists on `Client` but is unused and not listed (**gap**: dead API surface; delete or list in a follow-up). Inventory helper uses Syft's own Docker client via `DOCKER_HOST` (**gap**: its calls are outside `AllowedCalls`).
+- **What stops them today.** The agent never listens on a port (S1 test above). `dockerapi` decodes only needed inspect fields; env/cmd/arbitrary labels are omitted (`TestInspectContainer`, `TestInspectImageOmitsEnv` in `internal/agent/dockerapi`). Bodies and log lines are bounded (`TestBodyLimit`, `MaxLogLine`). Restart rejects bad container refs before building a URL (`TestRestartContainerRejectsBadRef`). The documented call list is `AllowedCalls` below; the Client's HTTP transport refuses anything outside it before dialling the socket (`allowTransport`, `TestTransportRefusesDisallowed`). `TestClientRequestsMatchAllowedCalls` fails if the Client issues an unlisted call or if the list has orphans; `TestAllowedCallsDocTable` keeps this document in sync. Misconfig scan reports a mounted docker.sock as critical (`internal/agent/secfacts`).
+- **Gaps.** Deploy/ingress CLI usage can issue Engine operations far outside this list (**gap** until step A / H6 ADR decides how CLI deploys interact with the proxy). Inventory helper uses Syft's own Docker client via `DOCKER_HOST` (**gap**: its calls are outside `AllowedCalls`). A replaced agent binary or raw `net.Dial` to the socket bypasses the in-process filter (**gap**, closed only by step A).
 
 ### 3. Host (agent process and state)
 
@@ -90,7 +90,7 @@ H6 must shrink what a compromised or buggy agent can do through Docker. Options:
 
 **Recommendation for H6.** The agent's service user is in the `docker` group, so an in-agent filter (B) only guards against agent bugs and unexpected client use: a compromised agent dials the real socket itself. The security boundary is a separate process (A): a small allowlisting proxy owned by another user that holds the real socket, a proxy socket that only `haetae-agent` can open, and `haetae-agent` removed from the `docker` group. Prefer a tiny proxy in this repository (one static Go binary, same module, auditable, allowlist generated from `AllowedCalls`) over a third-party proxy image: fewer moving parts and no new supply-chain dependency. Do B first (cheap, it makes the allowlist testable), then A. Do not implement D in 0.9.0. The deploy and ingress CLI path needs far wider calls (create, remove, build): the H6 ADR must say how it is covered (a second, wider proxy profile used only while a deploy runs, or deploy executed by a separate privileged helper), otherwise the allowlist is theatre.
 
-This document does not implement A–D; H6 does.
+H6 step B (in-agent filter) is implemented in `internal/agent/dockerapi`. Step A (proxy) remains a gap.
 
 ## Mitigation index
 
@@ -106,8 +106,7 @@ This document does not implement A–D; H6 does.
 | Redaction fails closed | `internal/redact` `TestRedactBatchFailClosed` |
 | Log injection cannot act | `test/operator` injection coverage (acceptance.md S7) |
 | Inventory cgroup isolation | `internal/agent/scan` `TestRealCgroupDelegation` (real cgroup) |
-| Socket allowlist enforced in the agent | **gap** (H6, step B) |
+| Socket allowlist enforced in the agent | `internal/agent/dockerapi` `allowTransport` / `TestTransportRefusesDisallowed` (H6 step B) |
 | Agent removed from the `docker` group, proxy in front of the socket | **gap** (H6, step A) |
 | Deploy/ingress CLI under same allowlist | **gap** (H6 ADR) |
 | Inventory/Syft socket calls listed | **gap** |
-| Dead `InspectNetwork` API | **gap** (remove or allowlist) |

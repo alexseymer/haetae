@@ -163,7 +163,7 @@ func TestMatchAllowedRejectsUnknown(t *testing.T) {
 		{http.MethodDelete, "/" + APIVersion + "/containers/cid"},
 		{http.MethodPost, "/" + APIVersion + "/containers/create"},
 		{http.MethodGet, "/" + APIVersion + "/info"},
-		{http.MethodGet, "/" + APIVersion + "/networks/abc"}, // InspectNetwork: unused, not allowed
+		{http.MethodGet, "/" + APIVersion + "/networks/abc"}, // no InspectNetwork; not allowed
 	} {
 		if _, ok := MatchAllowed(tc.method, tc.path); ok {
 			t.Errorf("MatchAllowed(%s %s) = true, want false", tc.method, tc.path)
