@@ -8,7 +8,7 @@ Haetae (working name) is an AI operator for Docker Compose servers. It enrolls s
 
 `GLOSSARY.md` fixes the words used in the spec, docs, UI and code; use its terms and check it before inventing a name.
 
-`docs/contributors/spec.md` is the source of truth for scope. A change is done when it meets the relevant "Done correctly" criteria there and stays inside "Out of scope for v1".
+`docs/contributors/spec.md` is the source of truth for scope. A change is done when it meets the relevant "Done correctly" criteria there and stays inside "Out of scope".
 
 Hard constraints from the spec that every change must respect:
 - The agent uses under 50 MB RAM, needs no inbound port, and reconnects by itself.

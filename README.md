@@ -109,7 +109,7 @@ The build includes the web UI and takes several minutes the first time. The inst
 | **Security per container** | Installed software, CVE with severity and fixed version, misconfigurations, outbound connections, image update policy. A failed scan says "scan failed", never "no vulnerabilities". | [watching vulnerabilities](docs/guides/watching-vulnerabilities.md) |
 | **Safe by design** | Secrets and personal data are redacted on the host before a non-local AI sees anything; if redaction fails, nothing is sent. The operator never deletes data. | [asking the operator](docs/guides/asking-the-operator.md) |
 
-Out of scope for 0.8.0: Kubernetes, Swarm, buildpacks, preview deployments, running backups, SAML/SCIM, mobile apps ([spec](docs/contributors/spec.md)).
+Out of scope: Kubernetes, Swarm, buildpacks, preview deployments, running backups, SAML/SCIM, mobile apps ([spec](docs/contributors/spec.md)).
 
 ## What you can and cannot trust
 

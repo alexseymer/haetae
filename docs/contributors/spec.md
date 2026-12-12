@@ -41,15 +41,25 @@ Haetae: shop was slow 12:10 to 12:40. The database sat at 94% of its memory limi
 4. Every operator statement links to evidence; when the data shows no cause, it says "cause not found".
 5. Warnings, errors and fatal lines always reach the AI; identical lines are merged with a count, and routine info and debug patterns, once judged green, are skipped (target: 95% of lines never sent).
 6. With a non-local AI, personal data and secrets are removed on the host first; if that fails, nothing is sent.
-7. The operator acts only at the autonomy level set, never deletes data, treats logs as untrusted text, and accepts chat approvals only from verified accounts.
+7. The operator acts only at the autonomy level set (see "Autonomy levels"), never deletes data, treats logs as untrusted text, and accepts chat approvals only from verified accounts.
 8. The software in every running container is inventoried on deploy and start and rescanned daily, and its outbound connections are watched; a failed scan shows "scan failed", never "no vulnerabilities"; a new advisory affecting a running container alerts within 15 minutes (target), and freshly published image versions wait 48 hours before auto-pulling unless they carry a verified critical fix.
 9. If the AI is unreachable or capped, rule-based alerts for crashes, metrics and new CVEs keep working.
 10. The agent on each server uses under 50 MB RAM and reconnects by itself after a reboot or lost connection.
 11. Self-hosted: a working login within 5 minutes of one command, every feature included, no data sent to us. Hosted: raw logs stay on the customer's server.
 
-## Out of scope for 0.8.0
+## Autonomy levels
 
-Kubernetes, Swarm, Nixpacks and buildpacks, preview deployments, running backups (backup checks only), SAML and SCIM, mobile apps. Next after 0.8.0: a local decision model (Laya) as a cheap first stage for log labeling and privacy filtering, then SAML and SCIM and optional backups.
+The organisation sets one level. The local cap on a host's agent can lower it, and the lowest value wins. With the AI off, the level in effect is report.
+
+1. **Report** (default): answers and explains; never proposes or runs an action.
+2. **Suggest**: may propose an action; an administrator approves each proposal from a verified account.
+3. **Act**: may run safe actions on its own; every action is recorded with its origin, reason and evidence.
+
+There is exactly one action: restarting a container that is stopped, restarting or unhealthy, at most three times per container per hour, and never Haetae's own ingress container or the agent. A proposal expires after 24 hours. The operator itself never deletes data, deploys, runs commands or changes settings; commands the user starts are not affected by the level. The server and the agent each enforce the level on their own.
+
+## Out of scope
+
+Kubernetes, Swarm, Nixpacks and buildpacks, preview deployments, running backups (backup checks only), SAML and SCIM, mobile apps. Planned later: a local decision model (Laya) as a cheap first stage for log labeling and privacy filtering, then SAML and SCIM and optional backups.
 
 ## Business model
 
