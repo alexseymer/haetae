@@ -1,0 +1,113 @@
+# Agent and Docker socket threat model
+
+H5 (issue #66, roadmap 0.9.0). Scope: the host agent, its Docker Engine access, and the boundaries that touch it. Generic cloud-security prose is out; every mitigation names a test or is marked **gap**.
+
+Related: [architecture.md](architecture.md) (trust model overview), [design/m7-security.md](design/m7-security.md) (inventory cgroup), [spec.md](spec.md) S1/S7/S10.
+
+## Assets
+
+| Asset | Where it lives | Why it matters |
+|---|---|---|
+| Host root / Docker daemon | Unix socket (default `/var/run/docker.sock`) | Socket access is root-equivalent: any Engine API call the daemon accepts. |
+| Organisation data on the server | PostgreSQL (`org_id` + RLS) | Metrics, Log-Events, Findings, deploy config, chat links. |
+| Agent identity | Client cert + key under the agent state dir; CA pin | Proves the host on the control-plane stream. |
+| Enrollment token | One-shot, time-limited; consumed at enroll | Bootstraps the first certificate. |
+| Secrets on the host | Compose env files, bind mounts, Git tokens on the server | Must not leave the host unredacted; must not be decoded from Docker inspect. |
+| Inventory helper binary | `haetae-inventory` child | Links Syft; must not share the agent's memory budget. |
+
+## Trust boundaries
+
+### 1. Server stream (outbound mTLS)
+
+- **Who can reach it.** Only a process that presents a client certificate issued by the server CA for that host id. The agent dials out; it opens no listening port (`test/integration/connection_test.go` `TestAgentOpensNoListeningSocket`).
+- **What an attacker gains.** If they steal the agent key: impersonate the host on the stream (send fake metrics/logs, receive commands including `restart_container` and deploy). If they only MITM the network without the key: nothing useful (mTLS).
+- **What stops them today.** Internal CA and enroll pin (`internal/pki`); gateway requires the client cert; host removal revokes. Certificate renewal refuses wrong host / reused key / expired session (architecture.md). Command Autonomy level enforced on server and agent (`internal/agent/policy.go`, `internal/agent/allowlist_test.go`, `test/integration/autonomy_test.go` `TestAutonomyWelcomeAndPushPolicy`). Operator class is exactly `restart_container`; no data-deleting kind (`TestNoDataDeletingKinds`).
+- **Gaps.** Compromised host root still owns the key on disk (**gap**, accepted for a host agent). Enrollment token theft before use enrolls an attacker-controlled host (**gap**: physical/ops control of the install command).
+
+### 2. Docker Engine socket
+
+- **Who can reach it.** The agent process (and anything that shares its credentials), `haetae-inventory` while a scan runs, and any other host user/process that can open the socket. The agent uses `internal/agent/dockerapi` for monitoring, logs, scans, security facts, image pull and restart. Deploy and ingress also call the `docker` / `docker compose` CLI against the same socket (`internal/agent/deploy`, `internal/agent/ingress`) — that path is **not** covered by `AllowedCalls`.
+- **What an attacker gains.** Full Docker control: create privileged containers, mount the host, escape to root. Reading inspect/logs can expose env and secrets if clients decode them.
+- **What stops them today.** The agent never listens on a port (S1 test above). `dockerapi` decodes only needed inspect fields; env/cmd/arbitrary labels are omitted (`TestInspectContainer`, `TestInspectImageOmitsEnv` in `internal/agent/dockerapi`). Bodies and log lines are bounded (`TestBodyLimit`, `MaxLogLine`). Restart rejects bad container refs before building a URL (`TestRestartContainerRejectsBadRef`). The documented call list is `AllowedCalls` below; `TestClientRequestsMatchAllowedCalls` fails if the Client issues an unlisted call or if the list has orphans; `TestAllowedCallsDocTable` keeps this document in sync. Misconfig scan reports a mounted docker.sock as critical (`internal/agent/secfacts`).
+- **Gaps.** **No enforcement yet:** any code that can dial the socket can call any Engine API. H6 must refuse calls outside `AllowedCalls` (roadmap). Deploy/ingress CLI usage can issue Engine operations far outside this list (**gap** until H6 decides how CLI deploys interact with the proxy). `InspectNetwork` exists on `Client` but is unused and not listed (**gap**: dead API surface; delete or list in a follow-up). Inventory helper uses Syft's own Docker client via `DOCKER_HOST` (**gap**: its calls are outside `AllowedCalls`).
+
+### 3. Host (agent process and state)
+
+- **Who can reach it.** The agent runs as the unprivileged user `haetae-agent` (`internal/installer/agent-install.sh`: `NoNewPrivileges`, `ProtectSystem=strict`, `CapabilityBoundingSet=CAP_NET_ADMIN`), but the installer adds that user to the `docker` group, which is root-equivalent (the installer warns about it). So anyone who runs code as `haetae-agent`, plus root, can reach it.
+- **What an attacker gains.** Agent private key, ability to replace the binary, full socket access (boundary 2), ability to run as the agent under systemd.
+- **What stops them today.** No inbound port (S1). RSS budget under 50 MB measured in load tests (`test/integration/load_test.go`, `test/bench/agent_rss_test.go`). Bounded buffers in dockerapi and logpipe. Redaction on the host before Log-Events leave (`internal/redact`, `TestRedactBatchFailClosed`). Autonomy and allowlist as above.
+- **Gaps.** Membership of the `docker` group makes the unit hardening (`NoNewPrivileges`, `ProtectSystem`) irrelevant against a compromised agent: it can start a privileged container through the socket (**gap**, closed only by the proxy in H6). Host root compromise is total for that host (**gap**, accepted). Agent state dir permissions are ops-dependent (**gap**: document/enforce 0600 in install if not already proven by a test).
+
+### 4. Inventory helper (cgroup)
+
+- **Who can reach it.** Only the agent launches it (`internal/agent/scan` launcher). It gets an allowlisted environment, no ambient capabilities, and a memory-limited cgroup v2 leaf (or rlimit fallback).
+- **What an attacker gains.** If the helper is compromised: whatever Syft's Docker access allows on the socket for that scan, plus CPU/memory pressure on the host up to the cgroup cap.
+- **What stops them today.** Separate binary so Syft is not linked into the agent; cgroup `memory.max` / kill on teardown (`internal/agent/scan/launcher.go`, `TestRealCgroupDelegation` when `HAETAE_REAL_CGROUP=1`). Failed scan is reported as failed, never as empty Findings (scanner + server matching; see acceptance.md S8).
+- **Gaps.** Helper still speaks to the raw Docker socket through Syft (**gap**, same as boundary 2). Without a writable cgroup v2 the agent falls back to `GOMEMLIMIT`+`RLIMIT_AS` (**gap**: weaker isolation; recorded in m7 design).
+
+### 5. Log text as untrusted input
+
+- **Who can reach it.** Any container that writes logs; an attacker who controls a workload can inject strings into the log pipeline and into AI prompts.
+- **What an attacker gains.** Attempted prompt injection toward the operator; attempt to trigger actions; attempt to smuggle secrets past redaction.
+- **What stops them today.** Logs treated as quoted untrusted data; injection cannot trigger an action (`test/operator` injection cases; acceptance.md S7). Approvals only from verified linked accounts. Redaction fails closed (`TestRedactBatchFailClosed`). Rule-based Alerts keep working when the AI is unreachable (S9; operator unreachable tests).
+- **Gaps.** Redaction is pattern-based with a time budget; novel secret shapes can slip through (**gap**: tracked as ongoing corpus work, not closed by H5).
+
+## Allowed Docker Engine API calls
+
+Source of truth: `var AllowedCalls` in `internal/agent/dockerapi/allowed.go`. The table between the markers must match that list (`TestAllowedCallsDocTable`).
+
+<!-- ALLOWED_CALLS_TABLE_BEGIN -->
+```
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | /version | daemon reachability and API version |
+| GET | /containers/json | list containers for state, scans, security, conntrack |
+| GET | /containers/{id}/json | inspect one container (state, logs tty, misconfigs) |
+| GET | /containers/{id}/stats | one-shot CPU/memory/IO sample |
+| GET | /containers/{id}/logs | follow container stdout/stderr |
+| POST | /containers/{id}/restart | operator restart_container action |
+| GET | /images/{name}/json | image digests for update checks |
+| POST | /images/create | pull an image by ref (PullImage command) |
+| GET | /networks | list networks for conntrack inventory |
+| GET | /events | stream container/network lifecycle events |
+```
+<!-- ALLOWED_CALLS_TABLE_END -->
+
+Paths are Engine paths after `/v1.41`. Query strings (for example `all=1`, `stream=false`, event filters) are not part of the allowlist key.
+
+## Case: agent process compromised
+
+If an attacker runs code as the agent user (or replaces the agent binary), they inherit the agent's open right to the Docker socket. That is **root-equivalent** on a typical install: they can start a privileged container, bind-mount `/`, and pivot to host root. Today's mitigations (mTLS, Autonomy level, command allowlist, redaction) do not contain that. Reporting a mounted docker.sock as a Finding only helps for *other* containers, not for the agent itself.
+
+H6 must shrink what a compromised or buggy agent can do through Docker. Options:
+
+| Option | What it does | Cost | Notes |
+|---|---|---|---|
+| A. External allowlisting socket proxy (e.g. Tecnativa `docker-socket-proxy` or a tiny custom proxy) | Agent dials a filtered proxy socket; proxy permits only method+path from `AllowedCalls` (writes split: restart + pull only). | Extra container or unit; another moving part on every host; deploy/CLI still needs a wider socket or a second proxy profile. | Clear process boundary; the only option that removes the agent's direct socket access. |
+| B. In-agent filter in `dockerapi` | `Client` refuses any request that fails `MatchAllowed` before `http.Do`. | Small code change; no new process; RSS unchanged. Does **not** stop a replaced binary or a raw `net.Dial("unix", docker.sock)`. | Stops agent bugs and unexpected Client use; weak against full process compromise. |
+| C. A + B | Proxy for defense in depth; in-agent filter for tests and belt-and-braces. | Highest ops and code cost. | Best against both bugs and a partially constrained attacker. |
+| D. Rootless / user-namespace Docker for the agent only | Shrink blast radius of socket access. | Often incompatible with how users run Compose today; large ops story. | Unlikely for the target audience (2–20 VPS with normal Docker). |
+
+**Recommendation for H6.** The agent's service user is in the `docker` group, so an in-agent filter (B) only guards against agent bugs and unexpected client use: a compromised agent dials the real socket itself. The security boundary is a separate process (A): a small allowlisting proxy owned by another user that holds the real socket, a proxy socket that only `haetae-agent` can open, and `haetae-agent` removed from the `docker` group. Prefer a tiny proxy in this repository (one static Go binary, same module, auditable, allowlist generated from `AllowedCalls`) over a third-party proxy image: fewer moving parts and no new supply-chain dependency. Do B first (cheap, it makes the allowlist testable), then A. Do not implement D in 0.9.0. The deploy and ingress CLI path needs far wider calls (create, remove, build): the H6 ADR must say how it is covered (a second, wider proxy profile used only while a deploy runs, or deploy executed by a separate privileged helper), otherwise the allowlist is theatre.
+
+This document does not implement A–D; H6 does.
+
+## Mitigation index
+
+| Mitigation | Test or status |
+|---|---|
+| Agent opens no listening port | `test/integration/connection_test.go` `TestAgentOpensNoListeningSocket` |
+| Agent RSS under 50 MB | `test/integration/load_test.go`, `test/bench/agent_rss_test.go` |
+| Command allowlist / no delete | `internal/agent/allowlist_test.go` |
+| Autonomy on stream | `test/integration/autonomy_test.go` `TestAutonomyWelcomeAndPushPolicy` |
+| Inspect omits env/secrets | `internal/agent/dockerapi` `TestInspectContainer`, `TestInspectImageOmitsEnv` |
+| AllowedCalls ↔ Client traffic | `TestClientRequestsMatchAllowedCalls` |
+| AllowedCalls ↔ this doc | `TestAllowedCallsDocTable` |
+| Redaction fails closed | `internal/redact` `TestRedactBatchFailClosed` |
+| Log injection cannot act | `test/operator` injection coverage (acceptance.md S7) |
+| Inventory cgroup isolation | `internal/agent/scan` `TestRealCgroupDelegation` (real cgroup) |
+| Socket allowlist enforced in the agent | **gap** (H6, step B) |
+| Agent removed from the `docker` group, proxy in front of the socket | **gap** (H6, step A) |
+| Deploy/ingress CLI under same allowlist | **gap** (H6 ADR) |
+| Inventory/Syft socket calls listed | **gap** |
+| Dead `InspectNetwork` API | **gap** (remove or allowlist) |
