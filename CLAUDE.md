@@ -51,4 +51,16 @@ make vuln    # govulncheck
 
 ## Personas in this project
 
-TODO: fill in. List extra or overriding personas in `.agents/personas/` (same filename as `/opt/devbox/personas` wins). Note when Claude should prefer Cursor vs agy for this repo.
+Project personas live in `.agents/personas/` (see its `README.md`). A file there with the same name as one in `/opt/devbox/personas` overrides it.
+
+| Persona | Source | Use for |
+|---|---|---|
+| `haetae-reviewer` | this repo | Independent review of a PR against its acceptance criteria, `spec.md`, ADR 0001 and the hard constraints. Read-only. This is the review the roadmap requires before merge. |
+| `cursor-implementer`, `cursor-test-writer`, `cursor-refactorer`, `cursor-docs` | devbox | Bulk work with a clear spec: implementation, tests, mechanical refactors, docs. |
+| `agy-reviewer`, `agy-second-opinion` | devbox | Scarce (daily budget). Use `haetae-reviewer` through agy for the merge review, one well-prepared call per PR. |
+
+Cursor vs agy for this repo:
+- **Cursor** for anything with a written spec: handlers, migrations, tests, docs, web components. Give it the acceptance criteria from the roadmap step and the test command (`make test`, `make lint`).
+- **agy** for the independent review before merge and for design challenges that touch a hard constraint (redaction, autonomy levels, tenant isolation, agent memory). Not for routine implementation.
+- Never delegate decisions the spec leaves open; record them as issues or ADRs instead.
+- Do not run two Cursor workers on the same files, and review every worker diff before committing.
