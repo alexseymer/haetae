@@ -6,6 +6,8 @@ Fill this in on first use. It overrides or complements `/opt/devbox/CLAUDE.md` f
 
 Haetae (working name) is an AI operator for Docker Compose servers. It enrolls servers through a lightweight agent, deploys apps from Git or `compose.yaml`, collects metrics, scans containers for CVEs and misconfigurations, and reports incidents, daily briefings and answers in chat (Telegram, Signal, Slack, email, web). It is for solo developers and small teams (2 to 10 people, 2 to 20 servers) without Kubernetes or an ops person. Free self-hosted (AGPL-3.0) plus a hosted service.
 
+`GLOSSARY.md` fixes the words used in the spec, docs, UI and code; use its terms and check it before inventing a name.
+
 `docs/contributors/spec.md` is the source of truth for scope. A change is done when it meets the relevant "Done correctly" criteria there and stays inside "Out of scope for v1".
 
 Hard constraints from the spec that every change must respect:
