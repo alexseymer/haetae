@@ -304,6 +304,56 @@ func evidenceLinks(in []operator.Evidence) []store.ChatEvidence {
 	return out
 }
 
+// NotifyAutoAction posts a fixed-template notice after an Act-level restart.
+// It echoes no log text and no model text, does not call the AI, and works
+// when the operator is nil or unavailable. The existing per-container restart
+// limit (3/hour) bounds how often this can fire.
+func (s *Service) NotifyAutoAction(ctx context.Context, n operator.AutoActionNotice) {
+	if n.OrgID == uuid.Nil || n.ActionID == uuid.Nil {
+		return
+	}
+	body := formatAutoActionBody(s.publicURL, n)
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
+	_, err := s.broadcast(ctx, n.OrgID, func(channel string) store.ChatMessage {
+		return store.ChatMessage{
+			Kind: store.KindAnswer,
+			Body: body,
+		}
+	}, nil)
+	if err != nil {
+		s.log.Warn("post auto action", "err", err, "action", n.ActionID)
+	}
+}
+
+// formatAutoActionBody builds the Act-level notice. Fields are taken only from
+// the notice (host, container, action, time, link); never from logs or the model.
+func formatAutoActionBody(publicURL string, n operator.AutoActionNotice) string {
+	host := LimitRunes(stripControls(n.HostName), maxFieldRunes)
+	if host == "" {
+		host = "host"
+	}
+	container := LimitRunes(stripControls(strings.TrimPrefix(n.ContainerName, "/")), maxFieldRunes)
+	if container == "" {
+		id := LimitRunes(stripControls(n.ContainerID), maxFieldRunes)
+		if r := []rune(id); len(r) > 12 {
+			id = string(r[:12])
+		}
+		container = id
+		if container == "" {
+			container = "container"
+		}
+	}
+	kind := "restart"
+	at := n.At.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	link := strings.TrimRight(publicURL, "/") + "/settings?tab=operator&action=" + n.ActionID.String()
+	return fmt.Sprintf("Haetae restarted %s on %s at %s (%s).\n%s",
+		container, host, at.Format(time.RFC3339), kind, link)
+}
+
 // postApprovals posts an approve/decline message for every proposal awaiting
 // approval. incidentID is attached to the message when set.
 func (s *Service) postApprovals(orgID uuid.UUID, incidentID *uuid.UUID, ans operator.Answer) {

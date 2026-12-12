@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/operator"
 	"github.com/alexseymer/haetae/internal/operator/provider"
@@ -360,6 +361,35 @@ func TestUnknownActionKindIsRefused(t *testing.T) {
 	ans, err := e.svc(f).Ask(context.Background(), e.org.ID, "q")
 	if err != nil || ans.Actions[0].Outcome != "refused" || e.cmd.count() != 0 {
 		t.Fatalf("ans=%+v err=%v cmds=%d", ans, err, e.cmd.count())
+	}
+}
+
+func TestActRefusesIngressContainer(t *testing.T) {
+	e := newEnv(t)
+	e.settings(true, "act", 200000)
+	const ingressID = "c-caddy"
+	cs := []store.Container{
+		{ContainerID: e.okC, Name: "web", Image: "nginx", State: "running", Health: "healthy"},
+		{ContainerID: e.deadC, Name: "db", Image: "postgres", State: "exited", ExitCode: 1},
+		{ContainerID: ingressID, Name: ingress.DefaultContainerName, Image: "caddy", State: "exited", ExitCode: 1},
+	}
+	if err := e.s.ReplaceContainers(context.Background(), e.org.ID, e.host.ID, cs, true); err != nil {
+		t.Fatal(err)
+	}
+	f := fakeOf(e.listContainers(), final(restartAnswer(ingressID, "ev_1")))
+	ans, err := e.svc(f).Ask(context.Background(), e.org.ID, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ans.Actions) != 1 || ans.Actions[0].Outcome != "refused" || !strings.Contains(ans.Actions[0].Detail, "ingress") {
+		t.Fatalf("action=%+v", ans.Actions)
+	}
+	if e.cmd.count() != 0 {
+		t.Fatalf("restart sent for ingress: %d", e.cmd.count())
+	}
+	rows := e.actions()
+	if len(rows) != 1 || rows[0].outcome != "refused" || rows[0].container != ingressID {
+		t.Fatalf("rows=%+v", rows)
 	}
 }
 

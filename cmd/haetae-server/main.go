@@ -260,6 +260,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	chatSvc.SetOperator(op)
+	op.SetOnAutoAction(chatSvc.NotifyAutoAction)
 	go server.RunBriefing(ctx, st, chatSvc, op, log.With("component", "briefing"))
 	go server.RunDailyDigest(ctx, st, chatSvc, op, log.With("component", "digest"))
 	matchWorker := gateway.NewMatchWorker(ctx, vulnMgr, log.With("component", "sbom-match"), 2)

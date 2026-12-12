@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -110,6 +112,9 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 	}
 	hostID := ct.HostID
 	row.HostID = &hostID
+	if detail := protectedRestartDetail(ct); detail != "" {
+		return refuse(row, detail)
+	}
 
 	justified := false
 	for _, id := range p.Evidence {
@@ -163,7 +168,41 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 		return d
 	}
 	d.Outcome, d.Detail = OutcomeSent, detail
+	s.notifyAutoAction(ctx, c.org, stored.ID, ct)
 	return d
+}
+
+// protectedRestartDetail returns a refuse reason when the container is one the
+// operator must never restart. The agent's own container is not identifiable
+// from inventory (no label); only the default ingress name is checked here.
+func protectedRestartDetail(ct store.Container) string {
+	name := strings.TrimPrefix(ct.Name, "/")
+	if name == ingress.DefaultContainerName {
+		return "refused: the ingress container is managed by the agent"
+	}
+	return ""
+}
+
+func (s *Service) notifyAutoAction(ctx context.Context, org, actionID uuid.UUID, ct store.Container) {
+	if s.cfg.OnAutoAction == nil {
+		return
+	}
+	hostName := ""
+	if h, err := s.cfg.Store.GetHost(ctx, org, ct.HostID); err == nil {
+		hostName = h.Name
+	}
+	nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.cfg.OnAutoAction(nctx, AutoActionNotice{
+		OrgID:         org,
+		ActionID:      actionID,
+		HostID:        ct.HostID,
+		HostName:      hostName,
+		ContainerID:   ct.ContainerID,
+		ContainerName: ct.Name,
+		Kind:          ActionRestartContainer,
+		At:            s.cfg.Now().UTC(),
+	})
 }
 
 // auditContainerID keeps a model-supplied id short and printable for storage.
@@ -245,6 +284,9 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 			return refuse("container no longer found in this organisation")
 		}
 		return err
+	}
+	if detail := protectedRestartDetail(ct); detail != "" {
+		return refuse(detail)
 	}
 	// An approval can come up to approvalTTL after the proposal: the evidence
 	// it was based on may be stale, so check the container's state now.
