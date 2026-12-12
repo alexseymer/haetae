@@ -5,9 +5,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"github.com/alexseymer/haetae/internal/auth"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -205,7 +207,7 @@ func TestListActionsReturnsApprover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := e.st.ClaimApprovedAction(ctx, org.ID, pending.ID, u.ID)
+	claimed, err := e.st.ClaimApprovedAction(ctx, org.ID, pending.ID, u.ID, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +230,22 @@ func TestListActionsReturnsApprover(t *testing.T) {
 	anon := e.newClient()
 	if s := anon.get("/api/actions", nil); s != http.StatusUnauthorized {
 		t.Fatalf("anon: %d", s)
+	}
+
+	// The list carries reasons and details, so a member may not read it.
+	hash, err := auth.HashPassword(testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateUser(ctx, org.ID, "member@actions.test", hash, "member"); err != nil {
+		t.Fatal(err)
+	}
+	member := e.newClient()
+	if s := member.post("/api/login", map[string]string{"email": "member@actions.test", "password": testPassword}, nil); s != http.StatusOK {
+		t.Fatalf("member login: %d", s)
+	}
+	if s := member.get("/api/actions", nil); s != http.StatusForbidden {
+		t.Fatalf("member list: %d, want 403", s)
 	}
 
 	var body map[string]any

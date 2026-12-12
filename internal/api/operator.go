@@ -84,7 +84,7 @@ func (a *API) registerOperator(mux *http.ServeMux) {
 	mux.Handle("GET /api/settings/operator", a.authenticate(http.HandlerFunc(a.handleGetOperatorSettings)))
 	mux.Handle("PUT /api/settings/operator", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutOperatorSettings))))
 	mux.Handle("POST /api/settings/operator/test", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleTestOperator))))
-	mux.Handle("GET /api/actions", a.authenticate(http.HandlerFunc(a.handleListActions)))
+	mux.Handle("GET /api/actions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleListActions))))
 }
 
 func (a *API) handleListActions(w http.ResponseWriter, r *http.Request) {
