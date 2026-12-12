@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/alexseymer/haetae/internal/store"
 )
 
 type fakeOperatorSettings struct {
@@ -182,5 +184,82 @@ func TestOperatorTestEndpoint(t *testing.T) {
 	}
 	if fs.tests != 1 {
 		t.Fatalf("provider tests = %d", fs.tests)
+	}
+}
+
+func TestListActionsReturnsApprover(t *testing.T) {
+	e := newEnv(t)
+	org, admin := e.addOrgWithUser("actions-org", "admin@actions.test", "admin")
+	otherOrg, other := e.addOrgWithUser("actions-other", "admin@actions-other.test", "admin")
+	host := e.addHost(org.ID, "h1")
+	ctx := context.Background()
+
+	u, err := e.st.UserByEmail(ctx, "admin@actions.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := e.st.InsertAction(ctx, store.AIAction{
+		OrgID: org.ID, HostID: &host.ID, ContainerID: "c1",
+		Level: "suggest", Origin: "proposed", Outcome: "awaiting_approval", Reason: "down",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := e.st.ClaimApprovedAction(ctx, org.ID, pending.ID, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy-style row with no approver stays listable.
+	legacy, err := e.st.InsertAction(ctx, store.AIAction{
+		OrgID: org.ID, HostID: &host.ID, ContainerID: "c2",
+		Level: "act", Origin: "auto", Outcome: "succeeded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.st.InsertAction(ctx, store.AIAction{
+		OrgID: otherOrg.ID, ContainerID: "foreign",
+		Level: "suggest", Origin: "proposed", Outcome: "awaiting_approval",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	anon := e.newClient()
+	if s := anon.get("/api/actions", nil); s != http.StatusUnauthorized {
+		t.Fatalf("anon: %d", s)
+	}
+
+	var body map[string]any
+	if s := admin.get("/api/actions", &body); s != http.StatusOK {
+		t.Fatalf("list: %d", s)
+	}
+	actions, _ := body["actions"].([]any)
+	if len(actions) != 2 {
+		t.Fatalf("actions = %#v", body["actions"])
+	}
+	byID := map[string]map[string]any{}
+	for _, raw := range actions {
+		row := raw.(map[string]any)
+		byID[row["id"].(string)] = row
+	}
+	got := byID[claimed.ID.String()]
+	if got == nil || got["approvedBy"] != u.ID.String() || got["approvedAt"] == nil || got["outcome"] != "sent" {
+		t.Fatalf("claimed row: %#v", got)
+	}
+	leg := byID[legacy.ID.String()]
+	if leg == nil || leg["approvedBy"] != nil || leg["approvedAt"] != nil {
+		t.Fatalf("legacy row: %#v", leg)
+	}
+
+	var otherBody map[string]any
+	if s := other.get("/api/actions", &otherBody); s != http.StatusOK {
+		t.Fatalf("other list: %d", s)
+	}
+	for _, raw := range otherBody["actions"].([]any) {
+		row := raw.(map[string]any)
+		if row["id"] == claimed.ID.String() || row["approvedBy"] == u.ID.String() {
+			t.Fatalf("cross-org leak: %#v", otherBody)
+		}
 	}
 }

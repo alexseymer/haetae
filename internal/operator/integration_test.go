@@ -69,6 +69,7 @@ type env struct {
 	s           *store.Store
 	org, org2   store.Org
 	host, host2 store.Host
+	approver    store.User // approvedBy for ExecuteApproved in these tests
 	cmd         *recCommander
 	okC, deadC  string // running and exited containers of org
 	foreignC    string
@@ -105,6 +106,11 @@ func newEnv(t *testing.T) *env {
 		{ContainerID: e.deadC, Name: "db", Image: "postgres", State: "exited", ExitCode: 1},
 	})
 	e.org2, e.host2 = mk("two", []store.Container{{ContainerID: e.foreignC, Name: "other", State: "exited"}})
+	u, err := s.CreateUser(ctx, e.org.ID, "approver@op.test", "a-long-enough-password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.approver = u
 	e.now = time.Now().UTC().Truncate(time.Second)
 	e.from = e.now.Add(-time.Hour).Format(time.RFC3339)
 	e.to = e.now.Format(time.RFC3339)
@@ -396,17 +402,21 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		if a.Outcome != "awaiting_approval" || a.ApprovalID == uuid.Nil || e.cmd.count() != 0 {
 			t.Fatalf("action = %+v cmds=%d", a, e.cmd.count())
 		}
-		if err := svc.ExecuteApproved(context.Background(), e.org2.ID, a.ApprovalID); err == nil {
+		if err := svc.ExecuteApproved(context.Background(), e.org2.ID, a.ApprovalID, e.approver.ID); err == nil {
 			t.Fatal("another org executed the proposal")
 		}
-		if err := svc.ExecuteApproved(context.Background(), e.org.ID, a.ApprovalID); err != nil {
+		if err := svc.ExecuteApproved(context.Background(), e.org.ID, a.ApprovalID, e.approver.ID); err != nil {
 			t.Fatal(err)
 		}
 		rs := e.cmd.restarts()
 		if len(rs) != 1 || rs[0].GetAuthorization() != agentv1.Authorization_AUTHORIZATION_APPROVED || rs[0].GetRestartContainer().GetContainerId() != e.deadC {
 			t.Fatalf("restarts = %+v", rs)
 		}
-		if err := svc.ExecuteApproved(context.Background(), e.org.ID, a.ApprovalID); err == nil {
+		got, err := e.s.GetAction(context.Background(), e.org.ID, a.ApprovalID)
+		if err != nil || got.ApprovedBy == nil || *got.ApprovedBy != e.approver.ID || got.ApprovedAt == nil {
+			t.Fatalf("approver not recorded: %+v, %v", got, err)
+		}
+		if err := svc.ExecuteApproved(context.Background(), e.org.ID, a.ApprovalID, e.approver.ID); err == nil {
 			t.Fatal("second execution succeeded")
 		}
 		if len(e.cmd.restarts()) != 1 {
@@ -423,7 +433,7 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		svc := e.svc(legit(e))
 		ans, _ := svc.Ask(context.Background(), e.org.ID, "q")
 		e.settings(true, "report", 200000)
-		if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID); err == nil || e.cmd.count() != 0 {
+		if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID, e.approver.ID); err == nil || e.cmd.count() != 0 {
 			t.Fatalf("err=%v cmds=%d", err, e.cmd.count())
 		}
 		if rows := e.actions(); rows[0].outcome != "refused" {
@@ -438,7 +448,7 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		if err := e.s.ReplaceContainers(context.Background(), e.org.ID, e.host.ID, nil, true); err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID); err == nil || e.cmd.count() != 0 {
+		if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID, e.approver.ID); err == nil || e.cmd.count() != 0 {
 			t.Fatalf("err=%v cmds=%d", err, e.cmd.count())
 		}
 	})
@@ -501,7 +511,7 @@ func TestApprovedRestartsShareTheHourlyLimit(t *testing.T) {
 	_ = svc
 	svc = e.svc(fakeOf())
 	for i, id := range ids {
-		err := svc.ExecuteApproved(context.Background(), e.org.ID, id)
+		err := svc.ExecuteApproved(context.Background(), e.org.ID, id, e.approver.ID)
 		if (i < 3) != (err == nil) {
 			t.Fatalf("approval %d: err = %v", i, err)
 		}
@@ -911,7 +921,7 @@ func TestApprovalRechecksCurrentContainerState(t *testing.T) {
 	}, true); err != nil {
 		t.Fatal(err)
 	}
-	err = svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID)
+	err = svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID, e.approver.ID)
 	if !errors.Is(err, operator.ErrNoLongerNeeded) || e.cmd.count() != 0 {
 		t.Fatalf("err=%v cmds=%d", err, e.cmd.count())
 	}
@@ -926,7 +936,7 @@ func TestApprovalAfterAIDisabledIsRefused(t *testing.T) {
 	svc := e.svc(fakeOf(e.listContainers(), final(restartAnswer(e.deadC, "ev_1"))))
 	ans, _ := svc.Ask(context.Background(), e.org.ID, "q")
 	e.settings(false, "suggest", 200000) // stored level stays suggest
-	if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID); err == nil || e.cmd.count() != 0 {
+	if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID, e.approver.ID); err == nil || e.cmd.count() != 0 {
 		t.Fatalf("err=%v cmds=%d", err, e.cmd.count())
 	}
 	if rows := e.actions(); rows[0].outcome != "refused" {

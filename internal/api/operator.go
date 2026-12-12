@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/alexseymer/haetae/internal/store"
 )
 
 // MaxDailyTokenCap is the largest daily token cap an administrator may set.
@@ -82,6 +84,47 @@ func (a *API) registerOperator(mux *http.ServeMux) {
 	mux.Handle("GET /api/settings/operator", a.authenticate(http.HandlerFunc(a.handleGetOperatorSettings)))
 	mux.Handle("PUT /api/settings/operator", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutOperatorSettings))))
 	mux.Handle("POST /api/settings/operator/test", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleTestOperator))))
+	mux.Handle("GET /api/actions", a.authenticate(http.HandlerFunc(a.handleListActions)))
+}
+
+func (a *API) handleListActions(w http.ResponseWriter, r *http.Request) {
+	st, p := a.scoped(r)
+	limit := parseLimitQuery(r, 50)
+	list, err := st.ListActions(r.Context(), p.OrgID, limit)
+	if err != nil {
+		a.log.Error("list actions", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, act := range list {
+		out = append(out, actionJSON(act))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"actions": out})
+}
+
+func actionJSON(a store.AIAction) map[string]any {
+	row := map[string]any{
+		"id":          a.ID.String(),
+		"containerId": a.ContainerID,
+		"kind":        a.Kind,
+		"level":       a.Level,
+		"origin":      a.Origin,
+		"outcome":     a.Outcome,
+		"reason":      a.Reason,
+		"detail":      a.Detail,
+		"createdAt":   rfc3339(a.CreatedAt),
+	}
+	if a.HostID != nil {
+		row["hostId"] = a.HostID.String()
+	}
+	if a.ApprovedBy != nil {
+		row["approvedBy"] = a.ApprovedBy.String()
+	} else {
+		row["approvedBy"] = nil
+	}
+	row["approvedAt"] = rfc3339Ptr(a.ApprovedAt)
+	return row
 }
 
 // operatorTestEvery is the shortest gap between two connection tests of one

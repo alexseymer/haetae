@@ -19,7 +19,7 @@ type OperatorClient interface {
 	Available(ctx context.Context, orgID uuid.UUID) (ok bool, reason string)
 	Ask(ctx context.Context, orgID uuid.UUID, question string) (operator.Answer, error)
 	ExplainIncident(ctx context.Context, orgID, incidentID uuid.UUID) (operator.Answer, error)
-	ExecuteApproved(ctx context.Context, orgID, approvalID uuid.UUID) error
+	ExecuteApproved(ctx context.Context, orgID, approvalID, approvedBy uuid.UUID) error
 }
 
 const (
@@ -538,7 +538,7 @@ func (s *Service) applyApproval(ctx context.Context, acc store.ChatAccount, msg 
 	cctx, cancel := context.WithTimeout(ctx, executeTimeout)
 	defer cancel()
 	_, err = callTimeout(cctx, func(c context.Context) (struct{}, error) {
-		return struct{}{}, op.ExecuteApproved(c, msg.OrgID, approvalID)
+		return struct{}{}, op.ExecuteApproved(c, msg.OrgID, approvalID, acc.UserID)
 	})
 	if errors.Is(err, operator.ErrAlreadyHandled) {
 		return "Already handled.", nil

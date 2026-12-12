@@ -148,6 +148,7 @@ type Operator interface {
 	// JudgeTemplates judges templates the rule judge could not decide.
 	JudgeTemplates(ctx context.Context, orgID uuid.UUID, ts []TemplateQuery) ([]Verdict, error)
 	// ExecuteApproved runs an approved proposal (an approval button press by a
-	// verified admin; the chat layer checked the account).
-	ExecuteApproved(ctx context.Context, orgID, approvalID uuid.UUID) error
+	// verified admin; the chat layer checked the account). approvedBy is that
+	// account's user id, recorded on the ai_actions row when claimed.
+	ExecuteApproved(ctx context.Context, orgID, approvalID, approvedBy uuid.UUID) error
 }

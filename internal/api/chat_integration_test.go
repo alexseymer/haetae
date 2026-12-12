@@ -371,10 +371,11 @@ func assertNoSecrets(t *testing.T, raw []byte) {
 }
 
 type execOp struct {
-	mu   sync.Mutex
-	n    int
-	err  error
-	last uuid.UUID
+	mu         sync.Mutex
+	n          int
+	err        error
+	last       uuid.UUID
+	approvedBy uuid.UUID
 }
 
 func (o *execOp) Available(context.Context, uuid.UUID) (bool, string) { return true, "" }
@@ -384,11 +385,12 @@ func (o *execOp) Ask(context.Context, uuid.UUID, string) (operator.Answer, error
 func (o *execOp) ExplainIncident(context.Context, uuid.UUID, uuid.UUID) (operator.Answer, error) {
 	return operator.Answer{}, nil
 }
-func (o *execOp) ExecuteApproved(_ context.Context, _, id uuid.UUID) error {
+func (o *execOp) ExecuteApproved(_ context.Context, _, id, approvedBy uuid.UUID) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.n++
 	o.last = id
+	o.approvedBy = approvedBy
 	return o.err
 }
 func (o *execOp) count() int {

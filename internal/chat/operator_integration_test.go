@@ -36,6 +36,7 @@ type fakeOp struct {
 	block       chan struct{} // when non-nil, Ask and ExplainIncident wait on it
 	explained   atomic.Int32
 	executed    []uuid.UUID
+	approvedBy  []uuid.UUID
 	executeErr  error
 	executeWait time.Duration
 	explainWait time.Duration
@@ -56,11 +57,12 @@ func (f *fakeOp) ExplainIncident(ctx context.Context, _, _ uuid.UUID) (operator.
 	}
 	return f.answer, f.askErr
 }
-func (f *fakeOp) ExecuteApproved(_ context.Context, _, id uuid.UUID) error {
+func (f *fakeOp) ExecuteApproved(_ context.Context, _, id, approvedBy uuid.UUID) error {
 	time.Sleep(f.executeWait)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.executed = append(f.executed, id)
+	f.approvedBy = append(f.approvedBy, approvedBy)
 	return f.executeErr
 }
 func (f *fakeOp) executedCount() int {
@@ -265,7 +267,7 @@ func (e *opEnv) token(msgID uuid.UUID, action string, exp time.Time) string {
 }
 
 func TestApprovalRejectsUnlinkedAndNonAdmin(t *testing.T) {
-	e, _, msg := approvalEnv(t)
+	e, approvalID, msg := approvalEnv(t)
 	ctx := context.Background()
 	tok := e.token(msg.ID, store.ActionApprove, time.Now().Add(time.Hour))
 
@@ -283,12 +285,39 @@ func TestApprovalRejectsUnlinkedAndNonAdmin(t *testing.T) {
 	if e.op.executedCount() != 0 {
 		t.Fatal("executed for a rejected press")
 	}
+	// Rejected presses leave the action awaiting with no approver.
+	act, err := e.s.GetAction(ctx, e.org.ID, approvalID)
+	if err != nil || act.Outcome != store.ActionAwaitingApproval || act.ApprovedBy != nil || act.ApprovedAt != nil {
+		t.Fatalf("after reject: %+v, %v", act, err)
+	}
 	// The refused presses did not consume the button.
 	if reply, _ := e.svc.HandleAction(ctx, store.ChannelTelegram, "111", tok); !strings.HasPrefix(reply, "Approved") {
 		t.Fatalf("admin: %q", reply)
 	}
 	if e.op.executedCount() != 1 {
 		t.Fatalf("executed %d", e.op.executedCount())
+	}
+	e.op.mu.Lock()
+	gotBy := e.op.approvedBy[0]
+	e.op.mu.Unlock()
+	if gotBy != e.user.ID {
+		t.Fatalf("approvedBy=%v want %v", gotBy, e.user.ID)
+	}
+}
+
+func TestApprovalPassesVerifiedUserID(t *testing.T) {
+	// The chat approval path passes the verified account's user id into
+	// ExecuteApproved (which claims with approved_by / approved_at).
+	e, _, msg := approvalEnv(t)
+	ctx := context.Background()
+	tok := e.token(msg.ID, store.ActionApprove, time.Now().Add(time.Hour))
+	if reply, _ := e.svc.HandleAction(ctx, store.ChannelTelegram, "111", tok); !strings.HasPrefix(reply, "Approved") {
+		t.Fatalf("admin: %q", reply)
+	}
+	e.op.mu.Lock()
+	defer e.op.mu.Unlock()
+	if len(e.op.approvedBy) != 1 || e.op.approvedBy[0] != e.user.ID {
+		t.Fatalf("approvedBy=%v want [%v]", e.op.approvedBy, e.user.ID)
 	}
 }
 
