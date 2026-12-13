@@ -219,10 +219,9 @@ func TestReadSSE_IdleWatchdog(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := c.streamOnce(ctx, c.sseClient(), srv.URL+"/api/v1/events")
-	if err == nil {
-		// Body close surfaces as read error or nil EOF; either is fine if watchdog fired.
-	}
+	// The body close surfaces as a read error or a clean EOF; either is fine if the
+	// watchdog fired, which the loop below checks.
+	_ = c.streamOnce(ctx, c.sseClient(), srv.URL+"/api/v1/events")
 	deadline := time.After(time.Second)
 	for !closed.Load() {
 		select {

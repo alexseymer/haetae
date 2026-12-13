@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -197,7 +198,7 @@ func (c *Channel) streamOnce(ctx context.Context, cli *http.Client, eventsURL st
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
@@ -284,13 +285,13 @@ func (c *Channel) readSSE(ctx context.Context, body io.ReadCloser) error {
 			return ctx.Err()
 		}
 		line, err := readSSELine(br, maxSSELineBytes)
-		if err == errLineTooLong {
+		if errors.Is(err, errLineTooLong) {
 			slog.Warn("signal: SSE line exceeds limit, dropping")
 			resetIdle()
 			c.linesRead.Add(1)
 			// Discard until end of this oversize line, then continue.
 			if derr := discardSSELine(br); derr != nil {
-				if derr == io.EOF {
+				if errors.Is(derr, io.EOF) {
 					return nil
 				}
 				return derr
@@ -302,7 +303,7 @@ func (c *Channel) readSSE(ctx context.Context, body io.ReadCloser) error {
 			c.linesRead.Add(1)
 		}
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				if len(dataLines) > 0 {
 					c.dispatchSSEData(ctx, strings.Join(dataLines, "\n"))
 				}
@@ -326,10 +327,7 @@ func (c *Channel) readSSE(ctx context.Context, body io.ReadCloser) error {
 			continue
 		}
 		if strings.HasPrefix(line, "data:") {
-			field := strings.TrimPrefix(line, "data:")
-			if strings.HasPrefix(field, " ") {
-				field = field[1:]
-			}
+			field := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
 			dataLines = append(dataLines, field)
 		}
 	}
@@ -353,7 +351,7 @@ func readSSELine(br *bufio.Reader, max int) (string, error) {
 	for {
 		b, err := br.ReadByte()
 		if err != nil {
-			if err == io.EOF && len(buf) > 0 {
+			if errors.Is(err, io.EOF) && len(buf) > 0 {
 				return string(buf), nil
 			}
 			return "", err
