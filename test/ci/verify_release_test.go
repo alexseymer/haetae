@@ -2,6 +2,7 @@ package ci_test
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -100,8 +101,8 @@ func TestVerifyReleaseRejects(t *testing.T) {
 				}
 			}
 			out, _, err := runVerify(t, tc.image, tc.version, fx)
-			ee, ok := err.(*exec.ExitError)
-			if err == nil || !ok || ee.ExitCode() != tc.code {
+			var ee *exec.ExitError
+			if err == nil || !errors.As(err, &ee) || ee.ExitCode() != tc.code {
 				t.Fatalf("want exit %d, got %v\n%s", tc.code, err, out)
 			}
 		})
