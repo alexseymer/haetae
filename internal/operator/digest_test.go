@@ -48,6 +48,7 @@ func TestHealthKindNeverCleanOnFailure(t *testing.T) {
 		{store.ContainerScanHealth{ScanStatus: store.ScanPending}, "pending"},
 		{store.ContainerScanHealth{ScanStatus: store.ScanOK, MatchStatus: "pending"}, "pending"},
 		{store.ContainerScanHealth{ScanStatus: store.ScanOK, MatchStatus: store.MatchFailed}, "failed"},
+		{store.ContainerScanHealth{ScanStatus: store.ScanOK, MatchStatus: store.MatchUnsupported}, "failed"},
 		{store.ContainerScanHealth{ScanStatus: "none"}, "none"},
 		{store.ContainerScanHealth{ScanStatus: store.ScanOK, MatchStatus: store.MatchOK}, "ok"},
 	}

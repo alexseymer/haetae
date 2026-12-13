@@ -815,7 +815,7 @@ func (s *Service) toolListFindings(ctx context.Context, org uuid.UUID, container
 		}
 		data := map[string]any{
 			"containers": []map[string]any{containerData(c)},
-			"scan":       map[string]any{"status": oneOf(scan.Status, "ok", "failed", "timeout", "oom", "unsupported", "pending", "none"), "match_status": oneOf(scan.MatchStatus, "", "ok", "failed", "pending", "none")},
+			"scan":       map[string]any{"status": oneOf(scan.Status, "ok", "failed", "timeout", "oom", "unsupported", "pending", "none"), "match_status": oneOf(scan.MatchStatus, "", "ok", "failed", "unsupported", "pending", "none")},
 			"vulns":      map[string]any{"total": len(fs), "counts": counts, "top": vulnD},
 			"misconfigs": mD,
 			"outbound":   oD,

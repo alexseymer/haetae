@@ -1,5 +1,5 @@
 import { safeHttpsHref } from "./deploy";
-import type { ContainerVuln, ScanStatus } from "../api/securityTypes";
+import type { ContainerVuln, MatchStatus, ScanStatus } from "../api/securityTypes";
 
 /** Plain-words misconfiguration kind labels. */
 export function misconfigKindLabel(kind: string): string {
@@ -52,6 +52,10 @@ export function isScanFailedStatus(status: ScanStatus | string): boolean {
   );
 }
 
+export function isMatchFailedStatus(status: MatchStatus | string): boolean {
+  return status === "failed" || status === "unsupported";
+}
+
 /** Status line for a container vulnerability card. */
 export function containerScanStatusLine(
   c: ContainerVuln,
@@ -62,8 +66,8 @@ export function containerScanStatusLine(
     const reason = c.scan.error || c.scan.status;
     return `Scan failed: ${reason}`;
   }
-  if (c.match.status === "failed") {
-    const reason = c.match.error || "match failed";
+  if (isMatchFailedStatus(c.match.status)) {
+    const reason = c.match.error || c.match.status || "match failed";
     return `Scan failed: ${reason}`;
   }
   if (c.scan.status === "none" || c.scan.status === "pending") {

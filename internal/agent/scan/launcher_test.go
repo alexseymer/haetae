@@ -149,18 +149,29 @@ func TestLauncherTimeout(t *testing.T) {
 	if res.Status != StatusTimeout {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
+	if res.Error != "inventory timed out" {
+		t.Fatalf("timeout reason = %q", res.Error)
+	}
+	if strings.Contains(res.Error, "inventory cap") {
+		t.Fatalf("timeout must stay distinct from over-cap: %q", res.Error)
+	}
 	if time.Since(start) > 3*time.Second {
 		t.Fatal("timeout took too long")
 	}
 }
 
 func TestLauncherOOM(t *testing.T) {
-	res := launcherFor(t, "ok", "oom_kill 1\n", "5000").Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	l := launcherFor(t, "ok", "oom_kill 1\n", "5000")
+	l.MemBytes = 64 << 20
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
 	if res.Status != StatusOOM {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
 	if res.PeakMemory != 5000 {
 		t.Fatalf("peak=%d", res.PeakMemory)
+	}
+	if !strings.Contains(res.Error, "image over inventory cap") || !strings.Contains(res.Error, "64 MiB") {
+		t.Fatalf("oom reason must name the cap: %q", res.Error)
 	}
 }
 

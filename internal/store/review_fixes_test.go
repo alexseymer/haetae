@@ -64,6 +64,14 @@ func TestScanOKButNotMatchedIsPendingNotClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("failed", 0, true)
+	if err := s.SetMatchState(ctx, org.ID, "img1", store.MatchUnsupported, "unsupported distro: notadistribution 1.0", nil); err != nil {
+		t.Fatal(err)
+	}
+	check("unsupported", 0, true)
+	views, err := s.ContainerVulnViews(ctx, org.ID, h.ID)
+	if err != nil || len(views) != 1 || len(views[0].Findings) != 0 {
+		t.Fatalf("unsupported must never surface findings as clean: %+v err=%v", views, err)
+	}
 	if err := s.SetMatchState(ctx, org.ID, "img1", store.MatchOK, "", nil); err != nil {
 		t.Fatal(err)
 	}

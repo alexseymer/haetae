@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func (m *memVulnStore) SetMatchState(_ context.Context, orgID uuid.UUID, imageID
 	return nil
 }
 
-func TestMatchImageEmptySbomReportsNoPackages(t *testing.T) {
+func TestMatchImageEmptySbomIsMatchFailed(t *testing.T) {
 	org := uuid.New()
 	st := newMemVulnStore()
 	st.sboms[st.key(org, "scratch")] = store.Sbom{
@@ -120,15 +121,39 @@ func TestMatchImageEmptySbomReportsNoPackages(t *testing.T) {
 	if err := mgr.MatchImage(context.Background(), org, "scratch"); err != nil {
 		t.Fatal(err)
 	}
+	if fake.Calls != 0 {
+		t.Fatalf("matcher calls = %d, want 0 (empty SBOM must not MatchOK)", fake.Calls)
+	}
 	ms := st.match[st.key(org, "scratch")]
-	if ms.Status != store.MatchOK {
-		t.Fatalf("status = %q, want ok (empty SBOM is not a failed scan)", ms.Status)
+	if ms.Status != store.MatchFailed {
+		t.Fatalf("status = %q, want failed (never clean zero findings)", ms.Status)
 	}
-	if ms.Error != "no packages" {
-		t.Fatalf("error = %q, want %q (not 'no vulnerabilities')", ms.Error, "no packages")
+	if ms.Error != "empty SBOM: no packages found" {
+		t.Fatalf("error = %q, want empty SBOM reason", ms.Error)
 	}
-	if len(st.findings[st.key(org, "scratch")]) != 0 {
-		t.Fatalf("findings = %+v, want none", st.findings[st.key(org, "scratch")])
+}
+
+func TestMatchImageUnsupportedDistro(t *testing.T) {
+	org := uuid.New()
+	st := newMemVulnStore()
+	st.sboms[st.key(org, "img-un")] = store.Sbom{
+		OrgID: org, ImageID: "img-un", DistroName: "notadistribution", DistroVersion: "9",
+		Packages: []store.SbomPackage{{Name: "libfoo", Version: "1.0.0", Type: "apk"}},
+	}
+	fake := &vuln.FakeMatcher{Err: &grypedb.UnsupportedDistroError{Name: "notadistribution", Version: "9"}}
+	mgr := vuln.NewManager(st, vuln.Config{ListingURL: "off", DataDir: t.TempDir()}, nil, nil)
+	mgr.SetMatcherForTest(fake)
+
+	err := mgr.MatchImage(context.Background(), org, "img-un")
+	if !errors.Is(err, grypedb.ErrUnsupportedDistro) {
+		t.Fatalf("err = %v, want ErrUnsupportedDistro", err)
+	}
+	ms := st.match[st.key(org, "img-un")]
+	if ms.Status != store.MatchUnsupported {
+		t.Fatalf("status = %q, want unsupported", ms.Status)
+	}
+	if !strings.Contains(ms.Error, "notadistribution") {
+		t.Fatalf("error = %q, want distro in reason", ms.Error)
 	}
 }
 

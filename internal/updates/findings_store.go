@@ -9,12 +9,20 @@ import (
 	"github.com/alexseymer/haetae/internal/store"
 )
 
+// findingsQuerier is the store surface StoreFindings needs (*store.Store).
+type findingsQuerier interface {
+	ImageVulnIDs(ctx context.Context, orgID uuid.UUID, imageID string, criticalOnly bool) ([]string, error)
+	GetMatchState(ctx context.Context, orgID uuid.UUID, imageID string) (store.ImageMatchState, error)
+}
+
 // StoreFindings looks up vulnerability findings for image update decisions.
 type StoreFindings struct {
-	Store *store.Store
+	Store findingsQuerier
 }
 
 // RunningFindings returns findings for imageID (docker image id or digest).
+// When the match state is not ok, findings are unknown (nil), never treated as
+// a clean zero that a candidate "fixes".
 func (l StoreFindings) RunningFindings(orgID, runningImageID string) ([]Finding, error) {
 	if l.Store == nil || runningImageID == "" {
 		return nil, nil
@@ -25,6 +33,13 @@ func (l StoreFindings) RunningFindings(orgID, runningImageID string) ([]Finding,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ms, err := l.Store.GetMatchState(ctx, org, runningImageID)
+	if err != nil {
+		return nil, err
+	}
+	if ms.Status != store.MatchOK {
+		return nil, nil
+	}
 	// Exact, untruncated: a LIMIT could hide a present critical CVE and make it
 	// look fixed in the candidate.
 	ids, err := l.Store.ImageVulnIDs(ctx, org, runningImageID, true)
