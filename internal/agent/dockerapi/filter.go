@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/alexseymer/haetae/internal/dockerallow"
 )
 
 // ErrCallNotAllowed is returned when a request is refused by the allowlist
@@ -67,76 +68,8 @@ func resetRefuseLog() {
 	refuseLogMu.Unlock()
 }
 
-// refuseLogKey maps a refused request onto a bounded key: an AllowedCalls
-// pattern (method + path template) when the path loosely matches that entry,
-// otherwise the single "other" bucket. Never keys on the raw path.
 func refuseLogKey(method, path string) string {
-	ensureCompiled()
-	if !compileOK {
-		return "other"
-	}
-	path = stripAPIVersion(path)
-	if i := strings.IndexByte(path, '?'); i >= 0 {
-		path = path[:i]
-	}
-	for _, c := range compiledCalls {
-		if method == c.method && matchPartsLoose(c.parts, path) {
-			return c.method + " " + c.call.Path
-		}
-	}
-	return "other"
-}
-
-// matchPartsLoose is like matchParts but accepts any non-empty, non-dot
-// segment for {id} / {name}. Used only to bucket refusal logs.
-func matchPartsLoose(parts []pathPart, path string) bool {
-	if path == "" || path[0] != '/' {
-		return false
-	}
-	rest := path
-	for i, p := range parts {
-		if rest == "" || rest[0] != '/' {
-			return false
-		}
-		rest = rest[1:]
-		seg, next := cutSegment(rest)
-		switch p.kind {
-		case kindLit:
-			if seg != p.lit {
-				return false
-			}
-			rest = next
-		case kindID:
-			if seg == "" || seg == "." || seg == ".." {
-				return false
-			}
-			rest = next
-		case kindName:
-			return matchNameLoose(parts[i+1:], seg, next)
-		}
-	}
-	return rest == ""
-}
-
-func matchNameLoose(after []pathPart, firstSeg, rest string) bool {
-	seg := firstSeg
-	tail := rest
-	for {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-		if len(after) == 0 {
-			return tail == ""
-		}
-		if matchPartsLoose(after, tail) {
-			return true
-		}
-		if tail == "" || tail[0] != '/' {
-			return false
-		}
-		tail = tail[1:]
-		seg, tail = cutSegment(tail)
-	}
+	return dockerallow.LogBucketKey(dockerallow.Agent, method, path)
 }
 
 func truncateLoggedPath(path string) string {
@@ -208,16 +141,9 @@ type allowTransport struct {
 func (t *allowTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	path := ""
 	if req.URL != nil {
-		if req.URL.Opaque != "" || req.URL.Fragment != "" {
-			path = req.URL.Path
-			err := &CallNotAllowedError{Method: req.Method, Path: path}
-			refusedCalls.Add(1)
-			logRefusal(req.Method, path, err)
-			return nil, err
-		}
 		path = req.URL.Path // decoded; %2F in {id} becomes an extra segment and fails MatchAllowed
 	}
-	if _, ok := MatchAllowed(req.Method, path); !ok {
+	if _, ok := dockerallow.MatchURL(dockerallow.Agent, req.Method, req.URL); !ok {
 		err := &CallNotAllowedError{Method: req.Method, Path: path}
 		refusedCalls.Add(1)
 		logRefusal(req.Method, path, err)
