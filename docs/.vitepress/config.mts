@@ -107,7 +107,8 @@ export default withMermaid(
             { text: 'Asking the operator', link: '/guides/asking-the-operator' },
             { text: 'Summarising logs', link: '/guides/summarising-logs' },
             { text: 'Watching vulnerabilities', link: '/guides/watching-vulnerabilities' },
-            { text: 'Chat commands', link: '/guides/chat-commands' }
+            { text: 'Chat commands', link: '/guides/chat-commands' },
+            { text: 'Signal', link: '/guides/signal' }
           ]
         },
         {

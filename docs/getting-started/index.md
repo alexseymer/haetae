@@ -8,7 +8,7 @@ Throughout the documentation we follow one small shop. It has three parts: an **
 2. [First login](./first-login). Create the first administrator account.
 3. [Enroll a host](./enroll-a-host). Connect hel1-prod, the machine that runs your shop, with one command.
 4. [Deploy an app](./deploy-an-app). Put the shop (or the small example app) on the host.
-5. [Connect a chat channel](./connect-chat). Get alerts and the daily briefing in Telegram, Slack, email or Signal.
+5. [Connect a chat channel](./connect-chat). Get alerts and the daily briefing in Telegram, Slack or email (Signal needs the optional Compose profile; see [Signal](../guides/signal)).
 6. [Turn on the AI operator](./turn-on-the-operator). Optional. Ask questions in plain language.
 
 Before you start, check what is not available yet. There is no published container image, so you build the server image yourself from the source code, which takes a few minutes. The page on [what is tested and what is not](../tested) explains which parts have been tried against real services and which have not.

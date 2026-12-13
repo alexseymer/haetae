@@ -10,3 +10,4 @@ These guides each cover one task. They assume you have finished [Getting started
 - [Summarising logs](./summarising-logs): the short digest of warnings and errors.
 - [Watching vulnerabilities](./watching-vulnerabilities): software scans, security findings and image updates.
 - [Chat commands](./chat-commands): what you can type to the bot.
+- [Signal](./signal): optional `signal-cli` Compose profile, registration and linking.

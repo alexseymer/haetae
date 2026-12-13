@@ -118,7 +118,7 @@ export function GettingStarted({ hosts, onAddHost }: GettingStartedProps) {
     {
       id: "chat",
       title: "Connect a chat channel",
-      text: "Get incident messages and the daily briefing in Telegram, Slack, email or Signal.",
+      text: "Get incident messages and the daily briefing in Telegram, Slack or email (Signal needs the optional Compose profile).",
       done: progress.chat,
       action: (
         <Link className="btn btn-secondary" to="/settings?tab=chat">

@@ -66,6 +66,10 @@ export const pageMeta: Record<string, { title: string; description: string }> = 
     title: 'Chat commands',
     description: 'What you can type to the Haetae bot: linking, log and security summaries, replies and questions.'
   },
+  'guides/signal.md': {
+    title: 'Signal',
+    description: 'Enable the optional signal-cli Compose profile, register or link a number, and connect Signal chat.'
+  },
   'concepts/index.md': {
     title: 'Concepts in plain words',
     description: 'Host, agent, container, incident, autonomy levels, evidence, redaction and untrusted log text explained simply.'

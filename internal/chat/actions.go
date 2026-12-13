@@ -64,8 +64,9 @@ func (s *Service) HandleSignalKeyword(ctx context.Context, channel, externalID, 
 	}
 	acc, err := s.st.GetChatAccountByExternal(ctx, channel, externalID)
 	if err != nil {
+		// Unlinked senders get no reply (same as free-text inbound, not /link|/start).
 		s.auditReject(channel, externalID, "action_unlinked", err)
-		return replyActionRejected, nil
+		return "", nil
 	}
 	msg, err := s.st.FindOutboundByShortRef(ctx, acc.OrgID, channel, messageRef)
 	if err != nil {
