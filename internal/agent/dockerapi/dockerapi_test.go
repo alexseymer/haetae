@@ -21,7 +21,13 @@ func startUnixServer(t *testing.T, handler http.Handler) *Client {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	srv := &http.Server{Handler: handler}
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := MatchAllowed(r.Method, r.URL.Path); !ok {
+			t.Errorf("dockerapi request %s %s is not in AllowedCalls", r.Method, r.URL.Path)
+		}
+		handler.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: wrapped}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() {
 		_ = srv.Close()

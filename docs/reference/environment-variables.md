@@ -12,7 +12,7 @@ Settings for the Haetae server go into `/opt/haetae/haetae.env`, one `KEY=value`
 
 ## Chat
 
-`HAETAE_TELEGRAM_TOKEN` is the token of your Telegram bot. `HAETAE_SLACK_APP_TOKEN` and `HAETAE_SLACK_BOT_TOKEN` are the two Slack tokens, and both are required. `HAETAE_SMTP_ADDR` is the mail server as `host:port`, `HAETAE_SMTP_FROM` the sender address, and `HAETAE_SMTP_USER` and `HAETAE_SMTP_PASS` the optional login. `HAETAE_SIGNAL_URL` is the address of your own `signal-cli` service. `HAETAE_CHAT_SECRET` is an optional secret for signing buttons, at least 32 bytes; if you leave it out, one is created and stored.
+`HAETAE_TELEGRAM_TOKEN` is the token of your Telegram bot. `HAETAE_SLACK_APP_TOKEN` and `HAETAE_SLACK_BOT_TOKEN` are the two Slack tokens, and both are required. `HAETAE_SMTP_ADDR` is the mail server as `host:port`, `HAETAE_SMTP_FROM` the sender address, and `HAETAE_SMTP_USER` and `HAETAE_SMTP_PASS` the optional login. `HAETAE_SIGNAL_URL` is the JSON-RPC HTTP address of `signal-cli` (with the optional Compose profile `signal`, use `http://signal:8080/api/v1/rpc`; see [Signal](../guides/signal)). `HAETAE_SIGNAL_ACCOUNT` is the local Signal number or ACI to use after you register or link; required when signal-cli has more than one local account, and recommended even with one. `HAETAE_CHAT_SECRET` is an optional secret for signing buttons, at least 32 bytes; if you leave it out, one is created and stored.
 
 ## AI operator
 

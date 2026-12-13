@@ -155,7 +155,7 @@ type ContainerScanHealth struct {
 	ScanStatus  string // pending|ok|failed|timeout|oom|unsupported, or "none" (never scanned)
 	ScanError   string
 	ImageID     string
-	MatchStatus string // ok|failed|pending, or "none" (no match row)
+	MatchStatus string // ok|failed|unsupported|pending, or "none" (no match row)
 }
 
 // RunningContainerScanHealth returns the latest scan and match state of every

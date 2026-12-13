@@ -18,6 +18,43 @@ for agent and inventory (the files the server serves at `/download/`, names unch
 their own `bin/dist/SHA256SUMS`) and builds the server with the web UI embedded.
 A `-dirty` suffix means the tracked files differ from HEAD; do not publish such a build.
 
+## Cut a release candidate (H7)
+
+A release candidate is a pre-release tag so the publish path runs for real without moving
+`:latest`. Use a hyphenated version (release.yml treats any `-` in the version as pre-release):
+
+```bash
+git tag v0.9.0-rc1
+git push origin v0.9.0-rc1
+```
+
+That runs `.github/workflows/release.yml`: build, multi-arch push to
+`ghcr.io/alexseymer/haetae-server:0.9.0-rc1` (no `:latest`), cosign keyless sign of the
+image digest, and a GitHub pre-release with the binaries and `SHA256SUMS`.
+
+After the workflow finishes, record evidence in `docs/contributors/acceptance.md`
+(under "What these results do not show" / the S10 and S11 rows as appropriate):
+
+1. **Cosign verify** — digests and exit status from `make verify-release` (or the
+   Release check workflow). Paste the image digest reference used.
+2. **arm64 start** — output of `scripts/smoke-arm64.sh` (agent and server `--version`
+   under qemu). Note whether enroll was run (hardware vs emulation); enroll under
+   emulation is not part of the smoke script.
+3. **Install-to-login with the published image** — time from pulling
+   `ghcr.io/alexseymer/haetae-server:<version>` through a working login (S11, under
+   5 minutes). Prefer the published image, not a locally built one.
+
+Manual check without cutting another tag: Actions → **Release check** → Run workflow
+with `image` = `ghcr.io/alexseymer/haetae-server@sha256:…` and `version` = `0.9.0-rc1`.
+That runs `scripts/verify-release.sh` and `scripts/smoke-arm64.sh` (read-only permissions).
+
+```bash
+# Local equivalent (needs cosign, gh, network):
+make verify-release IMAGE=ghcr.io/alexseymer/haetae-server@sha256:… VERSION=0.9.0-rc1
+# After downloading arm64 binaries from the release into bin/arm64-smoke:
+bash scripts/smoke-arm64.sh bin/arm64-smoke
+```
+
 ## Publishing (GitHub Actions)
 
 ```bash
@@ -33,17 +70,28 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`, which:
 3. signs the image digest with cosign keyless (GitHub OIDC, recorded in the Sigstore log);
 4. creates the GitHub Release with generated notes, the binaries, the tarballs and `SHA256SUMS`.
 
-Verify a published image:
+Verify a published image and its release assets:
 
 ```bash
-cosign verify ghcr.io/alexseymer/haetae-server:<version> \
-  --certificate-identity-regexp '^https://github.com/alexseymer/haetae/\.github/workflows/release\.yml@refs/tags/v' \
+make verify-release IMAGE=ghcr.io/alexseymer/haetae-server@sha256:… VERSION=<version>
+```
+
+`scripts/verify-release.sh` runs `cosign verify` with the pinned identity of this
+repository's release workflow and checks the downloaded `SHA256SUMS`. Equivalent manual
+cosign flags:
+
+```bash
+cosign verify ghcr.io/alexseymer/haetae-server@sha256:… \
+  --certificate-identity-regexp '^https://github\.com/alexseymer/haetae/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 and the downloaded files with `sha256sum -c SHA256SUMS`. The workflow needs no secrets beyond
 `GITHUB_TOKEN`. The first push creates the package as private: set it to public once in the
 repository's package settings so installers can pull without logging in.
+
+Only the image is cosign-signed. Binaries and tarballs are protected by `SHA256SUMS` on the
+GitHub Release (corruption, not signature identity).
 
 ## Artifacts (bin/release)
 
@@ -96,11 +144,19 @@ The root run was meant to exercise the live conntrack netlink listener as in the
 not confirmed for this run. Raw output: `bench/m7/results-release/`.
 Earlier builds: M7 20.21 MiB (non-root), 17.41 MiB (root).
 
+## Real-stack suites on pull requests (H8)
+
+`.github/workflows/nightly.yml` still runs every real-stack leg (`test-e2e`, `test-deploy`,
+`test-alerts`, `test-security`, `test-operator`). On pull requests, `ci.yml` runs only the
+subset selected by `scripts/changed-suites.sh` from `git diff --name-only <base>...HEAD`
+(wall-clock budget ≤ 60 minutes). Docs-only changes skip the job. The path table lives in
+that script and is covered by `test/ci/changed_suites_test.go`.
+
 ## Not done
 
 - The release workflow has not run yet (no tag has been pushed); the published image is built from the root `Dockerfile` (source build, QEMU for arm64), not from the `make release-image` context.
 - Only the image is signed; the tarballs and `SHA256SUMS` are not, so SHA256SUMS protects against corruption only.
-- arm64 binaries are never executed here (no qemu-user, no arm64 host); only ELF headers are checked.
+- arm64 `--version` smoke is prepared (`scripts/smoke-arm64.sh`); enroll and RSS on arm64 still need a release-candidate run (hardware or emulation) recorded in acceptance.md.
 - The arm64 image is built only when `docker buildx` exists; this host has none, so only the
   amd64 image was built and tested and no OCI tarball was produced.
 - Tarballs are not reproducibly verified across machines.

@@ -155,6 +155,10 @@ func TestOperatorEvidenceRoundTripAndUniqueSeq(t *testing.T) {
 func TestOperatorActionLifecycle(t *testing.T) {
 	o := seedTwoOrgs(t)
 	ctx := context.Background()
+	userA, err := o.s.UserByEmail(ctx, "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ev, err := o.s.InsertEvidence(ctx, store.AIEvidence{OrgID: o.orgA.ID, ConversationID: uuid.New(), Seq: 1, Kind: "containers", Trusted: true, Title: "t"})
 	if err != nil {
 		t.Fatal(err)
@@ -168,18 +172,56 @@ func TestOperatorActionLifecycle(t *testing.T) {
 	if err != nil || got.Outcome != "awaiting_approval" || len(got.EvidenceIDs) != 1 || got.EvidenceIDs[0] != ev.ID {
 		t.Fatalf("action = %+v, %v", got, err)
 	}
+	if got.ApprovedBy != nil || got.ApprovedAt != nil {
+		t.Fatalf("unclaimed action has approver: %+v", got)
+	}
 	if _, err := o.s.GetAction(ctx, o.orgB.ID, a.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign GetAction err = %v", err)
 	}
-	if _, err := o.s.ClaimApprovedAction(ctx, o.orgB.ID, a.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgB.ID, a.ID, userA.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign claim err = %v", err)
 	}
-	c, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID)
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, uuid.Nil, time.Time{}); err == nil {
+		t.Fatal("nil approvedBy accepted")
+	}
+	// An approver from another Organisation is refused and records nothing.
+	userB, err := o.s.UserByEmail(ctx, "b@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userB.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("foreign approver claim err = %v", err)
+	}
+	// A proposal created before notBefore has expired and is not claimed.
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Now().Add(time.Hour)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired claim err = %v", err)
+	}
+	if still, err := o.s.GetAction(ctx, o.orgA.ID, a.ID); err != nil || still.Outcome != "awaiting_approval" || still.ApprovedBy != nil {
+		t.Fatalf("after refused claims: %+v, %v", still, err)
+	}
+	before := time.Now().UTC().Add(-time.Second)
+	c, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Time{})
 	if err != nil || c.Outcome != "sent" || c.Origin != "approved" {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
-	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID); !errors.Is(err, store.ErrNotFound) {
+	if c.ApprovedBy == nil || *c.ApprovedBy != userA.ID || c.ApprovedAt == nil || c.ApprovedAt.Before(before) {
+		t.Fatalf("approver not recorded: by=%v at=%v", c.ApprovedBy, c.ApprovedAt)
+	}
+	if _, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, a.ID, userA.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("second claim err = %v", err)
+	}
+	list, err := o.s.ListActions(ctx, o.orgA.ID, 10)
+	if err != nil || len(list) == 0 || list[0].ID != a.ID || list[0].ApprovedBy == nil || *list[0].ApprovedBy != userA.ID {
+		t.Fatalf("ListActions = %+v, %v", list, err)
+	}
+	other, err := o.s.ListActions(ctx, o.orgB.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range other {
+		if row.ID == a.ID {
+			t.Fatalf("ListActions leaked org A action: %+v", other)
+		}
 	}
 	if err := o.s.UpdateActionOutcome(ctx, o.orgA.ID, a.ID, "succeeded", "ok"); err != nil {
 		t.Fatal(err)
@@ -198,6 +240,22 @@ func TestOperatorActionLifecycle(t *testing.T) {
 func TestOperatorTablesIsolatedByRLS(t *testing.T) {
 	o := seedTwoOrgs(t)
 	ctx := context.Background()
+	userA, err := o.s.UserByEmail(ctx, "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Claim an org A action so approved_by is set; org B must not read it.
+	pending, err := o.s.InsertAction(ctx, store.AIAction{
+		OrgID: o.orgA.ID, HostID: &o.hostA.ID, ContainerID: "claim-c",
+		Level: "suggest", Origin: "proposed", Outcome: "awaiting_approval",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := o.s.ClaimApprovedAction(ctx, o.orgA.ID, pending.ID, userA.ID, time.Time{})
+	if err != nil || claimed.ApprovedBy == nil {
+		t.Fatalf("claim = %+v, %v", claimed, err)
+	}
 	b := o.s.ForOrg(o.orgB.ID)
 	for _, table := range []string{"ai_evidence", "ai_usage", "ai_actions"} {
 		var other int
@@ -208,12 +266,29 @@ func TestOperatorTablesIsolatedByRLS(t *testing.T) {
 			t.Errorf("%s: org B read %d rows of org A", table, other)
 		}
 	}
+	// Crafted query: another Organisation cannot read the approver column.
+	var leaked int
+	if err := b.QueryRowForTest(ctx, `
+		SELECT count(*) FROM ai_actions
+		WHERE approved_by = $1 OR id = $2`, userA.ID, pending.ID).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked != 0 {
+		t.Fatalf("org B read approver/action of org A: %d rows", leaked)
+	}
 	// Typed accessors through the scoped view also see only their own rows.
 	if n, err := b.UsageToday(ctx, o.orgA.ID, time.Now()); err != nil || n.Total() != 0 {
 		t.Fatalf("scoped UsageToday of another org = %+v, %v", n, err)
 	}
-	if _, err := b.GetAction(ctx, o.orgA.ID, uuid.New()); !errors.Is(err, store.ErrNotFound) {
+	if _, err := b.GetAction(ctx, o.orgA.ID, pending.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+	list, err := b.ListActions(ctx, o.orgA.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("ListActions leaked org A rows (incl. approver): %+v", list)
 	}
 }
 

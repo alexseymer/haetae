@@ -214,8 +214,9 @@ func (s *Service) sendRestart(ctx context.Context, hostID uuid.UUID, containerID
 // the pressing account; this re-checks everything the server owns: the stored
 // proposal is awaiting and unexpired, the level still allows it, the rate
 // limit, and that the container is still in the organisation. A proposal is
-// single use: it is claimed atomically before the command is sent.
-func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID uuid.UUID) error {
+// single use: it is claimed atomically before the command is sent. approvedBy
+// is the verified account's user id, written on the claim.
+func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approvedBy uuid.UUID) error {
 	act, err := s.cfg.Store.GetAction(ctx, orgID, approvalID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -264,7 +265,7 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID uuid.UU
 		s.actMu.Unlock()
 		return refuse("restart limit reached")
 	}
-	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID)
+	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID, approvedBy, s.cfg.Now().Add(-approvalTTL))
 	s.actMu.Unlock()
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

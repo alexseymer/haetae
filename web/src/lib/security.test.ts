@@ -4,6 +4,7 @@ import {
   containerScanStatusLine,
   hostSecurityBadgeText,
   imageUpdateDecisionLabel,
+  isMatchFailedStatus,
   isScanFailedStatus,
   misconfigKindLabel,
   vulnIdHref,
@@ -88,6 +89,44 @@ describe("security helpers", () => {
     expect(isScanFailedStatus("unsupported")).toBe(true);
     expect(isScanFailedStatus("ok")).toBe(false);
     expect(isScanFailedStatus("none")).toBe(false);
+    expect(isMatchFailedStatus("failed")).toBe(true);
+    expect(isMatchFailedStatus("unsupported")).toBe(true);
+    expect(isMatchFailedStatus("ok")).toBe(false);
+  });
+
+  it("shows unsupported distro match reason", () => {
+    expect(
+      containerScanStatusLine(
+        baseContainer({
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          match: {
+            status: "unsupported",
+            error: "unsupported distro: notadistribution 1.0",
+            dbBuiltAt: null,
+          },
+        }),
+        () => "x",
+        () => "y",
+      ),
+    ).toBe("Scan failed: unsupported distro: notadistribution 1.0");
+  });
+
+  it("shows empty SBOM match failure, not Scanned", () => {
+    expect(
+      containerScanStatusLine(
+        baseContainer({
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          match: {
+            status: "failed",
+            error: "empty SBOM: no packages found",
+            dbBuiltAt: null,
+          },
+          counts: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+        }),
+        () => "1 hr ago",
+        () => "d",
+      ),
+    ).toBe("Scan failed: empty SBOM: no packages found");
   });
 
   it("links CVE ids only via https URLs", () => {

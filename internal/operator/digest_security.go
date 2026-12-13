@@ -60,7 +60,7 @@ func healthKind(v store.ContainerScanHealth) string {
 		switch v.MatchStatus {
 		case store.MatchOK:
 			return "ok"
-		case store.MatchFailed:
+		case store.MatchFailed, store.MatchUnsupported:
 			return "failed"
 		}
 		return "pending" // scanned, not matched yet: unknown, not clean
@@ -374,7 +374,7 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 				if len(d) >= maxHealthPerHost {
 					break
 				}
-				d = append(d, map[string]any{"container_id": safeID(v.ContainerID), "scan_status": oneOf(v.ScanStatus, "none", "pending", "ok", "failed", "timeout", "oom", "unsupported"), "match_status": oneOf(v.MatchStatus, "none", "ok", "failed", "pending")})
+				d = append(d, map[string]any{"container_id": safeID(v.ContainerID), "scan_status": oneOf(v.ScanStatus, "none", "pending", "ok", "failed", "timeout", "oom", "unsupported"), "match_status": oneOf(v.MatchStatus, "none", "ok", "failed", "unsupported", "pending")})
 				u = append(u, map[string]any{"container_id": safeID(v.ContainerID), "name": truncateBytes(v.Name, 120), "image": truncateBytes(v.Image, 200), "error": truncateBytes(v.ScanError, 200)})
 			}
 			return d, u

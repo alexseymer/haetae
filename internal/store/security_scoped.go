@@ -31,7 +31,7 @@ type ContainerScanView struct {
 	ScanError   string
 	ScanAt      *time.Time
 	ToolVersion string
-	MatchStatus string // ok|failed|pending|none (none = never matched)
+	MatchStatus string // ok|failed|unsupported|pending|none (none = never matched)
 	MatchError  string
 	DBBuiltAt   *time.Time
 	Counts      SeverityCounts
@@ -281,7 +281,7 @@ func (s *Store) HostVulnBadgeSummary(ctx context.Context, orgID, hostID uuid.UUI
 	}
 	var sum HostVulnSummary
 	for _, v := range views {
-		if scanFailedStatus(v.ScanStatus) || v.MatchStatus == MatchFailed {
+		if scanFailedStatus(v.ScanStatus) || matchFailedStatus(v.MatchStatus) {
 			sum.ScanFailed = true
 			continue
 		}
@@ -301,6 +301,14 @@ func (s *Store) HostVulnBadgeSummary(ctx context.Context, orgID, hostID uuid.UUI
 func scanFailedStatus(status string) bool {
 	switch status {
 	case ScanFailed, ScanTimeout, ScanOOM, ScanUnsupported:
+		return true
+	}
+	return false
+}
+
+func matchFailedStatus(status string) bool {
+	switch status {
+	case MatchFailed, MatchUnsupported:
 		return true
 	}
 	return false

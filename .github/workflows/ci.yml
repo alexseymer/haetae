@@ -151,3 +151,104 @@ jobs:
       - name: Full log of the failing test
         if: failure()
         run: tail -n 150 selfhost-full.log || true
+
+  # Real-stack suites on pull requests only (H8). Path-filtered via
+  # scripts/changed-suites.sh; the full matrix stays in nightly.yml.
+  #
+  # Per-PR budget: only matching nightly legs, as a matrix in parallel.
+  # Wall-clock is the longest leg (about 40 minutes in practice, 60 at most).
+  # Only documentation-only changes skip this job; every other path selects at
+  # least test-alerts (see scripts/changed-suites.sh). The worst case is five
+  # legs. A newer push cancels the run of the older one.
+  select-suites:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
+      any: ${{ steps.select.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Select real-stack targets for changed paths
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # NUL-separated and without rename detection: odd file names and the old
+          # path of a rename must still select their suites. A crash of the script
+          # fails the job instead of selecting nothing.
+          suites=$(git diff --name-only -z --no-renames "${BASE_SHA}...HEAD" | bash scripts/changed-suites.sh -z)
+          if [ -z "$suites" ]; then
+            echo "any=false" >> "$GITHUB_OUTPUT"
+            echo "suites=[]" >> "$GITHUB_OUTPUT"
+            echo "Documentation only: no real-stack suites"
+            exit 0
+          fi
+          json=$(printf '%s\n' "$suites" | jq -R . | jq -s -c .)
+          echo "any=true" >> "$GITHUB_OUTPUT"
+          echo "suites=$json" >> "$GITHUB_OUTPUT"
+          echo "Selected: $json"
+
+  real-stack:
+    name: ${{ matrix.target }}
+    needs: select-suites
+    if: github.event_name == 'pull_request' && needs.select-suites.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.select-suites.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Docker Hub login (optional)
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        if: ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != '' }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Playwright and Chromium
+        if: matrix.target == 'test-e2e'
+        run: |
+          npm install -g playwright
+          sudo env "PATH=$PATH" playwright install-deps chromium
+          playwright install chromium
+          chrome="$(NODE_PATH="$(npm root -g)" node -e "console.log(require('playwright').chromium.executablePath())")"
+          sudo ln -sf "$chrome" /usr/bin/chromium
+          /usr/bin/chromium --version
+
+      - name: Pre-pull the sample image
+        if: matrix.target != 'test-e2e'
+        run: docker pull busybox:1.37
+
+      - name: Run make ${{ matrix.target }}
+        run: make ${{ matrix.target }}
+
+      - name: Show measurements
+        if: always()
+        run: grep -h MEASURE ./*-e2e.log 2>/dev/null || true
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-pr-${{ matrix.target }}
+          path: |
+            *.log
+            test/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,6 +1,6 @@
 # Install the server
 
-The Haetae server is the part you open in your browser. It is two containers, the Haetae server and its PostgreSQL database, started with Docker Compose. In our example you would put it on a small machine of its own, or on hel1-prod itself for a first trial. One machine can be both the server and a managed host.
+The Haetae server is the part you open in your browser. It is two containers by default, the Haetae server and its PostgreSQL database, started with Docker Compose. An optional third container for Signal (`signal-cli`) is available behind the Compose profile `signal`; see [Signal](../guides/signal). In our example you would put it on a small machine of its own, or on hel1-prod itself for a first trial. One machine can be both the server and a managed host.
 
 The self-hosted version has every feature. It does not send data to the Haetae authors. The server only reaches out to three things: the public vulnerability database list (so it can tell you about known security problems), and the chat services and AI provider that you choose to configure.
 

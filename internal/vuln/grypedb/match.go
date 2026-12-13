@@ -5,6 +5,7 @@ package grypedb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,34 @@ import (
 	"github.com/anchore/packageurl-go"
 	syftPkg "github.com/anchore/syft/syft/pkg"
 )
+
+// ErrUnsupportedDistro is returned when the SBOM names a distro Grype cannot match.
+var ErrUnsupportedDistro = errors.New("unsupported distro")
+
+// UnsupportedDistroError carries the distro name/version for user-facing reasons.
+type UnsupportedDistroError struct {
+	Name    string
+	Version string
+}
+
+func (e *UnsupportedDistroError) Error() string {
+	if e == nil {
+		return ErrUnsupportedDistro.Error()
+	}
+	name := strings.TrimSpace(e.Name)
+	ver := strings.TrimSpace(e.Version)
+	if name == "" {
+		return "unsupported distro: unknown"
+	}
+	if ver == "" {
+		return "unsupported distro: " + name
+	}
+	return "unsupported distro: " + name + " " + ver
+}
+
+func (e *UnsupportedDistroError) Is(target error) bool {
+	return target == ErrUnsupportedDistro
+}
 
 // Matcher matches SBOMs using a Grype v6 database directory (contains vulnerability.db).
 type Matcher struct {
@@ -104,6 +133,10 @@ func (m *Matcher) Match(ctx context.Context, sbom Sbom) ([]Finding, time.Time, e
 	default:
 	}
 
+	if err := checkDistroSupported(sbom); err != nil {
+		return nil, time.Time{}, err
+	}
+
 	d := distroFromSbom(sbom)
 	pkgs := packagesFromSbom(sbom, d)
 	vm := &grype.VulnerabilityMatcher{
@@ -140,12 +173,87 @@ func (m *Matcher) Match(ctx context.Context, sbom Sbom) ([]Finding, time.Time, e
 }
 
 func distroFromSbom(sbom Sbom) *distro.Distro {
-	name := strings.TrimSpace(strings.ToLower(sbom.DistroName))
-	if name == "" {
+	mapped, ok := resolveDistroMappedName(sbom)
+	if !ok {
 		return nil
 	}
 	ver := strings.TrimSpace(sbom.DistroVersion)
-	return distro.NewFromNameVersion(name, ver)
+	return distro.NewFromNameVersion(mapped, ver)
+}
+
+// resolveDistroMappedName tries DistroName, then each DistroIDLike token
+// (space-separated), and returns the first key present in distro.IDMapping.
+func resolveDistroMappedName(sbom Sbom) (string, bool) {
+	for _, cand := range distroNameCandidates(sbom) {
+		if _, ok := distro.IDMapping[cand]; ok {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
+func distroNameCandidates(sbom Sbom) []string {
+	var out []string
+	if name := strings.TrimSpace(strings.ToLower(sbom.DistroName)); name != "" {
+		out = append(out, name)
+	}
+	for _, part := range strings.Fields(strings.ToLower(sbom.DistroIDLike)) {
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// hasOSPackages reports whether the SBOM has OS packages that need a distro
+// for Grype to match (deb/apk/rpm/alpm, or a PURL with a distro= qualifier).
+func hasOSPackages(sbom Sbom) bool {
+	for _, p := range sbom.Packages {
+		switch strings.ToLower(strings.TrimSpace(p.Type)) {
+		case "deb", "apk", "rpm", "alpm":
+			return true
+		}
+		if purlHasDistroQualifier(p.PURL) {
+			return true
+		}
+	}
+	return false
+}
+
+func purlHasDistroQualifier(purl string) bool {
+	if purl == "" {
+		return false
+	}
+	pu, err := packageurl.FromString(purl)
+	if err != nil {
+		return strings.Contains(purl, "distro=")
+	}
+	for _, q := range pu.Qualifiers {
+		if q.Key == "distro" && q.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// checkDistroSupported rejects distros Grype cannot match. DistroName is tried
+// first, then each DistroIDLike token; the first IDMapping hit is accepted
+// (same resolution as distroFromSbom). An empty name with no IDLike hit is
+// allowed only when there are no OS packages (distroless/scratch with language
+// packages). An unknown name must not proceed to MatchOK with zero findings.
+func checkDistroSupported(sbom Sbom) error {
+	if _, ok := resolveDistroMappedName(sbom); ok {
+		return nil
+	}
+	name := strings.TrimSpace(strings.ToLower(sbom.DistroName))
+	ver := strings.TrimSpace(sbom.DistroVersion)
+	if name == "" {
+		if hasOSPackages(sbom) {
+			return &UnsupportedDistroError{Name: "", Version: ver}
+		}
+		return nil
+	}
+	return &UnsupportedDistroError{Name: name, Version: ver}
 }
 
 func packagesFromSbom(sbom Sbom, d *distro.Distro) []grypePkg.Package {

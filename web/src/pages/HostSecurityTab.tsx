@@ -21,6 +21,7 @@ import { INTROS } from "../lib/help";
 import {
   containerScanStatusLine,
   imageUpdateDecisionLabel,
+  isMatchFailedStatus,
   isScanFailedStatus,
   misconfigKindLabel,
   vulnIdHref,
@@ -342,7 +343,7 @@ function VulnCard({
   onScan: () => void;
 }) {
   const statusLine = containerScanStatusLine(c, formatRelativeTime, formatDateTime);
-  const failed = isScanFailedStatus(c.scan.status) || c.match.status === "failed";
+  const failed = isScanFailedStatus(c.scan.status) || isMatchFailedStatus(c.match.status);
   const showCounts = c.scan.status === "ok" && c.match.status === "ok";
 
   return (

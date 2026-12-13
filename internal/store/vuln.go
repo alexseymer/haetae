@@ -37,6 +37,9 @@ const (
 const (
 	MatchOK     = "ok"
 	MatchFailed = "failed"
+	// MatchUnsupported: SBOM distro is not one Grype can match. Never shown as
+	// a clean zero-finding result.
+	MatchUnsupported = "unsupported"
 	// MatchPending: SBOM stored but not matched yet (queue full, database not
 	// ready). The periodic re-match picks it up; the UI says "matching pending".
 	MatchPending = "pending"
@@ -706,7 +709,7 @@ func (s *Store) ReplaceFindings(ctx context.Context, orgID uuid.UUID, imageID st
 
 // SetMatchState upserts the match result for an image.
 func (s *Store) SetMatchState(ctx context.Context, orgID uuid.UUID, imageID, status, errText string, dbBuiltAt *time.Time) error {
-	if status != MatchOK && status != MatchFailed && status != MatchPending {
+	if status != MatchOK && status != MatchFailed && status != MatchUnsupported && status != MatchPending {
 		return fmt.Errorf("store: SetMatchState: bad status %q", status)
 	}
 	errText = clipVuln(errText, MaxVulnErrorBytes)

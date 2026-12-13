@@ -6,7 +6,7 @@ LDFLAGS := -s -w -X github.com/alexseymer/haetae/internal/version.Version=$(VERS
 GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION   := v1.9.0
 
-.PHONY: build test test-integration test-e2e test-deploy test-alerts test-security test-operator test-digests screenshots test-load test-selfhost bench-m7 web dist docker-image release release-image test-release bench-release-rss lint vuln fmt generate clean
+.PHONY: build test test-integration test-e2e test-deploy test-alerts test-security test-operator test-digests screenshots test-load test-selfhost bench-m7 web dist docker-image release release-image test-release bench-release-rss verify-release lint vuln fmt generate clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
@@ -103,6 +103,15 @@ bench-release-rss:
 	HAETAE_BENCH_RSS_DURATION=$${HAETAE_BENCH_RSS_DURATION:-3m} \
 	HAETAE_BENCH_RSS_OUT=$(CURDIR)/bench/m7/results-release/agent-rss.json \
 	  go test -tags bench -count=1 -timeout 30m -v -run TestAgentRSSWithScanSecurity ./test/bench/ 2>&1 | tee bench/m7/results-release/agent-rss.log
+
+# Verify a published release (cosign image + SHA256SUMS). Needs cosign and gh.
+# IMAGE=ghcr.io/alexseymer/haetae-server@sha256:... VERSION=x.y.z make verify-release
+# The values are read from the environment by the script, never expanded by make
+# into the shell text.
+verify-release:
+	@test -n "$$IMAGE" || (echo "IMAGE=ghcr.io/alexseymer/haetae-server@sha256:... required" >&2; exit 1)
+	@test -n "$$VERSION" || (echo "VERSION=x.y.z required" >&2; exit 1)
+	bash scripts/verify-release.sh "$$IMAGE" "$$VERSION"
 
 docker-image:
 	DOCKER_BUILDKIT=0 docker build --build-arg VERSION=$(VERSION) -t haetae-server:dev .

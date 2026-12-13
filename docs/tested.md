@@ -14,7 +14,7 @@ Everything ran on a single test machine, with two processor cores and 8 GB of me
 
 The AI was a scripted stand-in. It was used to check the rules around the AI: evidence, redaction, autonomy levels and limits. The connection formats for Anthropic and for OpenAI-compatible services were tried against test servers. **Haetae has not yet been run with a real AI provider**, so how good its answers are with a real model is not measured. The same goes for the log summaries and the vulnerability digest. The chat question path has also shown that some questions about containers are refused by the provider's safety filter, so do not rely on container questions always working.
 
-Chat services were not tried live. Telegram was tested against a fake Telegram server. Slack, Signal and email were covered only by tests of the code that talks to them. Expect small details to need fixing the first time, such as which permissions your Slack app needs.
+Chat services were not tried live. Telegram was tested against a fake Telegram server. Signal has a JSON-RPC/SSE contract test against a stub and an optional Compose profile; a live Signal account run is still outstanding. Slack and email were covered only by tests of the code that talks to them. Expect small details to need fixing the first time, such as which permissions your Slack app needs.
 
 Certificates from a public authority such as Let's Encrypt were not requested; the tests used Caddy's internal authority. Only the 64-bit Intel and AMD version of the agent was actually run. The ARM version was checked only by looking at the file header.
 

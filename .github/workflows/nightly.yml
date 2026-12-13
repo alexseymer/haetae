@@ -1,7 +1,8 @@
 name: Nightly
 
-# Real-stack acceptance suites (real server + agent + Docker). Too slow and heavy for every PR,
-# so they run nightly and on demand. Each leg is one make target; run it locally the same way.
+# Real-stack acceptance suites (real server + agent + Docker). Full matrix here.
+# Pull requests run a path-filtered subset only (scripts/changed-suites.sh in ci.yml).
+# Each leg is one make target; run it locally the same way.
 on:
   schedule:
     - cron: '17 2 * * *'

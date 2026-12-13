@@ -135,7 +135,7 @@ type Verdict struct {
 type Operator interface {
 	// Available reports whether AI work can run for the org right now, and
 	// if not, why, as a short phrase for a user ("not configured", "turned
-	// off", "daily usage cap reached", "provider unreachable").
+	// off", "daily usage cap reached", "provider timed out", "provider unreachable").
 	Available(ctx context.Context, orgID uuid.UUID) (ok bool, reason string)
 	// Ask answers a free-text question from a verified chat account or the web.
 	Ask(ctx context.Context, orgID uuid.UUID, question string) (Answer, error)
@@ -148,6 +148,7 @@ type Operator interface {
 	// JudgeTemplates judges templates the rule judge could not decide.
 	JudgeTemplates(ctx context.Context, orgID uuid.UUID, ts []TemplateQuery) ([]Verdict, error)
 	// ExecuteApproved runs an approved proposal (an approval button press by a
-	// verified admin; the chat layer checked the account).
-	ExecuteApproved(ctx context.Context, orgID, approvalID uuid.UUID) error
+	// verified admin; the chat layer checked the account). approvedBy is that
+	// account's user id, recorded on the ai_actions row when claimed.
+	ExecuteApproved(ctx context.Context, orgID, approvalID, approvedBy uuid.UUID) error
 }

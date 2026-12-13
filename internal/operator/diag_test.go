@@ -56,9 +56,20 @@ func TestClassifyReasons(t *testing.T) {
 		fmt.Errorf("x: %w", context.DeadlineExceeded),
 	} {
 		f := operator.Classify(err)
-		if f.Class != operator.ClassTimeout || !strings.Contains(f.Reason, "provider unreachable") || !strings.Contains(f.Reason, "did not answer in time") {
+		if f.Class != operator.ClassTimeout || !strings.Contains(f.Reason, "provider timed out") || !strings.Contains(f.Reason, "did not answer in time") {
 			t.Errorf("timeout: %+v", f)
 		}
+		if strings.Contains(f.Reason, "unreachable") {
+			t.Errorf("timeout must not reuse unreachable wording: %+v", f)
+		}
+	}
+	capF := operator.Classify(operator.ErrCapped)
+	if capF.Class != operator.ClassCap || capF.Reason != "daily usage cap reached" {
+		t.Errorf("cap: %+v", capF)
+	}
+	unk := operator.Classify(errors.New("mystery"))
+	if unk.Reason == "provider unreachable" || strings.Contains(unk.Reason, "timed out") {
+		t.Errorf("default must be distinct from timeout/unreachable: %+v", unk)
 	}
 	// The wrapped sentinels keep working.
 	if !errors.Is(perr(provider.ErrAuth, 401, ""), provider.ErrAuth) {

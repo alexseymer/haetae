@@ -20,7 +20,7 @@ Set `HAETAE_SMTP_ADDR` (host and port, the default port is 587) and `HAETAE_SMTP
 
 ## Signal
 
-Signal needs a `signal-cli` service that you set up and run yourself; Haetae does not include one. Point `HAETAE_SIGNAL_URL` at its JSON-RPC HTTP address, press **Link Signal** and send `/link CODE` to the Haetae contact. Signal has no buttons, so a message ends with a line like `Ref: 3f9a1c2b (reply: later|mute|ack <ref>)` and you reply with one of those words and the reference.
+Signal needs the optional Compose profile `signal` (a `signal-cli` JSON-RPC container). It is not started by the default install. See [Signal](../guides/signal) for enabling the profile, registering or linking a number, and setting `HAETAE_SIGNAL_URL` / `HAETAE_SIGNAL_ACCOUNT`. Then press **Link Signal** and send `/link CODE` to the Haetae contact. Signal has no buttons, so a message ends with a line like `Ref: 3f9a1c2b (reply: later|mute|ack <ref>)` and you reply with one of those words and the reference.
 
 ## Who can press buttons
 

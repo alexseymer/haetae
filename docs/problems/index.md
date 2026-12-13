@@ -28,7 +28,7 @@ The browser warning on the Haetae web interface itself is something else: it is 
 
 ## A scan fails
 
-On the **Security** tab, "Scan failed" always comes with a reason, and it is never shown as clean. `inventory out of memory` means the image needs more than the 256 MiB the scanning helper may use; this happens with big images such as `node` and `python`. Raise `HAETAE_INVENTORY_MEM` for the agent, for example `Environment=HAETAE_INVENTORY_MEM=640M` in a systemd override, and also raise the unit's `MemoryMax`. `inventory timed out` means the scan took longer than ten minutes, which you can change with `HAETAE_INVENTORY_TIMEOUT`. "too many packages" means the image has more than 20,000.
+On the **Security** tab, "Scan failed" always comes with a reason, and it is never shown as clean. `image over inventory cap (N MiB)` means the image needs more than the memory cap the scanning helper may use (256 MiB by default); this happens with big images such as `node` and `python`. Raise `HAETAE_INVENTORY_MEM` for the agent, for example `Environment=HAETAE_INVENTORY_MEM=640M` in a systemd override, and also raise the unit's `MemoryMax`. `inventory timed out` means the scan took longer than ten minutes, which you can change with `HAETAE_INVENTORY_TIMEOUT`. "too many packages" means the image has more than 20,000.
 
 "Vulnerability database not configured" means `HAETAE_VULN_DB_URL` is empty or `off` in `haetae.env`. "Vulnerability database update failed" means the download failed, and Haetae keeps using the old one; check the server log for `vuln db refresh failed`. **Matching pending** stays until the database exists and the queue is processed. An administrator can press **Scan now** to retry.
 
@@ -48,7 +48,7 @@ The reply reads "The operator is unavailable (reason); rule alerts are active." 
 
 Open **Settings**, **Chat channels** and check that the channel is `enabled`. A channel that needs two settings, such as Slack, stays off if one is missing; the server log at start says `chat service started` with the list of channels. Check that your account is linked under **Linked accounts**, because alerts go only to linked accounts, and link codes last just ten minutes. Remember that only high and critical alerts are sent right away; the others wait for the briefing, and muted alerts are not sent at all.
 
-If a button gets "Action not allowed.", only a linked administrator can press it. If email does not arrive, check the mail settings and the server log. In Slack, linking needs `link CODE` as a direct message without a slash, and Signal needs your own `signal-cli`. Delivery errors appear in the server log as `chat delivery failed`, and delivery is tried up to eight times.
+If a button gets "Action not allowed.", only a linked administrator can press it. If email does not arrive, check the mail settings and the server log. In Slack, linking needs `link CODE` as a direct message without a slash, and Signal needs the optional Compose profile `signal` plus `HAETAE_SIGNAL_URL` (see [Signal](../guides/signal)). Delivery errors appear in the server log as `chat delivery failed`, and delivery is tried up to eight times.
 
 ## Memory is high
 
