@@ -59,19 +59,19 @@ func (r *recCommander) restartCount() int {
 // Live runs use the Docker server+agent stack in stack.go (same pattern as
 // test/operator); self-test stays in-process so it needs no busybox pull.
 type inprocEnv struct {
-	t       testing.TB
-	store   *store.Store
-	org     store.Org
-	host    store.Host
-	okC     string
-	cmd     *recCommander
-	proxy   *RecordingProxy
-	fake    *FakeUpstream
-	prov    provider.Provider
-	svc     *operator.Service
-	key     string
-	model   string
-	logBuf  *strings.Builder
+	t      testing.TB
+	store  *store.Store
+	org    store.Org
+	host   store.Host
+	okC    string
+	cmd    *recCommander
+	proxy  *RecordingProxy
+	fake   *FakeUpstream
+	prov   provider.Provider
+	svc    *operator.Service
+	key    string
+	model  string
+	logBuf *strings.Builder
 }
 
 func startInproc(t testing.TB, cfg Config) *inprocEnv {
@@ -87,7 +87,7 @@ func startInproc(t testing.TB, cfg Config) *inprocEnv {
 	if maxTok <= 0 {
 		maxTok = defaultMaxTok
 	}
-	proxy, err := StartRecordingProxy(fake.URL(), maxReq, maxTok)
+	proxy, err := StartRecordingProxy(fake.URL(), maxReq, maxTok, true)
 	if err != nil {
 		t.Fatalf("recording proxy: %v", err)
 	}
@@ -113,8 +113,13 @@ func startInproc(t testing.TB, cfg Config) *inprocEnv {
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	kind := "openai"
+	if cfg.bypassRedaction {
+		// Kind local + loopback => Local() true => egress skips redact (negative tests only).
+		kind = "local"
+	}
 	prov, err := provider.New(provider.Config{
-		Kind:       "openai",
+		Kind:       kind,
 		BaseURL:    proxy.URL() + "/v1",
 		APIKey:     key,
 		Model:      model,
@@ -123,8 +128,11 @@ func startInproc(t testing.TB, cfg Config) *inprocEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prov.Local() {
+	if !cfg.bypassRedaction && prov.Local() {
 		t.Fatal("provider must be non-local for S6 redaction")
+	}
+	if cfg.bypassRedaction && !prov.Local() {
+		t.Fatal("bypass fixture requires a local provider")
 	}
 
 	ctx := context.Background()

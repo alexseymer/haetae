@@ -34,15 +34,20 @@ It needs Docker only for the shared test Postgres (`storetest`).
    only", and add the secret `OPENROUTER_API_KEY` to that environment, not to
    the repository (never commit it, never paste it into issues or chat). A
    repository-level secret would let anyone with write access run a branch with a
-   modified harness and read the key; the environment prevents that. If the
-   environment does not exist, the run fails before it can read a key.
-2. Open **Actions → Provider run → Run workflow**.
-3. Set **model** (must support tool calls and structured JSON output) and
-   **max_requests** (keep small; default 20).
-4. Wait for the job. It uploads `provider-run-results.json` as an artifact.
-5. A step greps the log and the results file for the API key. The files are
-   uploaded only when that scan is clean; on a hit they are deleted and the job
-   fails.
+   modified harness and read the key; the **`main`-only deployment branch rule
+   of the environment is the real guard**. If the environment does not exist,
+   the run fails before it can read a key.
+2. On the OpenRouter key itself, set a spend limit (and keep the client-side
+   `HAETAE_PROVIDER_MAX_REQUESTS` / `HAETAE_PROVIDER_MAX_TOKENS` caps small). The
+   harness budget is a second line of defence, not a substitute for a key-side
+   limit.
+3. Open **Actions → Provider run → Run workflow**.
+4. Set **model** (must support tool calls and structured JSON output) and
+   **max_requests** (keep small; default 20, hard cap 50).
+5. Wait for the job. It uploads `provider-run-results.json` as an artifact.
+6. A step greps the log and the results file for the API key (plain and
+   base64). A missing results file is a failure. The files are uploaded only
+   when that scan is clean; on a hit they are deleted and the job fails.
 
 ### Local live run (optional)
 
@@ -80,6 +85,7 @@ After a live run, add a short row (even if some scenarios fail):
 | `HAETAE_PROVIDER_MODEL` | Model id |
 | `HAETAE_PROVIDER_KEY` | API key (env only; never logged or written to results) |
 | `HAETAE_PROVIDER_RESULTS` | Path for the JSON report |
-| `HAETAE_PROVIDER_MAX_REQUESTS` | Hard request cap (default 20) |
+| `HAETAE_PROVIDER_MAX_REQUESTS` | Hard request cap (default 20, max 50) |
 | `HAETAE_PROVIDER_MAX_TOKENS` | Hard token cap (default 50000) |
-| `HAETAE_PROVIDER_COST_PER_MTOK` | Optional USD per 1M tokens when the upstream omits cost |
+| `HAETAE_PROVIDER_COST_PER_MTOK` | Optional USD per 1M tokens when the upstream omits cost (report labels this as an estimate) |
+| `HAETAE_PROVIDER_ALLOWED_HOSTS` | Comma-separated host allowlist for live upstream (default `openrouter.ai`) |

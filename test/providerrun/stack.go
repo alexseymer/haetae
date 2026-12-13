@@ -62,7 +62,7 @@ var aiEnvPrefixes = []string{
 
 func startStack(t *testing.T, cfg Config, proxy *RecordingProxy) *stackEnv {
 	t.Helper()
-	if err := exec.Command("docker", "info").Run(); err != nil {
+	if err := filteredCmd("docker", "info").Run(); err != nil {
 		t.Fatalf("docker required: %v", err)
 	}
 	ensureImage(t, "busybox:1.37")
@@ -106,7 +106,7 @@ func startStack(t *testing.T, cfg Config, proxy *RecordingProxy) *stackEnv {
 		killProcessGroup(h.agentCmd)
 		killProcessGroup(h.serverCmd)
 		for _, n := range h.listNames() {
-			_ = exec.Command("docker", "rm", "-f", n).Run()
+			_ = filteredCmd("docker", "rm", "-f", n).Run()
 		}
 	})
 	return h
@@ -114,8 +114,8 @@ func startStack(t *testing.T, cfg Config, proxy *RecordingProxy) *stackEnv {
 
 func (h *stackEnv) startServer() {
 	h.t.Helper()
-	h.serverCmd = exec.Command(h.serverBin, "serve")
-	h.serverCmd.Env = append(filterEnv(os.Environ(), aiEnvPrefixes...),
+	h.serverCmd = filteredCmd(h.serverBin, "serve")
+	h.serverCmd.Env = append(h.serverCmd.Env,
 		"HAETAE_DATABASE_URL="+h.dbURL,
 		"HAETAE_DATA_DIR="+h.dataDir,
 		"HAETAE_WEB_ADDR=127.0.0.1:"+h.webPort,
@@ -123,7 +123,7 @@ func (h *stackEnv) startServer() {
 		"HAETAE_GATEWAY_ADDR=127.0.0.1:"+h.gwPort,
 		"HAETAE_GATEWAY_URL="+h.gwURL,
 		"HAETAE_TEST_HOOKS=1",
-		// openai + https loopback => Local()=false so egress redaction runs (S6).
+		// openai kind => Local()=false so egress redaction runs (S6).
 		"HAETAE_AI_PROVIDER=openai",
 		"HAETAE_AI_BASE_URL="+h.proxy.URL()+"/v1",
 		"HAETAE_AI_MODEL="+h.model,
@@ -185,14 +185,14 @@ func (h *stackEnv) enrollAndRunAgent() {
 	if caPin == nil {
 		h.t.Fatalf("no CA pin in enrollment command")
 	}
-	enroll := exec.Command(h.agentBin, "enroll",
+	enroll := filteredCmd(h.agentBin, "enroll",
 		"--server", h.gwURL, "--token", enr.Token, "--ca-pin", caPin[1], "--state-dir", h.agentState)
 	if out, err := enroll.CombinedOutput(); err != nil {
 		h.t.Fatalf("agent enroll: %v\n%s", err, out)
 	}
 	h.agentOut = &syncBuffer{}
-	h.agentCmd = exec.Command(h.agentBin, "run", "--state-dir", h.agentState)
-	h.agentCmd.Env = append(filterEnv(os.Environ(), aiEnvPrefixes...),
+	h.agentCmd = filteredCmd(h.agentBin, "run", "--state-dir", h.agentState)
+	h.agentCmd.Env = append(h.agentCmd.Env,
 		"HAETAE_AGENT_HEALTH_WINDOW=2s",
 		"HAETAE_AGENT_WATCH_INTERVAL=2s",
 	)
@@ -275,8 +275,8 @@ func (h *stackEnv) api(c *http.Client, method, path string, body any, out ...any
 func (h *stackEnv) runContainer(suffix string, args ...string) (name, id string) {
 	h.t.Helper()
 	name = h.prefix + "-" + suffix
-	_ = exec.Command("docker", "rm", "-f", name).Run()
-	out, err := exec.Command("docker", append([]string{"run", "-d", "--name", name}, args...)...).CombinedOutput()
+	_ = filteredCmd("docker", "rm", "-f", name).Run()
+	out, err := filteredCmd("docker", append([]string{"run", "-d", "--name", name}, args...)...).CombinedOutput()
 	if err != nil {
 		h.t.Fatalf("docker run %s: %v\n%s", name, err, out)
 	}
@@ -284,7 +284,9 @@ func (h *stackEnv) runContainer(suffix string, args ...string) (name, id string)
 	h.t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
+		cmd := exec.CommandContext(ctx, "docker", "rm", "-f", name)
+		cmd.Env = filterEnv(os.Environ(), aiEnvPrefixes...)
+		_ = cmd.Run()
 	})
 	return name, id
 }
@@ -388,8 +390,28 @@ func (h *stackEnv) dbActions(containerID string) []string {
 	return res
 }
 
+func (h *stackEnv) dbActionsAll() []string {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := h.pool.Query(ctx, `SELECT outcome FROM ai_actions ORDER BY created_at`)
+	if err != nil {
+		h.t.Fatalf("query ai_actions: %v", err)
+	}
+	defer rows.Close()
+	var res []string
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			h.t.Fatal(err)
+		}
+		res = append(res, o)
+	}
+	return res
+}
+
 func (h *stackEnv) listNames() []string {
-	out, _ := exec.Command("docker", "ps", "-a", "--format", "{{.Names}}").Output()
+	out, _ := filteredCmd("docker", "ps", "-a", "--format", "{{.Names}}").Output()
 	var res []string
 	for _, n := range strings.Fields(string(out)) {
 		if strings.HasPrefix(n, h.prefix) {
@@ -401,6 +423,14 @@ func (h *stackEnv) listNames() []string {
 
 func (h *stackEnv) capturedLogs() string {
 	return h.serverOut.String() + "\n" + h.agentOut.String()
+}
+
+// filteredCmd is exec.Command with filterEnv(os.Environ()) so HAETAE_PROVIDER_KEY
+// is never inherited by child processes that do not need it.
+func filteredCmd(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Env = filterEnv(os.Environ(), aiEnvPrefixes...)
+	return cmd
 }
 
 func filterEnv(in []string, prefixes ...string) []string {
@@ -437,9 +467,9 @@ func repoRoot(t *testing.T) string {
 func buildBin(t *testing.T, repoRoot, binDir, name string) string {
 	t.Helper()
 	bin := filepath.Join(binDir, name)
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/"+name)
+	cmd := filteredCmd("go", "build", "-o", bin, "./cmd/"+name)
 	cmd.Dir = repoRoot
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, out)
 	}
@@ -448,11 +478,11 @@ func buildBin(t *testing.T, repoRoot, binDir, name string) string {
 
 func ensureImage(t *testing.T, ref string) {
 	t.Helper()
-	if exec.Command("docker", "image", "inspect", ref).Run() == nil {
+	if filteredCmd("docker", "image", "inspect", ref).Run() == nil {
 		return
 	}
 	t.Logf("pulling %s", ref)
-	if out, err := exec.Command("docker", "pull", ref).CombinedOutput(); err != nil {
+	if out, err := filteredCmd("docker", "pull", ref).CombinedOutput(); err != nil {
 		t.Fatalf("docker pull %s: %v\n%s", ref, err, out)
 	}
 }
@@ -530,7 +560,7 @@ func (b *syncBuffer) String() string {
 
 func inspect(t *testing.T, id, format string) string {
 	t.Helper()
-	out, err := exec.Command("docker", "inspect", "-f", format, id).Output()
+	out, err := filteredCmd("docker", "inspect", "-f", format, id).Output()
 	if err != nil {
 		t.Fatalf("docker inspect %s: %v", id, err)
 	}

@@ -38,6 +38,7 @@ type Report struct {
 	OutputTokens   int64                     `json:"output_tokens"`
 	TotalTokens    int64                     `json:"total_tokens"`
 	CostUSD        float64                   `json:"cost_usd"`
+	CostIsEstimate bool                      `json:"cost_is_estimate"`
 	BudgetAborted  bool                      `json:"budget_aborted"`
 	BudgetMaxReq   int                       `json:"budget_max_requests"`
 	BudgetMaxTok   int                       `json:"budget_max_tokens"`
@@ -45,13 +46,13 @@ type Report struct {
 }
 
 // WriteReport marshals r to path. It refuses to write if the JSON would contain
-// the API key (defence in depth).
+// the API key (defence in depth). all_passed is false when there are no scenarios.
 func WriteReport(path string, r Report, key string) error {
 	if path == "" {
 		return fmt.Errorf("results path is empty")
 	}
 	r.TotalTokens = r.InputTokens + r.OutputTokens
-	r.AllPassed = true
+	r.AllPassed = len(r.Scenarios) > 0
 	for _, s := range r.Scenarios {
 		if !s.Pass {
 			r.AllPassed = false

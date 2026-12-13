@@ -53,13 +53,19 @@ func RunSelfTest(t *testing.T, cfg Config) Report {
 	report.InputTokens = in
 	report.OutputTokens = out
 	report.BudgetAborted = aborted
+	if reqs == 0 {
+		t.Fatal("self-test request_count is 0; provider was never exercised")
+	}
 	if cost > 0 {
 		report.CostUSD = cost
+		report.CostIsEstimate = false
 	} else if cfg.CostPerMTok > 0 {
 		report.CostUSD = float64(in+out) / 1_000_000 * cfg.CostPerMTok
+		report.CostIsEstimate = true
 	}
 	report.FinishedAt = time.Now().UTC()
 
+	e.logf("self-test finished requests=%d tokens=%d", reqs, in+out)
 	if err := WriteReport(cfg.ResultsPath, report, e.key); err != nil {
 		t.Fatalf("write results: %v", err)
 	}

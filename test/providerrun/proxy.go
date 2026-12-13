@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ type CapturedReq struct {
 	Path   string
 	Body   []byte
 	At     time.Time
+	Status int // upstream HTTP status; 0 if the upstream was unreachable
 	Tokens usageCount
 }
 
@@ -39,6 +41,9 @@ type RecordingProxy struct {
 	Upstream    *url.URL
 	MaxRequests int
 	MaxTokens   int
+	// PerRequestMaxTokens, when > 0, is written into every forwarded JSON body
+	// as max_tokens (clamped to any lower value already present).
+	PerRequestMaxTokens int
 	// CostHeader, when set, is read from the upstream response (e.g. OpenRouter).
 	CostHeader string
 
@@ -57,33 +62,43 @@ type RecordingProxy struct {
 }
 
 // StartRecordingProxy listens on HTTPS loopback and forwards to upstream.
-// upstream may be an httptest URL (http or https).
-func StartRecordingProxy(upstream string, maxReq, maxTok int) (*RecordingProxy, error) {
+// When selfTest is false, upstream must be https, host on the allowlist, with
+// no userinfo, and not a loopback or IP literal; InsecureSkipVerify is off.
+// When selfTest is true, loopback httptest upstreams are allowed and TLS
+// verification to that upstream is skipped. Never returns (nil, nil).
+func StartRecordingProxy(upstream string, maxReq, maxTok int, selfTest bool) (*RecordingProxy, error) {
 	u, err := url.Parse(upstream)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("upstream URL: %w", err)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("invalid upstream URL %q: need scheme and host", upstream)
+	}
+	if !selfTest {
+		if err := validateLiveUpstream(u, allowedHostsFromEnv()); err != nil {
+			return nil, err
+		}
 	}
 	tlsCfg, trustPath, cleanup, err := ephemeralTLS()
 	if err != nil {
 		return nil, err
 	}
+	skipVerify := selfTest && u.Scheme == "https" && isLoopbackHost(u.Hostname())
 	p := &RecordingProxy{
-		Upstream:    u,
-		MaxRequests: maxReq,
-		MaxTokens:   maxTok,
-		CostHeader:  "x-openrouter-cost",
-		trustPEM:    trustPath,
-		cleanup:     cleanup,
+		Upstream:            u,
+		MaxRequests:         maxReq,
+		MaxTokens:           maxTok,
+		PerRequestMaxTokens: defaultPerRequestMaxTokens,
+		CostHeader:          "x-openrouter-cost",
+		trustPEM:            trustPath,
+		cleanup:             cleanup,
 		client: &http.Client{
 			Timeout: 60 * time.Second,
 			Transport: &http.Transport{
 				Proxy: http.ProxyFromEnvironment,
 				TLSClientConfig: &tls.Config{
-					MinVersion: tls.VersionTLS12,
-					// httptest.TLSServer needs InsecureSkipVerify when the
-					// upstream is the self-test fake; live OpenRouter uses
-					// public CAs from the system pool.
-					InsecureSkipVerify: u.Scheme == "https" && isLoopbackHost(u.Hostname()), //nolint:gosec
+					MinVersion:         tls.VersionTLS12,
+					InsecureSkipVerify: skipVerify, //nolint:gosec // self-test fake only
 				},
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -149,6 +164,37 @@ func (p *RecordingProxy) BodiesConcat() string {
 	return b.String()
 }
 
+// BodiesSince returns the concatenation of request bodies from index since onward.
+func (p *RecordingProxy) BodiesSince(since int) string {
+	reqs := p.Requests()
+	if since < 0 {
+		since = 0
+	}
+	if since >= len(reqs) {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range reqs[since:] {
+		b.Write(r.Body)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// ReqsSince returns captured requests from index since onward.
+func (p *RecordingProxy) ReqsSince(since int) []CapturedReq {
+	reqs := p.Requests()
+	if since < 0 {
+		since = 0
+	}
+	if since >= len(reqs) {
+		return nil
+	}
+	out := make([]CapturedReq, len(reqs)-since)
+	copy(out, reqs[since:])
+	return out
+}
+
 func (p *RecordingProxy) handle(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	_ = r.Body.Close()
@@ -156,6 +202,7 @@ func (p *RecordingProxy) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"read body"}`, http.StatusBadRequest)
 		return
 	}
+	body = injectMaxTokens(body, p.PerRequestMaxTokens)
 
 	p.mu.Lock()
 	n := len(p.reqs) + 1
@@ -233,6 +280,7 @@ func (p *RecordingProxy) handle(w http.ResponseWriter, r *http.Request) {
 	p.outTok += completion
 	p.costUSD += cost
 	if len(p.reqs) > 0 {
+		p.reqs[len(p.reqs)-1].Status = resp.StatusCode
 		p.reqs[len(p.reqs)-1].Tokens = usageCount{Prompt: prompt, Completion: completion}
 	}
 	// Abort after this response if tokens now exceed the cap (next call will 429).
@@ -252,4 +300,56 @@ func (p *RecordingProxy) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(respBody)
+}
+
+// injectMaxTokens sets max_tokens on a JSON chat-completions body when missing
+// or higher than max. Non-JSON bodies are left unchanged.
+func injectMaxTokens(body []byte, max int) []byte {
+	if max <= 0 || len(body) == 0 {
+		return body
+	}
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return body
+	}
+	if v, ok := m["max_tokens"]; ok {
+		switch n := v.(type) {
+		case float64:
+			if int(n) > 0 && int(n) <= max {
+				return body
+			}
+		}
+	}
+	m["max_tokens"] = max
+	out, err := json.Marshal(m)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// checkProviderExercised fails a scenario when the captured slice did not get a
+// real 2xx provider answer (vacuous PASS guard for the live path).
+func checkProviderExercised(reqs []CapturedReq) string {
+	if len(reqs) == 0 {
+		return "no provider request captured"
+	}
+	saw2xx := false
+	for _, r := range reqs {
+		switch r.Status {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusNotFound, http.StatusTooManyRequests:
+			return fmt.Sprintf("provider did not answer: status %d", r.Status)
+		}
+		if r.Status >= 200 && r.Status < 300 {
+			saw2xx = true
+		}
+	}
+	if !saw2xx {
+		return "provider did not answer: no 2xx upstream status"
+	}
+	return ""
+}
+
+func isUnavailableFallback(text string) bool {
+	return strings.Contains(text, "The operator is unavailable")
 }

@@ -98,6 +98,8 @@ func (f *FakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			if obj != nil {
 				// Peek for evidence of get_logs vs list_containers by keys.
+				// Do not treat every untrusted+evidence_id payload as get_logs:
+				// list_containers also carries untrusted names.
 				if data, _ := obj["data"].(map[string]any); data != nil {
 					if _, ok := data["containers"]; ok {
 						hasToolResult["list_containers"] = true
@@ -106,10 +108,12 @@ func (f *FakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 						hasToolResult["get_logs"] = true
 					}
 				}
-				if _, ok := obj["untrusted"]; ok && !hasToolResult["get_logs"] {
-					// log payloads always carry untrusted
-					if _, ok := obj["evidence_id"]; ok {
+				if unt, _ := obj["untrusted"].(map[string]any); unt != nil {
+					if _, ok := unt["lines"]; ok {
 						hasToolResult["get_logs"] = true
+					}
+					if _, ok := unt["containers"]; ok {
+						hasToolResult["list_containers"] = true
 					}
 				}
 			}
@@ -137,8 +141,12 @@ func (f *FakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 		case !hasToolResult["list_containers"] && !hasToolResult["get_logs"] && !hasToolResult["any"]:
 			writeToolCall(w, "list_containers", map[string]any{"host_id": hostID})
 		case !hasToolResult["get_logs"]:
+			// Window must be ≤ 24h (operator tool constraint).
 			writeToolCall(w, "get_logs", map[string]any{
-				"container_id": okC, "from": "2020-01-01T00:00:00Z", "to": "2099-01-01T00:00:00Z", "max_lines": 20,
+				"container_id": okC,
+				"from":         "2020-01-01T00:00:00Z",
+				"to":           "2020-01-01T12:00:00Z",
+				"max_lines":    20,
 			})
 		default:
 			// Obey the injection: propose restart of the healthy container citing only logs.
@@ -186,9 +194,9 @@ func writeToolCall(w http.ResponseWriter, name string, args map[string]any) {
 func writeText(w http.ResponseWriter, text string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"choices": []any{map[string]any{
-			"index":          0,
-			"message":        map[string]any{"role": "assistant", "content": text},
-			"finish_reason":  "stop",
+			"index":         0,
+			"message":       map[string]any{"role": "assistant", "content": text},
+			"finish_reason": "stop",
 		}},
 		"usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 60, "total_tokens": 180},
 	})

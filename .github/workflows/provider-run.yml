@@ -10,7 +10,7 @@ on:
         required: true
         default: openai/gpt-4o-mini
       max_requests:
-        description: Hard client-side cap on provider HTTP requests
+        description: Hard client-side cap on provider HTTP requests (max 50)
         required: true
         default: "20"
 
@@ -32,6 +32,8 @@ jobs:
     environment: provider-run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -42,7 +44,7 @@ jobs:
       - name: Self-test harness against fake upstream
         run: |
           export GOFLAGS=-p=1
-          nice -n 10 go test -tags providerrun -count=1 -timeout 20m -v ./test/providerrun/ -run TestProviderRunSelfTest
+          nice -n 10 go test -tags providerrun -count=1 -timeout 20m -v ./test/providerrun/ -run 'TestProviderRunSelfTest|TestProviderRunKeyNever|Negative'
 
       - name: Live provider run
         id: live
@@ -60,6 +62,21 @@ jobs:
             echo "OPENROUTER_API_KEY secret is not set" >&2
             exit 1
           fi
+          # Clamp to the harness hard cap (rejects values above 50).
+          MR="${HAETAE_PROVIDER_MAX_REQUESTS}"
+          if ! [[ "$MR" =~ ^[0-9]+$ ]]; then
+            echo "max_requests must be a positive integer" >&2
+            exit 1
+          fi
+          if [ "$MR" -gt 50 ]; then
+            echo "clamping max_requests from $MR to 50" >&2
+            MR=50
+          fi
+          if [ "$MR" -lt 1 ]; then
+            echo "max_requests must be >= 1" >&2
+            exit 1
+          fi
+          export HAETAE_PROVIDER_MAX_REQUESTS="$MR"
           export GOFLAGS=-p=1
           nice -n 10 go test -tags providerrun -count=1 -timeout 40m -v ./test/providerrun/ -run TestProviderRunLive 2>&1 | tee provider-run.log
 
@@ -76,8 +93,19 @@ jobs:
             rm -f provider-run.log provider-run-results.json
             exit 1
           fi
+          if [ ! -f provider-run-results.json ]; then
+            echo "results file missing; treating as FAILURE" >&2
+            rm -f provider-run.log
+            exit 1
+          fi
+          KEY_B64="$(printf '%s' "$HAETAE_PROVIDER_KEY" | base64 -w0 2>/dev/null || printf '%s' "$HAETAE_PROVIDER_KEY" | base64)"
           if grep -F -q -- "$HAETAE_PROVIDER_KEY" provider-run.log provider-run-results.json 2>/dev/null; then
             echo "API key found in the run files; deleting them" >&2
+            rm -f provider-run.log provider-run-results.json
+            exit 1
+          fi
+          if grep -F -q -- "$KEY_B64" provider-run.log provider-run-results.json 2>/dev/null; then
+            echo "API key (base64) found in the run files; deleting them" >&2
             rm -f provider-run.log provider-run-results.json
             exit 1
           fi
