@@ -328,3 +328,32 @@ func TestDailyDigestSkipsDisabledOrgsAndRetriesAfterError(t *testing.T) {
 		t.Fatal("disabled org has a run")
 	}
 }
+
+// TestDailyDigestForcedButDisabledPostsNothing checks that HAETAE_DIGEST_NOW
+// (with HAETAE_TEST_HOOKS=1) does not bypass ai_digest_enabled=false: no claim,
+// no digester call, no chat message.
+func TestDailyDigestForcedButDisabledPostsNothing(t *testing.T) {
+	t.Setenv("HAETAE_TEST_HOOKS", "1")
+	t.Setenv("HAETAE_DIGEST_NOW", "1")
+	org := uuid.New()
+	st := &memStore{orgs: []store.DigestOrg{
+		{OrgID: org, TimeZone: "UTC", BriefingHour: 8, Enabled: false},
+	}, runs: map[string]*run{}}
+	enq := &memEnq{}
+	dg := &fakeDigester{logAttention: true, secAttention: true}
+	// Outside the briefing window so only force would make a run due.
+	clk := &fixedClock{now: time.Date(2026, 10, 29, 3, 0, 0, 0, time.UTC)}
+	s := newScheduler(st, enq, dg, clk)
+
+	s.Check(context.Background())
+	s.Check(context.Background())
+	if len(enq.msgs) != 0 {
+		t.Fatalf("disabled+forced posted %d messages", len(enq.msgs))
+	}
+	if dg.calls != 0 {
+		t.Fatalf("disabled+forced digester calls=%d, want 0", dg.calls)
+	}
+	if _, ok := st.runs[key(org, time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))]; ok {
+		t.Fatal("disabled+forced claimed a digest_runs row")
+	}
+}
