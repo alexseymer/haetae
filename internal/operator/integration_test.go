@@ -473,7 +473,7 @@ func TestOnAutoActionHook(t *testing.T) {
 
 	t.Run("zero notices when decide refuses", func(t *testing.T) {
 		cases := []struct {
-			name string
+			name  string
 			setup func(e *env) *provider.Fake
 		}{
 			{
