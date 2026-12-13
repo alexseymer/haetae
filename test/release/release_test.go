@@ -24,7 +24,7 @@ import (
 )
 
 var arches = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
-var programs = []string{"haetae-agent", "haetae-inventory", "haetae-server"}
+var programs = []string{"haetae-agent", "haetae-inventory", "haetae-dockerproxy", "haetae-server"}
 
 func env(t *testing.T, k string) string {
 	t.Helper()
@@ -208,7 +208,11 @@ func TestInstallerExpectations(t *testing.T) {
 	dir, dist := env(t, "HAETAE_RELEASE_DIR"), env(t, "HAETAE_DIST_DIR")
 	sums := readSums(t, filepath.Join(dist, "SHA256SUMS"))
 	rel := readSums(t, filepath.Join(dir, "SHA256SUMS"))
-	names := []string{"haetae-agent-linux-amd64", "haetae-agent-linux-arm64", "haetae-inventory-linux-amd64", "haetae-inventory-linux-arm64"}
+	names := []string{
+		"haetae-agent-linux-amd64", "haetae-agent-linux-arm64",
+		"haetae-inventory-linux-amd64", "haetae-inventory-linux-arm64",
+		"haetae-dockerproxy-linux-amd64", "haetae-dockerproxy-linux-arm64",
+	}
 	if len(sums) != len(names) {
 		t.Errorf("dist SHA256SUMS has %d entries, want %d", len(sums), len(names))
 	}
@@ -272,8 +276,8 @@ func TestServerImage(t *testing.T) {
 	// Download dir served by the installer endpoint is present in the image.
 	distTmp := t.TempDir()
 	mustOut(t, "docker", "cp", cid+":/usr/share/haetae/dist/SHA256SUMS", filepath.Join(distTmp, "SHA256SUMS"))
-	if len(readSums(t, filepath.Join(distTmp, "SHA256SUMS"))) != 4 {
-		t.Error("image dist/SHA256SUMS does not list the four download files")
+	if len(readSums(t, filepath.Join(distTmp, "SHA256SUMS"))) != 6 {
+		t.Error("image dist/SHA256SUMS does not list the six download files")
 	}
 }
 

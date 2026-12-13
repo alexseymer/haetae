@@ -75,14 +75,16 @@ web:
 	cp -r web/dist/. internal/webui/app/
 	touch internal/webui/app/.gitkeep
 
-# Cross-compile agent + inventory helper binaries published at /download/.
+# Cross-compile agent + inventory + dockerproxy binaries published at /download/.
 dist:
 	mkdir -p bin/dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-agent-linux-amd64 ./cmd/haetae-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-agent-linux-arm64 ./cmd/haetae-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-inventory-linux-amd64 ./cmd/haetae-inventory
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-inventory-linux-arm64 ./cmd/haetae-inventory
-	cd bin/dist && sha256sum haetae-agent-linux-amd64 haetae-agent-linux-arm64 haetae-inventory-linux-amd64 haetae-inventory-linux-arm64 > SHA256SUMS
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-dockerproxy-linux-amd64 ./cmd/haetae-dockerproxy
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/dist/haetae-dockerproxy-linux-arm64 ./cmd/haetae-dockerproxy
+	cd bin/dist && sha256sum haetae-agent-linux-amd64 haetae-agent-linux-arm64 haetae-inventory-linux-amd64 haetae-inventory-linux-arm64 haetae-dockerproxy-linux-amd64 haetae-dockerproxy-linux-arm64 > SHA256SUMS
 
 # Release version: git tag (v*) if present, else 0.8.0-<shortsha>[-dirty]. Override with RELEASE_VERSION=.
 RELEASE_VERSION ?= $(shell v=$$(git describe --tags --match 'v*' --dirty 2>/dev/null); if [ -n "$$v" ]; then echo "$$(echo "$$v" | sed "s/^v//")"; else echo "0.8.0-$$(git rev-parse --short HEAD 2>/dev/null || echo unknown)$$(git diff --quiet HEAD 2>/dev/null || echo -dirty)"; fi)
