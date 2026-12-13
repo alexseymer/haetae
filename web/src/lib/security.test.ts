@@ -121,7 +121,7 @@ describe("security helpers", () => {
             error: "empty SBOM: no packages found",
             dbBuiltAt: null,
           },
-          summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0, total: 0 },
+          counts: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
         }),
         () => "1 hr ago",
         () => "d",
