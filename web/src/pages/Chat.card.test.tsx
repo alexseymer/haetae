@@ -160,18 +160,25 @@ describe("digest card", () => {
           severity: "",
           title: "Daily digest",
           state: "",
+          // Shape matches the scheduler (title, usedAI, reason, lines).
           sections: [
-            { title: "Log summary", usedAI: true, lines: ["api logged errors"] },
-            { title: "Security digest", usedAI: false, reason: "Nothing notable, so the AI was not used", lines: ["No new findings"] },
+            { title: "Log summary: all hosts, last 24h", usedAI: true, lines: ["api logged errors"] },
+            {
+              title: "Security digest",
+              usedAI: false,
+              reason: "turned off",
+              lines: ["Two critical findings on hel1."],
+            },
           ],
         },
         incidentId: null,
         createdAt: new Date().toISOString(),
       },
     ]);
-    expect(await screen.findByText("Log summary")).toBeInTheDocument();
+    expect(await screen.findByText("Log summary: all hosts, last 24h")).toBeInTheDocument();
     expect(screen.getByText("api logged errors")).toBeInTheDocument();
-    expect(screen.getByRole("note")).toHaveTextContent("AI was not used");
+    expect(screen.getByRole("note")).toHaveTextContent("turned off");
+    expect(screen.getByText("Two critical findings on hel1.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Logs" })).toHaveAttribute("href", `/hosts/${hostId}?tab=logs`);
     expect(screen.queryByRole("link", { name: /Evil/ })).not.toBeInTheDocument();
   });

@@ -31,7 +31,7 @@ Use the model name exactly as the service lists it. The operator works by asking
 
 ## 2. Switch it on
 
-As an administrator open **Settings**, then **AI operator**. Tick **Enable the AI operator**, choose the **Autonomy** level and set a **Daily token cap**, then save. The page shows whether the operator is available and how much it used today.
+As an administrator open **Settings**, then **AI operator**. Tick **Enable the AI operator**, choose the **Autonomy** level and set a **Daily token cap**, then save. The page shows whether the operator is available and how much it used today. The same page has **Post the daily Digest**; leave it on unless you want only the short rule-based Briefing. You can also change these settings with `GET` and `PUT /api/settings/operator` (administrators only). On `PUT`, `aiEnabled`, `autonomy`, `dailyTokenCap` and `aiDigestEnabled` are all required.
 
 The autonomy level decides what the operator may do. **Report**, the default, only answers and explains. **Suggest** may propose restarting a crashed container, and an administrator approves each proposal. **Act** may restart crashed containers by itself. Start with Report. The levels are explained in [Concepts](../concepts/#autonomy-levels-report-suggest-act).
 

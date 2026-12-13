@@ -27,8 +27,6 @@ func TestOperatorSettingsDefaultsAndRoundTrip(t *testing.T) {
 	if got.AIEnabled || got.Autonomy != "report" || got.DailyTokenCap != 200000 {
 		t.Fatalf("defaults = %+v", got)
 	}
-	// The digest flag is stored apart (SetAIDigestEnabled), so the round trip
-	// of SetOperatorSettings keeps it at its default, on.
 	want := store.OperatorSettings{AIEnabled: true, Autonomy: "act", DailyTokenCap: 5, AIDigestEnabled: true}
 	if err := o.s.SetOperatorSettings(ctx, org.ID, want); err != nil {
 		t.Fatal(err)
@@ -42,8 +40,68 @@ func TestOperatorSettingsDefaultsAndRoundTrip(t *testing.T) {
 	if got, _ = o.s.GetOperatorSettings(ctx, org.ID); got.AIDigestEnabled {
 		t.Fatalf("digest flag not stored: %+v", got)
 	}
+	// SetOperatorSettings writes ai_digest_enabled in the same statement.
+	wantOff := store.OperatorSettings{AIEnabled: true, Autonomy: "suggest", DailyTokenCap: 9, AIDigestEnabled: false}
+	if err := o.s.SetOperatorSettings(ctx, org.ID, wantOff); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = o.s.GetOperatorSettings(ctx, org.ID); got != wantOff {
+		t.Fatalf("atomic write got %+v want %+v", got, wantOff)
+	}
+	// Turning digests off must not drop the organisation from the Briefing schedule.
+	borgs, err := o.s.BriefingOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, b := range borgs {
+		if b.OrgID == org.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("BriefingOrgs lost the organisation after digests were turned off")
+	}
+	dorgs, err := o.s.DigestOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dorgs {
+		if d.OrgID == org.ID && d.Enabled {
+			t.Fatalf("DigestOrgs still Enabled after SetAIDigestEnabled(false): %+v", d)
+		}
+	}
 	if err := o.s.SetOperatorSettings(ctx, org.ID, store.OperatorSettings{Autonomy: "root"}); err == nil {
 		t.Fatal("bad autonomy accepted")
+	}
+}
+
+// TestOperatorSettingsWriteIsAtomic checks that a rejected SetOperatorSettings
+// call leaves every field unchanged (validation runs before the one statement
+// that writes ai_enabled, autonomy, cap and ai_digest_enabled together).
+func TestOperatorSettingsWriteIsAtomic(t *testing.T) {
+	o := seedTwoOrgs(t)
+	ctx := context.Background()
+	org, err := o.s.CreateOrg(ctx, "atomic-ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := store.OperatorSettings{AIEnabled: true, Autonomy: "act", DailyTokenCap: 7, AIDigestEnabled: true}
+	if err := o.s.SetOperatorSettings(ctx, org.ID, before); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.s.SetOperatorSettings(ctx, org.ID, store.OperatorSettings{
+		AIEnabled: false, Autonomy: "root", DailyTokenCap: 1, AIDigestEnabled: false,
+	}); err == nil {
+		t.Fatal("bad autonomy accepted")
+	}
+	got, err := o.s.GetOperatorSettings(ctx, org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != before {
+		t.Fatalf("rejected write changed settings: got %+v want %+v", got, before)
 	}
 }
 
@@ -243,7 +301,7 @@ func TestOrgAutonomyIsReportWhileAIIsOff(t *testing.T) {
 	}
 	set := func(enabled bool, level string) {
 		t.Helper()
-		if err := o.s.SetOperatorSettings(ctx, org.ID, store.OperatorSettings{AIEnabled: enabled, Autonomy: level, DailyTokenCap: 1}); err != nil {
+		if err := o.s.SetOperatorSettings(ctx, org.ID, store.OperatorSettings{AIEnabled: enabled, Autonomy: level, DailyTokenCap: 1, AIDigestEnabled: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

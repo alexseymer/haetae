@@ -83,5 +83,5 @@ func TestAutonomyWelcomeAndPushPolicy(t *testing.T) {
 // setLevel stores the level with the AI enabled (the agent-facing level is
 // report whenever the AI is off).
 func setLevel(ctx context.Context, e *env, level string) error {
-	return e.st.SetOperatorSettings(ctx, e.org.ID, store.OperatorSettings{AIEnabled: true, Autonomy: level, DailyTokenCap: 1000})
+	return e.st.SetOperatorSettings(ctx, e.org.ID, store.OperatorSettings{AIEnabled: true, Autonomy: level, DailyTokenCap: 1000, AIDigestEnabled: true})
 }

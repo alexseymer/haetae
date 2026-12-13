@@ -18,6 +18,8 @@ Settings for the Haetae server go into `/opt/haetae/haetae.env`, one `KEY=value`
 
 `HAETAE_AI_PROVIDER` is `anthropic`, `openai` or `local`; empty or `off` switches the AI off. `HAETAE_AI_MODEL` is the model name. `HAETAE_AI_API_KEY` is the key for the provider. `HAETAE_AI_BASE_URL` is the provider's address; it is optional for `anthropic` and `openai`, required for `local`, and must use `https` except for a local model.
 
+Per-organisation AI settings (enable, Autonomy level, daily token cap, and whether the daily Digest is posted) are changed with `GET` / `PUT /api/settings/operator` (administrators only). On `PUT`, `aiEnabled`, `autonomy`, `dailyTokenCap` and `aiDigestEnabled` are all required.
+
 ## Vulnerability database
 
 `HAETAE_VULN_DB_URL` is where the server looks for the vulnerability database; the installed stack points it at the public list, and `off` stops all downloads. `HAETAE_VULN_DB_DIR` is the folder where it is stored.

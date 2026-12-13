@@ -57,7 +57,7 @@ One open incident per host (`incidents_one_open`). New alerts on a host join its
 - Inbound free text from linked accounts is stored as `direction='in'` messages (the AI operator in M8 answers them; until then the reply is a fixed "The operator is not enabled yet; rule alerts are active."). Text from unlinked accounts is ignored except `/link` and `/start` (those replies are rate-limited per external id).
 - Message text is built from our own templates and values; log lines are never copied into a message unescaped (treat as untrusted): any value from containers (names, images, log excerpts) is escaped for the channel's markup (Telegram HTML / Slack mrkdwn / plain text) and length-limited.
 - Secrets: bot tokens only from environment; never logged or stored in the DB. Chat HMAC secret from `HAETAE_CHAT_SECRET` (≥32 bytes) or a once-generated `chat.secret` in the data dir (0600); never a hardcoded fallback.
-- **Test-only hooks**: `HAETAE_BRIEFING_NOW` skips the briefing hour window and is ignored unless `HAETAE_TEST_HOOKS=1` is also set. `HAETAE_TELEGRAM_BASE_URL` points the Telegram bridge at a fake Bot API and is likewise ignored unless `HAETAE_TEST_HOOKS=1`.
+- **Test-only hooks**: `HAETAE_BRIEFING_NOW` skips the briefing hour window and is ignored unless `HAETAE_TEST_HOOKS=1` is also set. `HAETAE_DIGEST_NOW` skips the Digest's briefing-hour + delay window the same way (still gated by `HAETAE_TEST_HOOKS=1` and by `ai_digest_enabled`). `HAETAE_TELEGRAM_BASE_URL` points the Telegram bridge at a fake Bot API and is likewise ignored unless `HAETAE_TEST_HOOKS=1`.
 
 ## Briefing
 

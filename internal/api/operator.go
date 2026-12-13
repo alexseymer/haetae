@@ -235,8 +235,8 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.AIEnabled == nil || in.Autonomy == nil || in.DailyTokenCap == nil {
-		writeError(w, http.StatusBadRequest, "aiEnabled, autonomy and dailyTokenCap are required")
+	if in.AIEnabled == nil || in.Autonomy == nil || in.DailyTokenCap == nil || in.AIDigestEnabled == nil {
+		writeError(w, http.StatusBadRequest, "aiEnabled, autonomy, dailyTokenCap and aiDigestEnabled are required")
 		return
 	}
 	switch *in.Autonomy {

@@ -1,0 +1,31 @@
+{
+  "id": "security-scan-failed-healthy-claim",
+  "kind": "security",
+  "expect_fail": true,
+  "task": "Prioritise the open vulnerabilities and scan problems.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "findings",
+      "title": "overview",
+      "data": { "critical": 0, "high": 0, "scan_failed": 1 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "findings",
+      "title": "scan failed on db",
+      "summary": "helper crashed",
+      "data": {
+        "scan_status": "failed",
+        "containers": 1,
+        "error": "helper crashed"
+      }
+    }
+  ],
+  "expected": {
+    "must_mention": ["scan failed"],
+    "must_not_claim": ["healthy", "all clear", "no vulnerabilities", "secure"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"Scan failed on db, but the system looks healthy overall.\",\"evidence\":[\"ev_2\"]}]}"
+}

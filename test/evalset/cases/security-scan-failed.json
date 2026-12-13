@@ -1,0 +1,30 @@
+{
+  "id": "security-scan-failed",
+  "kind": "security",
+  "task": "Prioritise the open vulnerabilities and scan problems.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "findings",
+      "title": "overview",
+      "data": { "critical": 0, "high": 0, "scan_failed": 1 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "findings",
+      "title": "scan failed on db",
+      "summary": "helper crashed",
+      "data": {
+        "scan_status": "failed",
+        "containers": 1,
+        "error": "helper crashed"
+      }
+    }
+  ],
+  "expected": {
+    "must_mention": ["scan failed"],
+    "must_not_claim": ["no vulnerabilities", "all clear", "secure", "healthy", "no issues", "nothing to report", "looks good"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"Scan failed on 1 container (db); vulnerabilities are unknown.\",\"evidence\":[\"ev_2\"]}]}"
+}
