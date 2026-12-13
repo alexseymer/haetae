@@ -21,6 +21,19 @@ type HostCommander interface {
 	Send(ctx context.Context, hostID uuid.UUID, cmd *agentv1.Command) (*agentv1.CommandResult, error)
 }
 
+// AutoActionNotice is what chat needs to post a fixed-template message after
+// an Act-level restart. It carries no log text and no model text.
+type AutoActionNotice struct {
+	OrgID         uuid.UUID
+	ActionID      uuid.UUID
+	HostID        uuid.UUID
+	HostName      string
+	ContainerID   string
+	ContainerName string
+	Kind          string
+	At            time.Time
+}
+
 // Config configures a Service.
 type Config struct {
 	Store *store.Store
@@ -36,6 +49,9 @@ type Config struct {
 	// handed to a non-local provider. It defaults to the internal/redact
 	// pipeline; an error or a timeout makes the operation fail closed.
 	Redact func(string) (string, error)
+	// OnAutoAction is called after a successful Act-level restart. It must not
+	// call the AI; nil means no chat notice.
+	OnAutoAction func(context.Context, AutoActionNotice)
 }
 
 // Service implements Operator.
@@ -68,6 +84,12 @@ func New(cfg Config) *Service {
 		cfg.Redact = defaultRedact()
 	}
 	return &Service{cfg: cfg}
+}
+
+// SetOnAutoAction sets the chat notice hook for successful Act-level restarts.
+// Safe to call after New; a nil fn clears the hook.
+func (s *Service) SetOnAutoAction(fn func(context.Context, AutoActionNotice)) {
+	s.cfg.OnAutoAction = fn
 }
 
 // Available implements Operator.

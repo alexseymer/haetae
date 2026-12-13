@@ -694,3 +694,48 @@ func TestSignalAdminGetsProposalWithoutButtons(t *testing.T) {
 		}
 	}
 }
+
+func TestNotifyAutoActionWithAIDisabled(t *testing.T) {
+	// No operator set: AI is disabled. The notice still posts once per
+	// destination (web + each verified telegram account).
+	e := newOpEnv(t, nil)
+	actionID := uuid.New()
+	e.svc.NotifyAutoAction(context.Background(), operator.AutoActionNotice{
+		OrgID:         e.org.ID,
+		ActionID:      actionID,
+		HostID:        e.host.ID,
+		HostName:      e.host.Name,
+		ContainerID:   "deadbeefdeadbeef",
+		ContainerName: "shop-api",
+		Kind:          operator.ActionRestartContainer,
+		At:            time.Date(2026, 6, 1, 15, 4, 5, 0, time.UTC),
+	})
+	rows := e.waitFor(t, "auto action notice", func(r []outRow) bool {
+		return hasBody(r, store.ChannelWeb, "Haetae restarted shop-api") &&
+			hasBody(r, store.ChannelTelegram, "Haetae restarted shop-api")
+	})
+	web, tg := 0, 0
+	for _, r := range rows {
+		if !strings.Contains(r.Body, "Haetae restarted shop-api") {
+			continue
+		}
+		if !strings.Contains(r.Body, "2026-06-01T15:04:05Z") {
+			t.Fatalf("missing time: %q", r.Body)
+		}
+		if !strings.Contains(r.Body, "/settings?tab=operator") {
+			t.Fatalf("missing settings link: %q", r.Body)
+		}
+		if strings.Contains(r.Body, "&action=") || strings.Contains(r.Body, actionID.String()) {
+			t.Fatalf("action id must not appear in notice: %q", r.Body)
+		}
+		switch r.Channel {
+		case store.ChannelWeb:
+			web++
+		case store.ChannelTelegram:
+			tg++
+		}
+	}
+	if web != 1 || tg != 1 {
+		t.Fatalf("web=%d telegram=%d want 1 each; rows=%+v", web, tg, rows)
+	}
+}
