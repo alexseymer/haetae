@@ -97,6 +97,13 @@ func seedM8TenantRows(t *testing.T, s *store.Store, org store.Org, host store.Ho
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.InsertAuditLog(ctx, store.AuditLog{
+		OrgID: org.ID, At: time.Now().UTC(), ActorKind: "system",
+		Trigger: "auto", ActionKind: "deploy", Target: "seed-" + tag, Result: "ok",
+		Detail: []byte(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func seedM7TenantRows(t *testing.T, s *store.Store, org store.Org, host store.Host, tag string) {
@@ -190,6 +197,8 @@ var tenantTables = []string{
 	"scans", "sboms", "sbom_packages", "image_match_state", "image_findings",
 	// M8 operator tables.
 	"ai_evidence", "ai_usage", "ai_actions",
+	// H3 append-only audit log.
+	"audit_log",
 }
 
 // A query with no WHERE clause at all, run as the scoped role, returns only

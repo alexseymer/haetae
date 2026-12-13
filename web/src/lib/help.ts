@@ -199,6 +199,8 @@ export const INTROS = {
     "Where Haetae sends incident messages and the daily briefing. Link your own account to a channel to receive them there.",
   settingsOperator:
     "The AI operator answers questions and explains incidents. It is optional: rule-based alerts and the briefing work without it.",
+  settingsAudit:
+    "A read-only log of deploys, rollbacks, operator restarts, approvals and setting changes for this Organisation.",
   project:
     "A project is one Compose app on one host. Deploy it, follow the build, and roll back to an earlier version.",
   deploy: "One deploy of a project: its progress, result and build log.",

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/auth"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -337,5 +338,12 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionUserCreate,
+		Target: u.Email, Result: "ok",
+		Detail: map[string]any{"user_id": u.ID.String(), "role": u.Role},
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
 }

@@ -68,13 +68,19 @@ func (o operatorSettings) GetSettings(ctx context.Context, org uuid.UUID) (api.O
 	if err != nil {
 		return api.OperatorSettingsValue{}, err
 	}
-	return api.OperatorSettingsValue{AIEnabled: s.AIEnabled, Autonomy: s.Autonomy, DailyTokenCap: s.DailyTokenCap}, nil
+	return api.OperatorSettingsValue{
+		AIEnabled: s.AIEnabled, Autonomy: s.Autonomy, DailyTokenCap: s.DailyTokenCap,
+		AIDigestEnabled: s.AIDigestEnabled,
+	}, nil
 }
 
 func (o operatorSettings) SetSettings(ctx context.Context, org uuid.UUID, v api.OperatorSettingsValue) error {
-	return o.st.SetOperatorSettings(ctx, org, store.OperatorSettings{
+	if err := o.st.SetOperatorSettings(ctx, org, store.OperatorSettings{
 		AIEnabled: v.AIEnabled, Autonomy: v.Autonomy, DailyTokenCap: v.DailyTokenCap,
-	})
+	}); err != nil {
+		return err
+	}
+	return o.st.SetAIDigestEnabled(ctx, org, v.AIDigestEnabled)
 }
 
 func (o operatorSettings) UsageToday(ctx context.Context, org uuid.UUID) (api.OperatorUsage, error) {

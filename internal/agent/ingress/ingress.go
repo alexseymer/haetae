@@ -29,7 +29,10 @@ import (
 const defaultImage = "caddy:2.10.2-alpine"
 
 const (
-	defaultContainerName = "haetae-caddy"
+	// DefaultContainerName is the Caddy container the agent manages when
+	// Config.ContainerName / HAETAE_AGENT_CADDY_NAME is empty. The server
+	// refuses operator restarts of a container with this name.
+	DefaultContainerName = "haetae-caddy"
 	defaultVolumePrefix  = "haetae-caddy"
 	reloadTimeout        = 20 * time.Second
 	maxLineBytes         = 64 << 10
@@ -120,7 +123,7 @@ func New(cfg Config) (*Ingress, error) {
 	}
 	name := cfg.ContainerName
 	if name == "" {
-		name = defaultContainerName
+		name = DefaultContainerName
 	}
 	volPrefix := cfg.VolumePrefix
 	if volPrefix == "" {

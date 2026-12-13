@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/chat"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -229,6 +230,13 @@ func (a *API) handleDeleteChatAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), a.st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatUnlink,
+		Target: acc.Channel, Result: "ok",
+		Detail: map[string]any{"account_id": acc.ID.String()},
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -262,6 +270,12 @@ func (a *API) handleChatLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := a.now().UTC().Add(store.LinkCodeTTL)
+	actor := p.UserID
+	a.recordAudit(r.Context(), a.st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatLink,
+		Target: in.Channel, Result: "ok",
+	})
 	if in.Channel == store.ChannelEmail {
 		// Email has no inbound path: the code goes only to the signed-in
 		// user's own address (never one from the request) and is not returned.
@@ -343,6 +357,12 @@ func (a *API) handleChatLinkConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.linkConfirm.Reset(key)
+	actor := p.UserID
+	a.recordAudit(r.Context(), a.st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatLinkConfirm,
+		Target: store.ChannelEmail, Result: "ok",
+	})
 	a.log.Info("chat account linked", "channel", store.ChannelEmail, "user", p.UserID.String())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"linked": true, "channel": store.ChannelEmail, "externalId": maskEmail(p.Email),

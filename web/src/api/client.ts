@@ -1,3 +1,4 @@
+import type { AuditListQuery, AuditListResponse } from "./auditTypes";
 import type { DigestResponse, DigestWindow } from "./digestTypes";
 import type { OperatorSettings, OperatorTestResult, PutOperatorSettings } from "./operatorTypes";
 import type {
@@ -284,6 +285,20 @@ export const api = {
     request<OperatorTestResult>("/api/settings/operator/test", { method: "POST", body: {} }),
   putOperatorSettings: (body: PutOperatorSettings) =>
     request<OperatorSettings>("/api/settings/operator", { method: "PUT", body }),
+
+  audit: (query: AuditListQuery = {}) => {
+    const params = new URLSearchParams();
+    if (query.actionKind) params.set("actionKind", query.actionKind);
+    if (query.actorKind) params.set("actorKind", query.actorKind);
+    if (query.actorId) params.set("actorId", query.actorId);
+    if (query.from) params.set("from", query.from);
+    if (query.to) params.set("to", query.to);
+    if (query.before) params.set("before", query.before);
+    if (query.beforeId) params.set("beforeId", query.beforeId);
+    if (query.limit != null) params.set("limit", String(query.limit));
+    const qs = params.toString();
+    return request<AuditListResponse>(`/api/audit${qs ? `?${qs}` : ""}`);
+  },
 
   mutes: () => request<MutesResponse>("/api/mutes"),
 
