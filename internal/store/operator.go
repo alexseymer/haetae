@@ -22,9 +22,9 @@ type OperatorSettings struct {
 	AIEnabled     bool
 	Autonomy      string // report | suggest | act
 	DailyTokenCap int64
-	// AIDigestEnabled lets the scheduled daily digest be posted to chat. It is
-	// stored apart (SetAIDigestEnabled) so older callers of SetOperatorSettings
-	// never switch it off by leaving it unset.
+	// AIDigestEnabled lets the scheduled daily Digest be posted to chat.
+	// SetOperatorSettings writes it in the same statement as the other fields.
+	// SetAIDigestEnabled remains for callers that only flip the Digest switch.
 	AIDigestEnabled bool
 }
 
@@ -55,14 +55,15 @@ func (s *Store) SetOperatorSettings(ctx context.Context, orgID uuid.UUID, o Oper
 		return errors.New("store: negative token cap")
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO org_settings (org_id, ai_enabled, autonomy, ai_daily_token_cap)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO org_settings (org_id, ai_enabled, autonomy, ai_daily_token_cap, ai_digest_enabled)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (org_id) DO UPDATE SET
 			ai_enabled = EXCLUDED.ai_enabled,
 			autonomy = EXCLUDED.autonomy,
 			ai_daily_token_cap = EXCLUDED.ai_daily_token_cap,
+			ai_digest_enabled = EXCLUDED.ai_digest_enabled,
 			updated_at = now()`,
-		orgID, o.AIEnabled, o.Autonomy, o.DailyTokenCap)
+		orgID, o.AIEnabled, o.Autonomy, o.DailyTokenCap, o.AIDigestEnabled)
 	if err != nil {
 		return fmt.Errorf("store: SetOperatorSettings: %w", err)
 	}

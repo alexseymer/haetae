@@ -23,7 +23,7 @@ The window must be `1h`, `6h` or `24h`. Any other value gets a reply saying so. 
 
 ## The daily digest
 
-Some time after the briefing each day (five minutes after the briefing hour, in your time zone), Haetae can post one message that combines the 24-hour log summary and the [vulnerability digest](./watching-vulnerabilities). It posts only on a day when there is something to say: new error patterns, a spike, or new critical or high vulnerabilities, or a scan that did not complete. On a calm day you get nothing. It is switched on by default; an administrator can turn it off under **Settings → AI operator** (**Post the daily Digest**), or with `PUT /api/settings/operator` (`aiDigestEnabled`). Alerts and the Briefing keep working either way.
+Some time after the briefing each day (five minutes after the briefing hour, in your time zone), Haetae can post one message that combines the 24-hour log summary and the [vulnerability digest](./watching-vulnerabilities). It posts only on a day when there is something to say: new error patterns, a spike, or new critical or high vulnerabilities, or a scan that did not complete. On a calm day you get nothing. It is switched on by default; an administrator can turn it off under **Settings → AI operator** (**Post the daily Digest**), or with `PUT /api/settings/operator` (`aiDigestEnabled` is required on that PUT together with `aiEnabled`, `autonomy` and `dailyTokenCap`). Alerts and the Briefing keep working either way.
 
 ## With and without the AI
 

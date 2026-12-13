@@ -220,11 +220,11 @@ func (s *Scheduler) run(ctx context.Context, o store.DigestOrg, localDate time.T
 	posted := false
 	if len(parts) > 0 {
 		msg := store.ChatMessage{
-			Channel:        store.ChannelWeb,
-			Direction:      "out",
-			Kind:           store.KindDigest,
-			Body:           strings.Join(parts, "\n\n"),
-			Evidence:       ev,
+			Channel:   store.ChannelWeb,
+			Direction: "out",
+			Kind:      store.KindDigest,
+			Body:      strings.Join(parts, "\n\n"),
+			Evidence:  ev,
 			Meta: &store.ChatMeta{
 				Title:    "Daily digest",
 				Sections: sections,

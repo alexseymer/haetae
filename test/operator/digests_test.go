@@ -4,7 +4,6 @@ package operator_test
 
 import (
 	"context"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -25,9 +24,8 @@ func TestDigestsE2E(t *testing.T) {
 }
 
 func testDigestWithSections(t *testing.T, h *harness) {
-	name, dockerID := h.runContainer("noisy", "busybox:1.37", "sh", "-c",
+	_, dockerID := h.runContainer("noisy", "busybox:1.37", "sh", "-c",
 		`i=0; while true; do echo "ERROR digest-noise-$i connection refused"; i=$((i+1)); sleep 0.2; done`)
-	_ = name
 	h.waitContainerState(dockerID, "running", 60*time.Second)
 
 	waitFor(t, 90*time.Second, "container visible to API", func() bool {
@@ -70,31 +68,41 @@ func testDigestWithSections(t *testing.T, h *harness) {
 }
 
 func testDigestOffAlertStillFires(t *testing.T, h *harness) {
-	h.setOperatorDigest(true, "report", bigCap, false)
-	var before int
-	for _, m := range h.listChat() {
-		if m.Kind == "digest" {
-			before++
-		}
-	}
-
+	// Phase 1 may already have posted today's Digest (idempotency key
+	// digest:<org>:<date>). Clear that claim and chat row so a bypass of the
+	// switch would create a new digest_runs row and call the provider.
+	h.clearDigestArtifacts()
 	orgID, hostUUID := h.orgAndHost()
 	h.seedDigestAttention(orgID, hostUUID, "off-"+shortID())
-	// Clear today's claim so the scheduler would post if digests were on.
-	h.clearDigestRuns()
-	time.Sleep(35 * time.Second) // one TickInterval plus margin
-	var after int
-	for _, m := range h.listChat() {
-		if m.Kind == "digest" {
-			after++
+	h.setOperatorDigest(true, "report", bigCap, false)
+
+	beforeProv := h.prov.count()
+	// Fresh process clears the digester cache; DIGEST_NOW would force a post if
+	// the switch were ignored.
+	h.restartServer("HAETAE_DIGEST_NOW=1")
+	restarted := time.Now()
+
+	// Poll until one TickInterval has passed after restart. Fail early if a
+	// claim, Digest chat row, or provider call appears (switch bypassed).
+	waitFor(t, 45*time.Second, "digest still suppressed while switch off", func() bool {
+		if n := h.countDigestRuns(); n != 0 {
+			t.Fatalf("digest_runs claimed while switch off: %d", n)
 		}
-	}
-	if after != before {
-		t.Fatalf("digest posted while switch off: before=%d after=%d", before, after)
+		if n := h.countDigestChat(); n != 0 {
+			t.Fatalf("digest chat row while switch off: %d", n)
+		}
+		if c := h.prov.count(); c != beforeProv {
+			t.Fatalf("provider calls rose while digests off: before=%d after=%d", beforeProv, c)
+		}
+		return time.Since(restarted) >= 35*time.Second
+	})
+	if h.countDigestRuns() != 0 || h.countDigestChat() != 0 || h.prov.count() != beforeProv {
+		t.Fatalf("digest leaked while switch off: runs=%d chat=%d prov=%d→%d",
+			h.countDigestRuns(), h.countDigestChat(), beforeProv, h.prov.count())
 	}
 
 	start := time.Now()
-	name, _ := h.runContainer("crashloop-dig", "--restart", "always", "busybox:1.37", "sh", "-c", "exit 1")
+	_, _ = h.runContainer("crashloop-dig", "--restart", "always", "busybox:1.37", "sh", "-c", "exit 1")
 	waitFor(t, 90*time.Second, "crash_loop alert with digests off", func() bool {
 		var out struct {
 			Alerts []map[string]any `json:"alerts"`
@@ -114,8 +122,51 @@ func testDigestOffAlertStillFires(t *testing.T, h *harness) {
 		return m.Kind == "incident" && strings.Contains(strings.ToLower(m.Body), "restart")
 	}, 60*time.Second)
 	measure(t, "digest_off_alert_incident", msgAfter)
-	t.Logf("MEASURE digest_off digests=%d alert_ok=true", after)
-	_ = exec.Command("docker", "rm", "-f", name).Run()
+	t.Logf("MEASURE digest_off digests=%d alert_ok=true", h.countDigestChat())
+
+	// S9: with digests off and the AI on, the rule Briefing still posts.
+	assertForcedBriefing(t, h, true, "report")
+	// And with the AI off too.
+	assertForcedBriefing(t, h, false, "report")
+}
+
+// assertForcedBriefing clears prior Briefings, sets operator settings (digest
+// switch stays off), forces a tick with HAETAE_BRIEFING_NOW, and checks length.
+func assertForcedBriefing(t *testing.T, h *harness, aiEnabled bool, autonomy string) {
+	t.Helper()
+	h.clearBriefings()
+	h.setOperatorDigest(aiEnabled, autonomy, bigCap, false)
+	since := time.Now()
+	h.restartServer("HAETAE_BRIEFING_NOW=1")
+	msg, d := h.waitChat(since, func(m chatMsg) bool {
+		return m.Kind == "briefing"
+	}, 60*time.Second)
+	measure(t, "digest_off_briefing_ai_"+boolTag(aiEnabled), d)
+	lines := nonEmptyLines(msg.Body)
+	if len(lines) > 3 {
+		t.Fatalf("briefing (aiEnabled=%v) lines=%d want <=3: %q", aiEnabled, len(lines), msg.Body)
+	}
+	if len(msg.Body) > 300 {
+		t.Fatalf("briefing (aiEnabled=%v) chars=%d want <=300", aiEnabled, len(msg.Body))
+	}
+	t.Logf("MEASURE digest_off briefing aiEnabled=%v lines=%d chars=%d", aiEnabled, len(lines), len(msg.Body))
+}
+
+func boolTag(v bool) string {
+	if v {
+		return "on"
+	}
+	return "off"
+}
+
+func nonEmptyLines(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func (h *harness) orgAndHost() (orgID, hostID uuid.UUID) {
@@ -189,5 +240,53 @@ func (h *harness) clearDigestRuns() {
 	defer cancel()
 	if _, err := h.pool.Exec(ctx, `DELETE FROM digest_runs`); err != nil {
 		h.t.Fatalf("clear digest_runs: %v", err)
+	}
+}
+
+// clearDigestArtifacts removes Digest chat rows and digest_runs so a later
+// forced tick can prove the switch (idempotency would otherwise hide a bypass).
+func (h *harness) clearDigestArtifacts() {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := h.pool.Exec(ctx, `DELETE FROM chat_messages WHERE kind = 'digest'`); err != nil {
+		h.t.Fatalf("clear digest chat: %v", err)
+	}
+	if _, err := h.pool.Exec(ctx, `DELETE FROM digest_runs`); err != nil {
+		h.t.Fatalf("clear digest_runs: %v", err)
+	}
+}
+
+func (h *harness) countDigestRuns() int {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var n int
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM digest_runs`).Scan(&n); err != nil {
+		h.t.Fatalf("count digest_runs: %v", err)
+	}
+	return n
+}
+
+func (h *harness) countDigestChat() int {
+	h.t.Helper()
+	var n int
+	for _, m := range h.listChat() {
+		if m.Kind == "digest" {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *harness) clearBriefings() {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := h.pool.Exec(ctx, `DELETE FROM briefings`); err != nil {
+		h.t.Fatalf("clear briefings: %v", err)
+	}
+	if _, err := h.pool.Exec(ctx, `DELETE FROM chat_messages WHERE kind = 'briefing'`); err != nil {
+		h.t.Fatalf("clear briefing chat: %v", err)
 	}
 }
