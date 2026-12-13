@@ -2,10 +2,17 @@ package dockerallow
 
 import "net/http"
 
+// AgentAPIVersion is the Engine API version the agent's own client pins and sends.
+// The agent profile accepts only this version; internal/agent/dockerapi.APIVersion
+// is defined from it, so the two cannot drift.
+const AgentAPIVersion = "v1.41"
+
 // Agent is exactly today's dockerapi.AllowedCalls (monitoring, logs, events,
 // restart, pull). Shared with the in-process filter so there is one list.
+// ExactAPIVersion keeps the in-agent filter pinned to the client API version.
 var Agent = Profile{
-	Name: NameAgent,
+	Name:            NameAgent,
+	ExactAPIVersion: AgentAPIVersion,
 	Rules: []Rule{
 		{Method: http.MethodGet, Path: "/version", Purpose: "daemon reachability and API version"},
 		{Method: http.MethodGet, Path: "/containers/json", Purpose: "list containers for state, scans, security, conntrack"},
@@ -22,7 +29,7 @@ var Agent = Profile{
 
 // Inventory is the read-only profile for haetae-inventory (Syft). Derived by
 // tracing a scan of alpine:3.20 against a recording proxy (see
-// inventory_trace_test.go), plus GET /version so --check can probe every
+// testdata/inventory_trace.json), plus GET /version so --check can probe every
 // socket (ADR 0003).
 var Inventory = Profile{
 	Name: NameInventory,
@@ -35,8 +42,9 @@ var Inventory = Profile{
 }
 
 // Deploy is the profile for docker / docker compose CLI used by deploy and
-// ingress. No DELETE on volumes, no prune, container DELETE refused when v is
-// truthy. Exec is omitted: compose up -d does not call it (traced).
+// ingress. No volume DELETE, no prune, container DELETE refused when v is
+// truthy, AutoRemove on create refused by the proxy body check. Exec is
+// omitted: compose up -d does not call it (traced).
 var Deploy = Profile{
 	Name: NameDeploy,
 	Rules: []Rule{
@@ -52,6 +60,7 @@ var Deploy = Profile{
 		{Method: http.MethodPost, Path: "/containers/{id}/stop", Purpose: "stop container"},
 		{Method: http.MethodPost, Path: "/containers/{id}/restart", Purpose: "restart container"},
 		{Method: http.MethodPost, Path: "/containers/{id}/wait", Purpose: "wait for container"},
+		{Method: http.MethodPost, Path: "/containers/{id}/rename", Purpose: "compose recreate rename"},
 		{
 			Method:  http.MethodDelete,
 			Path:    "/containers/{id}",
@@ -82,8 +91,8 @@ var Deploy = Profile{
 		{Method: http.MethodPost, Path: "/images/create", Purpose: "pull / import image"},
 		{Method: http.MethodPost, Path: "/images/{name}/tag", Purpose: "tag image"},
 		{Method: http.MethodPost, Path: "/build", Purpose: "docker build (legacy builder)"},
-		{Method: http.MethodPost, Path: "/session", Purpose: "BuildKit session upgrade"},
-		{Method: http.MethodPost, Path: "/grpc", Purpose: "BuildKit grpc upgrade"},
+		{Method: http.MethodPost, Path: "/session", Purpose: "BuildKit session upgrade", Upgrade: true},
+		{Method: http.MethodPost, Path: "/grpc", Purpose: "BuildKit grpc upgrade", Upgrade: true},
 
 		// Prune is never allowed on any resource.
 		{Method: http.MethodPost, Path: "/containers/prune", Purpose: "refuse prune", Query: []QueryRule{{Kind: QueryDenyAlways}}},
@@ -94,21 +103,27 @@ var Deploy = Profile{
 	},
 }
 
-// ByName returns the profile for a socket name, or false if unknown.
+func init() {
+	mustCompileProfile(&Agent)
+	mustCompileProfile(&Inventory)
+	mustCompileProfile(&Deploy)
+}
+
+// ByName returns a clone of the profile for a socket name, or false if unknown.
 func ByName(name string) (Profile, bool) {
 	switch name {
 	case NameAgent:
-		return Agent, true
+		return Agent.Clone(), true
 	case NameInventory:
-		return Inventory, true
+		return Inventory.Clone(), true
 	case NameDeploy:
-		return Deploy, true
+		return Deploy.Clone(), true
 	default:
 		return Profile{}, false
 	}
 }
 
-// All returns the three ADR profiles in socket order.
+// All returns clones of the three ADR profiles in socket order.
 func All() []Profile {
-	return []Profile{Agent, Inventory, Deploy}
+	return []Profile{Agent.Clone(), Inventory.Clone(), Deploy.Clone()}
 }

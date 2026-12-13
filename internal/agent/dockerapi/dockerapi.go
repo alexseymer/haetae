@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/alexseymer/haetae/internal/dockerallow"
 )
 
 // APIVersion is pinned: Docker 20.10+; one-shot stats need 1.41.
-const APIVersion = "v1.41"
+const APIVersion = dockerallow.AgentAPIVersion
 
 const maxBody = 8 << 20 // 8 MiB
 

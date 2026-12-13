@@ -50,6 +50,13 @@ func truncateLoggedPath(path string) string {
 	return path[:maxLoggedPathBytes]
 }
 
+// bucketCount returns the number of distinct refusal log buckets. For tests.
+func (l *refuseLogger) bucketCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.buckets)
+}
+
 func (l *refuseLogger) log(method, path string) {
 	key := dockerallow.LogBucketKey(l.profile, method, path)
 	now := l.now()

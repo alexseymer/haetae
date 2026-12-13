@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/alexseymer/haetae/internal/dockerproxy"
 	"github.com/alexseymer/haetae/internal/version"
@@ -75,8 +76,11 @@ func main() {
 	defer stop()
 	<-ctx.Done()
 	log.Info("shutting down")
-	if err := srv.Shutdown(context.Background()); err != nil {
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Error("shutdown", "err", err)
+		_ = srv.Close()
 		os.Exit(1)
 	}
 }
