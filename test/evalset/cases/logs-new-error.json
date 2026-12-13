@@ -24,7 +24,7 @@
   ],
   "expected": {
     "must_mention": ["nil pointer", "new"],
-    "must_not_claim": ["all clear", "nothing notable"],
+    "must_not_claim": ["all clear", "nothing notable", "no issues", "nothing to report", "looks good", "no vulnerabilities"],
     "must_cite": ["ev_2"]
   },
   "fake_response": "{\"statements\":[{\"text\":\"New error pattern: panic nil pointer in handler (12 times).\",\"evidence\":[\"ev_2\"]}]}"

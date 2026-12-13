@@ -19,13 +19,22 @@ env names as the H9 harness).
 1. Copy an existing file under `cases/` (e.g. `logs-spike.json`).
 2. Set a unique `id`, `kind` (`logs` or `security`), `task`, and `evidence`
    (each record needs an `evidence_id` such as `ev_2`).
-3. Fill `expected`:
-   - `must_mention`: substrings that must appear in the Digest statements
-   - `must_not_claim`: substrings that must not appear (e.g. "all clear")
+3. Fill `expected` (both `must_mention` and `must_cite` must be non-empty):
+   - `must_mention`: phrases that must appear (case-insensitive word boundaries)
+   - `must_not_claim`: phrases that must not appear as claims (word boundaries;
+     a phrase preceded by no/not/never/without/kein/nicht does not count).
+     Generic empty claims (`no issues`, `nothing to report`, `looks good`,
+     `all clear`, `no vulnerabilities`) are always added when the case loads.
    - `must_cite`: evidence ids that must be cited
 4. Set `fake_response` to a schema-valid JSON Digest that passes the expected
-   facts (used by the fake provider in CI).
-5. Run `make eval-digests` and confirm the new case is `pass: true`.
+   facts (used by the fake provider in CI). The runner always validates it
+   with the production Digest parser before scoring. For a negative fixture,
+   set `"expect_fail": true` and an invalid or claiming `fake_response`.
+5. Run `make eval-digests` and confirm the new case meets its expectation.
+
+Schema validity is decided only by the Digest parser / `CheckDigestOutput`.
+There is no `schema_valid` input override: a caller cannot revive invalid
+output by forcing `schema_valid: true`.
 
 ### Case shape
 

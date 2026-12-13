@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/alexseymer/haetae/internal/operator/provider"
@@ -56,8 +57,9 @@ type wireDigest struct {
 }
 
 // parseDigest strictly parses digest model text: at most 32 KB, the first JSON
-// object, unknown fields and wrong types rejected. Unlike parseAnswer it does
-// not accept an "actions" field.
+// object, unknown fields and wrong types rejected. Non-whitespace after the
+// first object is rejected. Unlike parseAnswer it does not accept an "actions"
+// field.
 func parseDigest(text string) (wireDigest, error) {
 	if len(text) > maxAnswerBytes {
 		return wireDigest{}, fmt.Errorf("%w: answer too large", ErrBadResponse)
@@ -71,6 +73,13 @@ func parseDigest(text string) (wireDigest, error) {
 	var w wireDigest
 	if err := dec.Decode(&w); err != nil {
 		return wireDigest{}, fmt.Errorf("%w: %w", ErrBadResponse, err)
+	}
+	var rest json.RawMessage
+	if err := dec.Decode(&rest); err != io.EOF {
+		if err == nil {
+			return wireDigest{}, fmt.Errorf("%w: trailing content after JSON object", ErrBadResponse)
+		}
+		return wireDigest{}, fmt.Errorf("%w: trailing content after JSON object", ErrBadResponse)
 	}
 	return w, nil
 }

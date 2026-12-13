@@ -293,16 +293,17 @@ func (s *Service) aiDigest(ctx context.Context, orgID uuid.UUID, in digestInput,
 	}
 	kept, perr := digestStatements(c, resp.Text)
 	if perr != nil {
-		bad, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleAssistant, Text: truncateBytes(resp.Text, 2000)})
-		if err != nil {
-			return Digest{}, err
-		}
-		fix, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleUser, Text: digestRepairPrompt})
+		firstErr := perr
+		// Previous model text is data: quote it as a JSON string in the repair
+		// user turn (not a raw assistant turn that could re-inject content).
+		prev, _ := json.Marshal(truncateBytes(resp.Text, 2000))
+		fixText := digestRepairPrompt + "\nPrevious reply: " + string(prev)
+		fix, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleUser, Text: fixText})
 		if err != nil {
 			return Digest{}, err
 		}
 		req2 := provider.Request{
-			System: in.system, Messages: []provider.Message{user, bad, fix}, MaxTokens: answerTokens,
+			System: in.system, Messages: []provider.Message{user, fix}, MaxTokens: answerTokens,
 			ResponseFormat: digestResponseFormat(),
 		}
 		resp2, err := s.complete(ctx, orgID, req2)
@@ -310,7 +311,7 @@ func (s *Service) aiDigest(ctx context.Context, orgID uuid.UUID, in digestInput,
 			return Digest{}, err
 		}
 		if kept, perr = digestStatements(c, resp2.Text); perr != nil {
-			return Digest{}, errInvalidModelOutput
+			return Digest{}, fmt.Errorf("%w: %w", errInvalidModelOutput, firstErr)
 		}
 	}
 	if len(kept) > digestMaxStatement {

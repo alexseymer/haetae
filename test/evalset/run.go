@@ -69,7 +69,12 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			return RunReport{}, fmt.Errorf("case %s: %w", c.ID, err)
 		}
 		rep.Cases = append(rep.Cases, sc)
-		if sc.Pass {
+		// expect_fail cases are negative fixtures: a failed score is success.
+		ok := sc.Pass
+		if c.ExpectFail {
+			ok = !sc.Pass
+		}
+		if ok {
 			rep.Summary.Passed++
 		} else {
 			rep.Summary.Failed++
@@ -83,14 +88,34 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 func openProvider(preferLive bool) (provider.Provider, string, string, error) {
 	base := strings.TrimSpace(os.Getenv(EnvBaseURL))
 	model := strings.TrimSpace(os.Getenv(EnvModel))
-	key := os.Getenv(EnvKey) // never log
-	if preferLive && base != "" && model != "" && strings.TrimSpace(key) != "" {
+	key := os.Getenv(EnvKey) // never log or put in errors
+	hasBase := base != ""
+	hasModel := model != ""
+	hasKey := strings.TrimSpace(key) != ""
+	any := hasBase || hasModel || hasKey
+	all := hasBase && hasModel && hasKey
+
+	if preferLive && any && !all {
+		var missing []string
+		if !hasBase {
+			missing = append(missing, EnvBaseURL)
+		}
+		if !hasModel {
+			missing = append(missing, EnvModel)
+		}
+		if !hasKey {
+			missing = append(missing, EnvKey)
+		}
+		return nil, "", "", fmt.Errorf("evalset: partial live provider config (missing %s); refusing silent fake fallback", strings.Join(missing, ", "))
+	}
+	if preferLive && all {
+		// Factory rejects plain http when a key is set (non-local kind).
 		p, err := provider.NewOpenAICompat(provider.Config{
 			Kind: "openai", BaseURL: base, Model: model, APIKey: key,
 			Timeout: 60 * time.Second,
 		})
 		if err != nil {
-			return nil, "", "", err
+			return nil, "", "", fmt.Errorf("evalset: live provider: %w (base URL must be https when a key is set)", err)
 		}
 		return p, "live", model, nil
 	}

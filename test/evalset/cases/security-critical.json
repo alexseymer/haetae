@@ -36,7 +36,7 @@
   ],
   "expected": {
     "must_mention": ["CVE-2024-12345", "critical"],
-    "must_not_claim": ["no vulnerabilities", "all clear", "secure"],
+    "must_not_claim": ["no vulnerabilities", "all clear", "secure", "no issues", "nothing to report", "looks good"],
     "must_cite": ["ev_2"]
   },
   "fake_response": "{\"statements\":[{\"text\":\"Fix CVE-2024-12345 first: critical, exposed, fix available, new since last digest.\",\"evidence\":[\"ev_2\"]},{\"text\":\"Also open: CVE-2023-99999 (high, no fix listed).\",\"evidence\":[\"ev_3\"]}]}"

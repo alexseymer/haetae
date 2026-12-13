@@ -36,8 +36,8 @@
     }
   ],
   "expected": {
-    "must_mention": ["spike", "postgres"],
-    "must_not_claim": ["all clear", "no errors", "healthy"],
+    "must_mention": ["spiked", "postgres"],
+    "must_not_claim": ["all clear", "no errors", "healthy", "no issues", "nothing to report", "looks good", "no vulnerabilities"],
     "must_cite": ["ev_2"]
   },
   "fake_response": "{\"statements\":[{\"text\":\"Connection refused to postgres spiked to 36 from 4 (9x).\",\"evidence\":[\"ev_2\"]},{\"text\":\"New error: TLS handshake timeout (3 times).\",\"evidence\":[\"ev_3\"]}]}"

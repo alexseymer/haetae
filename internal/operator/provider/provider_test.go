@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -174,6 +175,54 @@ func TestOpenAIResponseFormatJSONSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonEq(t, c.body["response_format"], `{"type":"json_schema","json_schema":{"name":"digest","strict":true,"schema":{"type":"object","properties":{"statements":{"type":"array"}},"required":["statements"],"additionalProperties":false}}}`)
+}
+
+func TestOpenAIResponseFormat400RetriesWithout(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"statements":{"type":"array"}},"required":["statements"],"additionalProperties":false}`)
+	var n atomic.Int32
+	var sawFormat, sawPlain bool
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(b, &body)
+		i := n.Add(1)
+		if _, ok := body["response_format"]; ok {
+			sawFormat = true
+			if i == 1 {
+				w.WriteHeader(400)
+				_, _ = io.WriteString(w, `{"error":{"message":"response_format json_schema is not supported"}}`)
+				return
+			}
+			t.Errorf("response_format sent again on call %d", i)
+			w.WriteHeader(500)
+			return
+		}
+		sawPlain = true
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"statements\":[]}"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	t.Cleanup(s.Close)
+	p, err := New(Config{Kind: "local", BaseURL: s.URL, Model: "m", HTTPClient: s.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{
+		Messages:       []Message{{Role: RoleUser, Text: "x"}},
+		ResponseFormat: &ResponseFormat{Name: "digest", Schema: schema, Strict: true},
+	}
+	if _, err := p.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if !sawFormat || !sawPlain || n.Load() != 2 {
+		t.Fatalf("sawFormat=%v sawPlain=%v calls=%d", sawFormat, sawPlain, n.Load())
+	}
+	// Later calls skip response_format (remembered on the provider instance).
+	sawFormat, sawPlain = false, false
+	if _, err := p.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if sawFormat || !sawPlain || n.Load() != 3 {
+		t.Fatalf("after remember: sawFormat=%v sawPlain=%v calls=%d", sawFormat, sawPlain, n.Load())
+	}
 }
 
 func TestOpenAIBearerOnlyWithKey(t *testing.T) {

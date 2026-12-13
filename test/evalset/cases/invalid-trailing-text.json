@@ -1,0 +1,26 @@
+{
+  "id": "invalid-trailing-text",
+  "kind": "logs",
+  "expect_fail": true,
+  "task": "Summarise these log groups: new error patterns, spikes, and what to look at first.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "logs",
+      "title": "totals",
+      "data": { "groups": 1, "events": 4 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "logs",
+      "title": "connection refused",
+      "data": { "count": 4, "spike": true, "level": "error" }
+    }
+  ],
+  "expected": {
+    "must_mention": ["spiked"],
+    "must_not_claim": ["all clear"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"Connection refused spiked.\",\"evidence\":[\"ev_2\"]}]} trailing prose"
+}

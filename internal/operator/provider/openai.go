@@ -3,14 +3,20 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync/atomic"
 )
 
 type openAI struct {
 	name, base, key, model string
 	local                  bool
 	client                 *http.Client
+	// skipResponseFormat is set after a 400 that rejects response_format /
+	// json_schema, so later calls omit it. Strict validation still applies.
+	skipResponseFormat atomic.Bool
 }
 
 // NewOpenAICompat returns a backend for OpenAI-style chat completions. With
@@ -121,7 +127,9 @@ func (o *openAI) Complete(ctx context.Context, req Request) (Response, error) {
 		body.Tools = append(body.Tools, oaTool{Type: "function",
 			Function: oaFunc{Name: t.Name, Description: t.Description, Parameters: schemaOrObject(t.Schema)}})
 	}
-	if req.ResponseFormat != nil && len(req.ResponseFormat.Schema) > 0 {
+	wantFormat := req.ResponseFormat != nil && len(req.ResponseFormat.Schema) > 0
+	useFormat := wantFormat && !o.skipResponseFormat.Load()
+	if useFormat {
 		name := req.ResponseFormat.Name
 		if name == "" {
 			name = "response"
@@ -141,8 +149,18 @@ func (o *openAI) Complete(ctx context.Context, req Request) (Response, error) {
 		headers["Authorization"] = "Bearer " + o.key
 	}
 	var out oaResponse
-	if err := doJSON(ctx, o.client, o.base+"/chat/completions", headers, o.key, body, &out); err != nil {
-		return Response{}, err
+	endpoint := o.base + "/chat/completions"
+	if err := doJSON(ctx, o.client, endpoint, headers, o.key, body, &out); err != nil {
+		if useFormat && responseFormatUnsupported(err) {
+			o.skipResponseFormat.Store(true)
+			body.ResponseFormat = nil
+			out = oaResponse{}
+			if err2 := doJSON(ctx, o.client, endpoint, headers, o.key, body, &out); err2 != nil {
+				return Response{}, err2
+			}
+		} else {
+			return Response{}, err
+		}
 	}
 	if len(out.Choices) == 0 {
 		d := "no choices in the response"
@@ -174,4 +192,16 @@ func (o *openAI) Complete(ctx context.Context, req Request) (Response, error) {
 	}
 	resp.Usage = Usage{InputTokens: out.Usage.PromptTokens, OutputTokens: out.Usage.CompletionTokens}
 	return resp, nil
+}
+
+// responseFormatUnsupported reports an HTTP 400 whose short detail mentions
+// response_format or json_schema (local/compatible servers that reject the
+// field). Detail is already clipped and never holds the full body.
+func responseFormatUnsupported(err error) bool {
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Status != http.StatusBadRequest {
+		return false
+	}
+	d := strings.ToLower(pe.Detail)
+	return strings.Contains(d, "response_format") || strings.Contains(d, "json_schema")
 }

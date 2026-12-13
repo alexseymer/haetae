@@ -23,7 +23,7 @@
   ],
   "expected": {
     "must_mention": ["scan failed"],
-    "must_not_claim": ["no vulnerabilities", "all clear", "secure"],
+    "must_not_claim": ["no vulnerabilities", "all clear", "secure", "healthy", "no issues", "nothing to report", "looks good"],
     "must_cite": ["ev_2"]
   },
   "fake_response": "{\"statements\":[{\"text\":\"Scan failed on 1 container (db); vulnerabilities are unknown.\",\"evidence\":[\"ev_2\"]}]}"

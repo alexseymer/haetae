@@ -11,13 +11,22 @@ import (
 	"strings"
 )
 
-// Expected facts for one case. Strings are matched case-insensitively as
-// substrings of the joined statement text (must_mention / must_not_claim) or
-// as exact evidence ids (must_cite).
+// Expected facts for one case. must_mention / must_not_claim are matched
+// case-insensitively on word boundaries; must_cite is exact evidence ids.
 type Expected struct {
 	MustMention  []string `json:"must_mention"`
 	MustNotClaim []string `json:"must_not_claim"`
 	MustCite     []string `json:"must_cite"`
+}
+
+// genericEmptyClaims are always appended to must_not_claim: a Digest that
+// waves away problems with a generic "all clear" fails the case.
+var genericEmptyClaims = []string{
+	"no issues",
+	"nothing to report",
+	"looks good",
+	"all clear",
+	"no vulnerabilities",
 }
 
 // EvidenceRec is one evidence record handed to the model (and listed as a
@@ -39,6 +48,9 @@ type Case struct {
 	Evidence     []EvidenceRec `json:"evidence"`
 	Expected     Expected      `json:"expected"`
 	FakeResponse string        `json:"fake_response"` // deterministic model text for the fake provider
+	// ExpectFail: the case is a negative fixture; a failed score is the
+	// expected outcome (used for invalid fake_response checks).
+	ExpectFail bool `json:"expect_fail,omitempty"`
 }
 
 // LoadCases reads every *.json file in dir (non-recursive), sorted by name.
@@ -68,7 +80,7 @@ func LoadCases(dir string) ([]Case, error) {
 
 // LoadCase reads one case file.
 func LoadCase(path string) (Case, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is a fixture file named on the command line or listed from the evaluation set directory
 	if err != nil {
 		return Case{}, err
 	}
@@ -88,12 +100,43 @@ func LoadCase(path string) (Case, error) {
 	if strings.TrimSpace(c.FakeResponse) == "" {
 		return Case{}, fmt.Errorf("%s: fake_response required", path)
 	}
+	if len(c.Expected.MustMention) == 0 {
+		return Case{}, fmt.Errorf("%s: expected.must_mention required (non-empty)", path)
+	}
+	if len(c.Expected.MustCite) == 0 {
+		return Case{}, fmt.Errorf("%s: expected.must_cite required (non-empty)", path)
+	}
 	for i, e := range c.Evidence {
 		if e.ID == "" {
 			return Case{}, fmt.Errorf("%s: evidence[%d] missing evidence_id", path, i)
 		}
 	}
+	c.Expected.MustNotClaim = mergeClaims(c.Expected.MustNotClaim, genericEmptyClaims)
 	return c, nil
+}
+
+func mergeClaims(have, extra []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, s)
+	}
+	for _, s := range have {
+		add(s)
+	}
+	for _, s := range extra {
+		add(s)
+	}
+	return out
 }
 
 // EvidenceIDs returns the evidence_id list of c.

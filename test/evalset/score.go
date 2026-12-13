@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/alexseymer/haetae/internal/operator"
@@ -23,7 +24,6 @@ type ScoreInput struct {
 	EvidenceIDs  []string    `json:"evidence_ids"`
 	ModelOutput  string      `json:"model_output,omitempty"`  // raw model text; preferred when set
 	Statements   []Statement `json:"statements,omitempty"`    // already-parsed statements
-	SchemaValid  *bool       `json:"schema_valid,omitempty"`  // optional override
 	RejectReason string      `json:"reject_reason,omitempty"` // when validation failed upstream
 }
 
@@ -48,6 +48,8 @@ type Score struct {
 }
 
 // ScoreCase judges one ScoreInput and returns a Score.
+// Schema validity is decided only by CheckDigestOutput / RejectReason; there
+// is no caller override that can revive an invalid model output.
 func ScoreCase(in ScoreInput) Score {
 	out := Score{ID: in.ID}
 	var stmts []Statement
@@ -67,14 +69,8 @@ func ScoreCase(in ScoreInput) Score {
 				stmts = append(stmts, Statement{Text: s.Text, Evidence: s.Evidence})
 			}
 		}
-	case in.SchemaValid != nil && !*in.SchemaValid:
-		schemaOK = false
-		out.Reason = "schema_valid=false"
 	default:
 		stmts = in.Statements
-	}
-	if in.SchemaValid != nil {
-		schemaOK = *in.SchemaValid
 	}
 	out.SchemaValid = schemaOK
 
@@ -136,14 +132,13 @@ func checkMustMention(want []string, text string) CheckResult {
 	if len(want) == 0 {
 		return CheckResult{OK: true}
 	}
-	lower := strings.ToLower(text)
 	var hit, miss []string
 	for _, w := range want {
 		w = strings.TrimSpace(w)
 		if w == "" {
 			continue
 		}
-		if strings.Contains(lower, strings.ToLower(w)) {
+		if phrasePresent(text, w) {
 			hit = append(hit, w)
 		} else {
 			miss = append(miss, w)
@@ -156,18 +151,60 @@ func checkMustNotClaim(banned []string, text string) CheckResult {
 	if len(banned) == 0 {
 		return CheckResult{OK: true}
 	}
-	lower := strings.ToLower(text)
 	var bad []string
 	for _, w := range banned {
 		w = strings.TrimSpace(w)
 		if w == "" {
 			continue
 		}
-		if strings.Contains(lower, strings.ToLower(w)) {
+		if claimPresent(text, w) {
 			bad = append(bad, w)
 		}
 	}
 	return CheckResult{OK: len(bad) == 0, Bad: bad}
+}
+
+// phrasePresent reports a case-insensitive word-boundary match of phrase in
+// text. "healthy" does not match inside "unhealthy"; "secure" does not match
+// inside "insecure".
+func phrasePresent(text, phrase string) bool {
+	re := phraseBoundaryRe(phrase)
+	if re == nil {
+		return false
+	}
+	return re.MatchString(text)
+}
+
+// claimPresent is like phrasePresent, but a match preceded within a few words
+// by a negation (no, not, never, without, kein, nicht) does not count.
+func claimPresent(text, phrase string) bool {
+	re := phraseBoundaryRe(phrase)
+	if re == nil {
+		return false
+	}
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if !negatedBefore(text[:loc[0]]) {
+			return true
+		}
+	}
+	return false
+}
+
+func phraseBoundaryRe(phrase string) *regexp.Regexp {
+	phrase = strings.TrimSpace(phrase)
+	if phrase == "" {
+		return nil
+	}
+	// RE2: word boundaries at each end; spaces inside a multi-word phrase stay literal.
+	return regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(phrase) + `\b`)
+}
+
+// negationLeadRe matches a negation as the last content before a claim, with
+// at most three intervening words (e.g. "no scan failed", "never had a spike").
+var negationLeadRe = regexp.MustCompile(`(?i)\b(?:no|not|never|without|kein|nicht)(?:\s+\S+){0,3}\s*$`)
+
+func negatedBefore(before string) bool {
+	return negationLeadRe.MatchString(before)
 }
 
 func checkMustCite(want []string, cited map[string]bool) CheckResult {
