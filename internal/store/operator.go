@@ -215,14 +215,18 @@ type AIAction struct {
 	EvidenceIDs []uuid.UUID
 	Detail      string
 	CreatedAt   time.Time
+	// ApprovedBy / ApprovedAt are set when a verified account claims the
+	// proposal; they stay nil for auto actions and for rows from before 0016.
+	ApprovedBy *uuid.UUID
+	ApprovedAt *time.Time
 }
 
-const aiActionCols = `id, org_id, host_id, container_id, kind, level, origin, outcome, reason, evidence_ids, detail, created_at`
+const aiActionCols = `id, org_id, host_id, container_id, kind, level, origin, outcome, reason, evidence_ids, detail, created_at, approved_by, approved_at`
 
 func scanAIAction(row pgx.Row) (AIAction, error) {
 	var a AIAction
 	err := row.Scan(&a.ID, &a.OrgID, &a.HostID, &a.ContainerID, &a.Kind, &a.Level, &a.Origin,
-		&a.Outcome, &a.Reason, &a.EvidenceIDs, &a.Detail, &a.CreatedAt)
+		&a.Outcome, &a.Reason, &a.EvidenceIDs, &a.Detail, &a.CreatedAt, &a.ApprovedBy, &a.ApprovedAt)
 	return a, err
 }
 
@@ -274,12 +278,22 @@ func (s *Store) GetAction(ctx context.Context, orgID, id uuid.UUID) (AIAction, e
 }
 
 // ClaimApprovedAction atomically moves an awaiting_approval action to sent
-// with origin approved. Only one caller can win; the others get ErrNotFound.
-func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id uuid.UUID) (AIAction, error) {
+// with origin approved and records who approved it. Only one caller can win;
+// the others get ErrNotFound. approvedBy must be an enabled user of the same
+// Organisation. A proposal created before notBefore has expired and is not
+// claimed (a zero notBefore means no limit), so an expired proposal never gets
+// an approver, even when an approval races the expiry check in the caller.
+func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id, approvedBy uuid.UUID, notBefore time.Time) (AIAction, error) {
+	if approvedBy == uuid.Nil {
+		return AIAction{}, fmt.Errorf("store: ClaimApprovedAction: approvedBy required")
+	}
 	a, err := scanAIAction(s.pool.QueryRow(ctx, `
-		UPDATE ai_actions SET outcome = 'sent', origin = 'approved'
+		UPDATE ai_actions SET outcome = 'sent', origin = 'approved',
+			approved_by = $3, approved_at = now()
 		WHERE org_id = $1 AND id = $2 AND outcome = 'awaiting_approval'
-		RETURNING `+aiActionCols, orgID, id))
+		  AND created_at >= $4
+		  AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND org_id = $1 AND disabled_at IS NULL)
+		RETURNING `+aiActionCols, orgID, id, approvedBy, notBefore))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AIAction{}, ErrNotFound
 	}
@@ -287,6 +301,32 @@ func (s *Store) ClaimApprovedAction(ctx context.Context, orgID, id uuid.UUID) (A
 		return AIAction{}, fmt.Errorf("store: ClaimApprovedAction: %w", err)
 	}
 	return a, nil
+}
+
+// ListActions returns the organisation's recent ai_actions, newest first.
+func (s *Store) ListActions(ctx context.Context, orgID uuid.UUID, limit int) ([]AIAction, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+aiActionCols+` FROM ai_actions
+		WHERE org_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, orgID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListActions: %w", err)
+	}
+	defer rows.Close()
+	var out []AIAction
+	for rows.Next() {
+		a, err := scanAIAction(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: ListActions: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // RefuseAwaitingAction marks a still-awaiting action refused (single use).
