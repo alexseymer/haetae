@@ -35,6 +35,8 @@ type Client struct {
 }
 
 // New returns a client for the Docker socket at path (e.g. /var/run/docker.sock).
+// Every request passes through an allowlist filter (AllowedCalls) before the
+// transport dials the socket; disallowed calls fail closed with CallNotAllowedError.
 func New(socketPath string) *Client {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -44,7 +46,7 @@ func New(socketPath string) *Client {
 		DisableCompression: true,
 	}
 	return &Client{
-		http: &http.Client{Transport: tr}, // no Timeout: Events is a stream; rely on ctx
+		http: &http.Client{Transport: &allowTransport{base: tr}}, // no Timeout: Events is a stream; rely on ctx
 		base: "http://docker/" + APIVersion,
 	}
 }
@@ -225,20 +227,6 @@ func (c *Client) ListNetworks(ctx context.Context) ([]NetworkSummary, error) {
 		return nil, err
 	}
 	return list, nil
-}
-
-// InspectNetwork returns one network (GET /networks/{id}).
-func (c *Client) InspectNetwork(ctx context.Context, id string) (NetworkSummary, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return NetworkSummary{}, fmt.Errorf("dockerapi: empty network id")
-	}
-	var n NetworkSummary
-	path := "/networks/" + url.PathEscape(id)
-	if err := c.getJSON(ctx, path, &n); err != nil {
-		return NetworkSummary{}, err
-	}
-	return n, nil
 }
 
 // PullImage pulls ref (repository:tag or repository@digest) into the local
