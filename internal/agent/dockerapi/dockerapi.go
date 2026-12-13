@@ -5,6 +5,7 @@ package dockerapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,30 @@ import (
 
 	"github.com/alexseymer/haetae/internal/dockerallow"
 )
+
+// ErrSocketUnavailable is returned when the configured Docker socket cannot be
+// dialled (missing path, proxy down, permission). The client does not fall
+// back to another socket.
+var ErrSocketUnavailable = errors.New("dockerapi: socket unavailable")
+
+// SocketUnavailableError is the typed dial failure for the configured socket.
+type SocketUnavailableError struct {
+	Path string
+	Err  error
+}
+
+func (e *SocketUnavailableError) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("dockerapi: socket unavailable: %s", e.Path)
+	}
+	return fmt.Sprintf("dockerapi: socket unavailable: %s: %v", e.Path, e.Err)
+}
+
+func (e *SocketUnavailableError) Unwrap() error { return e.Err }
+
+func (e *SocketUnavailableError) Is(target error) bool {
+	return target == ErrSocketUnavailable
+}
 
 // APIVersion is pinned: Docker 20.10+; one-shot stats need 1.41.
 const APIVersion = dockerallow.AgentAPIVersion
@@ -32,26 +57,36 @@ const (
 
 // Client talks to the Docker Engine API over a Unix socket.
 type Client struct {
-	http *http.Client
-	base string
+	http       *http.Client
+	base       string
+	socketPath string
 }
 
 // New returns a client for the Docker socket at path (e.g. /var/run/docker.sock).
 // Every request passes through an allowlist filter (AllowedCalls) before the
 // transport dials the socket; disallowed calls fail closed with CallNotAllowedError.
+// Dial failures are SocketUnavailableError; the client never falls back to another path.
 func New(socketPath string) *Client {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
-			return d.DialContext(ctx, "unix", socketPath)
+			conn, err := d.DialContext(ctx, "unix", socketPath)
+			if err != nil {
+				return nil, &SocketUnavailableError{Path: socketPath, Err: err}
+			}
+			return conn, nil
 		},
 		DisableCompression: true,
 	}
 	return &Client{
-		http: &http.Client{Transport: &allowTransport{base: tr}}, // no Timeout: Events is a stream; rely on ctx
-		base: "http://docker/" + APIVersion,
+		http:       &http.Client{Transport: &allowTransport{base: tr}}, // no Timeout: Events is a stream; rely on ctx
+		base:       "http://docker/" + APIVersion,
+		socketPath: socketPath,
 	}
 }
+
+// SocketPath returns the Unix socket path this client dials (never a fallback).
+func (c *Client) SocketPath() string { return c.socketPath }
 
 // Version holds the daemon version response.
 type Version struct {

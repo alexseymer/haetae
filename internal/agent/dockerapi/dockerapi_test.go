@@ -3,6 +3,7 @@ package dockerapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -346,9 +347,25 @@ func TestNewUsesSocket(t *testing.T) {
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "missing.sock")
 	c := New(sock)
+	if c.SocketPath() != sock {
+		t.Fatalf("SocketPath = %q, want %q", c.SocketPath(), sock)
+	}
 	_, err := c.Version(context.Background())
 	if err == nil {
 		t.Fatal("expected dial error")
+	}
+	var unavailable *SocketUnavailableError
+	if !errors.As(err, &unavailable) {
+		t.Fatalf("err type %T (%v), want *SocketUnavailableError", err, err)
+	}
+	if unavailable.Path != sock {
+		t.Fatalf("unavailable path = %q, want %q", unavailable.Path, sock)
+	}
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("errors.Is ErrSocketUnavailable = false for %v", err)
+	}
+	if strings.Contains(err.Error(), "/var/run/docker.sock") {
+		t.Fatalf("error must not fall back to default socket: %v", err)
 	}
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		// socket may not exist; that's fine

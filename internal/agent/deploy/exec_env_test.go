@@ -62,3 +62,39 @@ func TestExecRunnerMinimalEnv(t *testing.T) {
 		t.Fatalf("home mode = %o, want 0700", fi.Mode().Perm())
 	}
 }
+
+func TestExecRunnerDockerHostConfigured(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	r := ExecRunner{StateDir: t.TempDir(), DockerHost: "unix:///run/haetae/deploy.sock"}
+	env, err := r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := envValue(env, "DOCKER_HOST")
+	if got != "unix:///run/haetae/deploy.sock" {
+		t.Fatalf("DOCKER_HOST = %q, want configured proxy", got)
+	}
+}
+
+func TestExecRunnerDockerHostUnset(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	_ = os.Unsetenv("DOCKER_HOST")
+	r := ExecRunner{StateDir: t.TempDir()}
+	env, err := r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(env, "DOCKER_HOST"); got != "" {
+		t.Fatalf("DOCKER_HOST = %q, want unset when not configured", got)
+	}
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return strings.TrimPrefix(e, prefix)
+		}
+	}
+	return ""
+}

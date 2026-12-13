@@ -29,7 +29,7 @@ func TestRealCgroupDelegation(t *testing.T) {
 		l.HelperPath = writeHelperShim(t, "alloc")
 		l.Timeout = 30 * time.Second
 		l.MemBytes = 64 << 20
-		res := l.Run(context.Background(), LaunchRequest{DockerImage: "sha256:" + strings.Repeat("a", 64)})
+		res := l.Run(context.Background(), imageReq(t, "sha256:"+strings.Repeat("a", 64)))
 		if res.Status != StatusOOM || !res.Limited {
 			t.Fatalf("status=%s limited=%v err=%s", res.Status, res.Limited, res.Error)
 		}
@@ -56,7 +56,7 @@ func TestRealCgroupDelegation(t *testing.T) {
 		shim := writeHelperShim(t, "orphan")
 		l.HelperPath = shim
 		l.Timeout = 30 * time.Second
-		_ = l.Run(context.Background(), LaunchRequest{DockerImage: "sha256:" + strings.Repeat("b", 64)})
+		_ = l.Run(context.Background(), imageReq(t, "sha256:"+strings.Repeat("b", 64)))
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(shim), "pid"))
 		if err != nil {
 			t.Fatalf("orphan pid: %v", err)
