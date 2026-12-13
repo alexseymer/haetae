@@ -392,6 +392,10 @@ func TestApprovalDeclineMarksFailedOnce(t *testing.T) {
 	if outcome != "failed" || detail != "declined" {
 		t.Fatalf("outcome=%s detail=%s", outcome, detail)
 	}
+	rows, err := e.s.ListAuditLogs(ctx, e.org.ID, store.AuditFilter{ActionKind: "approval", Limit: 5})
+	if err != nil || len(rows) != 1 || rows[0].Result != "declined" {
+		t.Fatalf("decline audit: %+v err=%v", rows, err)
+	}
 	appr := e.token(msg.ID, store.ActionApprove, time.Now().Add(time.Hour))
 	if reply, _ := e.svc.HandleAction(ctx, store.ChannelTelegram, "111", appr); reply != "Already handled." {
 		t.Fatalf("approve after decline: %q", reply)

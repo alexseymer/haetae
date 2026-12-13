@@ -285,6 +285,10 @@ func TestChatLinkCodeHashAndEnabled(t *testing.T) {
 	if s := f.member.post("/api/chat/link", map[string]any{"channel": "telegram"}, nil); s != http.StatusOK {
 		t.Fatalf("member link: %d", s)
 	}
+	links, err := f.e.st.ListAuditLogs(context.Background(), f.org.ID, store.AuditFilter{ActionKind: "chat_link", Limit: 5})
+	if err != nil || len(links) < 1 {
+		t.Fatalf("chat_link audit: len=%d err=%v", len(links), err)
+	}
 }
 
 func TestChatAccountsMaskAndDelete(t *testing.T) {
@@ -330,6 +334,10 @@ func TestChatAccountsMaskAndDelete(t *testing.T) {
 	}
 	if s, _, _ := f.admin.do(http.MethodDelete, "/api/chat/accounts/"+acc.ID.String(), map[string]any{}); s != http.StatusNoContent {
 		t.Fatalf("admin delete own: %d", s)
+	}
+	unlinks, err := f.e.st.ListAuditLogs(ctx, f.org.ID, store.AuditFilter{ActionKind: "chat_unlink", Limit: 5})
+	if err != nil || len(unlinks) != 1 {
+		t.Fatalf("chat_unlink audit: len=%d err=%v", len(unlinks), err)
 	}
 }
 

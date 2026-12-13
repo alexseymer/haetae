@@ -15,8 +15,14 @@ export interface AuditEntry {
   detail: Record<string, unknown>;
 }
 
+export interface AuditCursor {
+  at: string;
+  id: string;
+}
+
 export interface AuditListResponse {
   entries: AuditEntry[];
+  next?: AuditCursor;
 }
 
 export interface AuditListQuery {

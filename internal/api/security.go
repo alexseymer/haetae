@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/deploys"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/store"
@@ -348,10 +349,25 @@ func (a *API) handlePutUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
+	prev, err := st.OrgAutoPull(r.Context(), p.OrgID)
+	if err != nil {
+		a.log.Error("get auto pull", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
 	if err := st.SetOrgAutoPull(r.Context(), p.OrgID, in.AutoPull); err != nil {
 		a.log.Error("set auto pull", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
+	}
+	if prev != in.AutoPull {
+		actor := p.UserID
+		a.recordAudit(r.Context(), st, audit.Entry{
+			OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+			Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+			Target: "update_settings", Result: "ok",
+			Detail: map[string]any{"auto_pull": in.AutoPull, "prev_auto_pull": prev},
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"autoPull": in.AutoPull})
 }

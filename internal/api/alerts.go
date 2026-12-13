@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -157,7 +158,13 @@ func (a *API) handlePutAlertSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	saved, err := st.UpsertOrgSettings(r.Context(), store.OrgSettings{
+	prev, err := st.GetOrgSettings(r.Context(), p.OrgID)
+	if err != nil {
+		a.log.Error("get org settings", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	next := store.OrgSettings{
 		OrgID:         p.OrgID,
 		TimeZone:      in.TimeZone,
 		BriefingHour:  in.BriefingHour,
@@ -166,11 +173,28 @@ func (a *API) handlePutAlertSettings(w http.ResponseWriter, r *http.Request) {
 		DiskPct:       in.DiskPct,
 		SustainedS:    in.SustainedS,
 		OfflineAfterS: in.OfflineAfterS,
-	})
+	}
+	saved, err := st.UpsertOrgSettings(r.Context(), next)
 	if err != nil {
 		a.log.Error("upsert org settings", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
+	}
+	changed := prev.TimeZone != next.TimeZone || prev.BriefingHour != next.BriefingHour ||
+		prev.CPUPct != next.CPUPct || prev.MemPct != next.MemPct || prev.DiskPct != next.DiskPct ||
+		prev.SustainedS != next.SustainedS || prev.OfflineAfterS != next.OfflineAfterS
+	if changed {
+		actor := p.UserID
+		a.recordAudit(r.Context(), st, audit.Entry{
+			OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+			Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+			Target: "alert_settings", Result: "ok",
+			Detail: map[string]any{
+				"time_zone": next.TimeZone, "briefing_hour": next.BriefingHour,
+				"cpu_pct": next.CPUPct, "mem_pct": next.MemPct, "disk_pct": next.DiskPct,
+				"sustained_s": next.SustainedS, "offline_after_s": next.OfflineAfterS,
+			},
+		})
 	}
 	writeJSON(w, http.StatusOK, orgSettingsJSON(saved))
 }

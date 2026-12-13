@@ -94,9 +94,6 @@ func (s *Service) clock() time.Time {
 }
 
 func (s *Service) recordDeployAudit(ctx context.Context, orgID, hostID uuid.UUID, project store.Project, d store.Deploy, trigger string, startedBy *uuid.UUID, opts StartOpts) {
-	if s.Audit == nil {
-		return
-	}
 	action := audit.ActionDeploy
 	if trigger == store.TriggerRollback || opts.IsRollback {
 		action = audit.ActionRollback
@@ -124,11 +121,15 @@ func (s *Service) recordDeployAudit(ctx context.Context, orgID, hostID uuid.UUID
 	if d.RollbackOf != nil {
 		detail["rollback_of"] = d.RollbackOf.String()
 	}
+	result := d.Status
+	if result == "" {
+		result = "unknown"
+	}
 	if err := audit.Record(ctx, s.Audit, audit.Entry{
 		OrgID: orgID, At: s.clock(), ActorKind: actorKind, ActorID: actorID,
-		Trigger: trig, ActionKind: action, Target: project.Name, Result: d.Status, Detail: detail,
+		Trigger: trig, ActionKind: action, Target: project.Name, Result: result, Detail: detail,
 	}); err != nil {
-		// The deploy already ran; a missing audit row must be visible.
+		// Fail-open: the deploy already ran; a missing audit row must be visible.
 		slog.Error("audit: record deploy failed", "err", err, "org", orgID, "action", action)
 	}
 }
@@ -160,13 +161,13 @@ func (s *Service) Start(ctx context.Context, orgID, hostID uuid.UUID, project st
 		}
 		return store.Deploy{}, err
 	}
-	s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 
 	cmd, err := s.buildDeployCommand(ctx, orgID, project, d, opts)
 	if err != nil {
 		_ = s.Store.MarkDeployFailed(ctx, orgID, hostID, d.ID, err.Error())
 		d.Status = store.DeployFailed
 		d.Error = err.Error()
+		s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 		return d, err
 	}
 
@@ -181,16 +182,21 @@ func (s *Service) Start(ctx context.Context, orgID, hostID uuid.UUID, project st
 			_ = s.Store.MarkDeployFailed(ctx, orgID, hostID, d.ID, err.Error())
 			d.Status = store.DeployFailed
 			d.Error = err.Error()
+			s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 			return d, fmt.Errorf("deploys: send: %w", err)
 		}
+		// Delivered to the outbox; status stays queued.
+		s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 		return d, nil
 	}
 	if res != nil && res.GetError() != "" {
 		_ = s.Store.MarkDeployFailed(ctx, orgID, hostID, d.ID, res.GetError())
 		d.Status = store.DeployFailed
 		d.Error = res.GetError()
+		s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 		return d, fmt.Errorf("deploys: agent refused: %s", res.GetError())
 	}
+	s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 	return d, nil
 }
 
@@ -272,7 +278,8 @@ func versionFromDeploy(d store.Deploy, gitToken string) *agentv1.Version {
 }
 
 // Rollback starts a deploy that re-uses toDeployID's stored version.
-func (s *Service) Rollback(ctx context.Context, orgID, hostID uuid.UUID, project store.Project, toDeployID uuid.UUID, startedBy *uuid.UUID) (store.Deploy, error) {
+// opts.AuditTrigger must name the real path (ui, api, chat); empty defaults to ui.
+func (s *Service) Rollback(ctx context.Context, orgID, hostID uuid.UUID, project store.Project, toDeployID uuid.UUID, startedBy *uuid.UUID, opts StartOpts) (store.Deploy, error) {
 	target, err := s.Store.GetDeploy(ctx, orgID, toDeployID)
 	if err != nil {
 		return store.Deploy{}, err
@@ -292,12 +299,13 @@ func (s *Service) Rollback(ctx context.Context, orgID, hostID uuid.UUID, project
 	}
 
 	rb := toDeployID
-	return s.Start(ctx, orgID, hostID, project, store.TriggerRollback, startedBy, StartOpts{
-		IsRollback:     true,
-		RollbackOf:     &rb,
-		OverrideSource: &target,
-		AuditTrigger:   audit.TriggerUI,
-	})
+	opts.IsRollback = true
+	opts.RollbackOf = &rb
+	opts.OverrideSource = &target
+	if opts.AuditTrigger == "" {
+		opts.AuditTrigger = audit.TriggerUI
+	}
+	return s.Start(ctx, orgID, hostID, project, store.TriggerRollback, startedBy, opts)
 }
 
 // WatchSet builds the auto-deploy watch list for a host.

@@ -72,6 +72,16 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 		if a != nil {
 			a.Outcome, a.Detail = store.ActionRefused, detail
 			s.audit(ctx, *a)
+			trig := c.trigger
+			if trig == "" {
+				trig = audit.TriggerChat
+			}
+			s.recordOrgAudit(ctx, audit.Entry{
+				OrgID: c.org, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
+				Trigger: trig, ActionKind: audit.ActionRestart,
+				Target: a.ContainerID, Result: store.ActionRefused,
+				Detail: map[string]any{"detail": detail, "origin": a.Origin},
+			})
 		}
 		return d
 	}
@@ -149,9 +159,13 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 			d.Outcome, d.Detail = OutcomeRefused, "could not record the proposal"
 			return d
 		}
+		trig := c.trigger
+		if trig == "" {
+			trig = audit.TriggerChat
+		}
 		s.recordOrgAudit(ctx, audit.Entry{
 			OrgID: c.org, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
-			Trigger: audit.TriggerChat, ActionKind: audit.ActionRestart,
+			Trigger: trig, ActionKind: audit.ActionRestart,
 			Target: stored.ContainerID, Result: store.ActionAwaitingApproval,
 			Detail: map[string]any{"action_id": stored.ID.String(), "origin": store.ActionOriginProposed},
 		})
@@ -170,6 +184,7 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 	}
 	outcome, detail := s.sendRestart(ctx, hostID, p.ContainerID, agentv1.Authorization_AUTHORIZATION_AUTO)
 	s.finishAction(ctx, c.org, stored.ID, outcome, detail)
+	// Write after the outcome is known (append-only: one restart entry with the real result).
 	s.recordOrgAudit(ctx, audit.Entry{
 		OrgID: c.org, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
 		Trigger: audit.TriggerAuto, ActionKind: audit.ActionRestart,
@@ -286,6 +301,12 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		if err := s.cfg.Store.RefuseAwaitingAction(ctx, orgID, approvalID, msg); err != nil {
 			s.cfg.Log.Warn("operator: could not mark the proposal refused", "err", err)
 		}
+		s.recordOrgAudit(ctx, audit.Entry{
+			OrgID: orgID, At: s.cfg.Now(), ActorKind: audit.ActorUser, ActorID: &approvedBy,
+			Trigger: audit.TriggerChat, ActionKind: audit.ActionApproval,
+			Target: act.ContainerID, Result: store.ActionRefused,
+			Detail: map[string]any{"action_id": approvalID.String(), "detail": msg},
+		})
 		return errors.New("operator: " + msg)
 	}
 	if s.cfg.Now().Sub(act.CreatedAt) > approvalTTL {
@@ -310,6 +331,12 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		if err := s.cfg.Store.RefuseAwaitingAction(ctx, orgID, approvalID, "container is no longer exited, restarting or unhealthy"); err != nil {
 			s.cfg.Log.Warn("operator: could not mark the stale proposal refused", "err", err)
 		}
+		s.recordOrgAudit(ctx, audit.Entry{
+			OrgID: orgID, At: s.cfg.Now(), ActorKind: audit.ActorUser, ActorID: &approvedBy,
+			Trigger: audit.TriggerChat, ActionKind: audit.ActionApproval,
+			Target: act.ContainerID, Result: store.ActionRefused,
+			Detail: map[string]any{"action_id": approvalID.String(), "detail": "container is no longer exited, restarting or unhealthy"},
+		})
 		return ErrNoLongerNeeded
 	}
 
@@ -341,6 +368,13 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 	})
 	outcome, detail := s.sendRestart(ctx, ct.HostID, claimed.ContainerID, agentv1.Authorization_AUTHORIZATION_APPROVED)
 	s.finishAction(ctx, orgID, approvalID, outcome, detail)
+	// Append-only: second entry for the restart outcome (proposal already logged).
+	s.recordOrgAudit(ctx, audit.Entry{
+		OrgID: orgID, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
+		Trigger: audit.TriggerChat, ActionKind: audit.ActionRestartResult,
+		Target: claimed.ContainerID, Result: outcome,
+		Detail: map[string]any{"action_id": claimed.ID.String(), "origin": store.ActionOriginApproved},
+	})
 	if outcome == store.ActionFailed {
 		return errors.New("operator: restart failed: " + detail)
 	}
@@ -348,11 +382,9 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 }
 
 func (s *Service) recordOrgAudit(ctx context.Context, e audit.Entry) {
-	if s.cfg.Store == nil {
-		return
-	}
+	// Fail-open: the action already happened; missing wiring must still be counted.
 	if err := audit.Record(ctx, s.cfg.Store, e); err != nil {
-		s.cfg.Log.Warn("operator: organisation audit insert failed", "err", err)
+		s.cfg.Log.Error("audit: record restart failed", "err", err, "org", e.OrgID, "action", e.ActionKind)
 	}
 }
 

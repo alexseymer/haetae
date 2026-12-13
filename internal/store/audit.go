@@ -55,6 +55,27 @@ func scanAuditLog(row pgx.Row) (AuditLog, error) {
 	return e, nil
 }
 
+// TruncateAuditLogForTest clears audit_log for tests. It sets
+// haetae.allow_audit_reset for the transaction only; production code must
+// never call this. Without that setting, even the table owner cannot TRUNCATE.
+func (s *Store) TruncateAuditLogForTest(ctx context.Context) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("store: TruncateAuditLogForTest: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('haetae.allow_audit_reset', 'on', true)`); err != nil {
+		return fmt.Errorf("store: TruncateAuditLogForTest: set bypass: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `TRUNCATE audit_log`); err != nil {
+		return fmt.Errorf("store: TruncateAuditLogForTest: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("store: TruncateAuditLogForTest: commit: %w", err)
+	}
+	return nil
+}
+
 // InsertAuditLog appends one row. The application role has INSERT only; this
 // path is also used by the server role from service hooks.
 func (s *Store) InsertAuditLog(ctx context.Context, e AuditLog) (AuditLog, error) {

@@ -8,11 +8,22 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/deployphase"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/secrets"
 	"github.com/alexseymer/haetae/internal/store"
 )
+
+type memAudit struct {
+	rows []store.AuditLog
+}
+
+func (m *memAudit) InsertAuditLog(_ context.Context, e store.AuditLog) (store.AuditLog, error) {
+	e.ID = uuid.New()
+	m.rows = append(m.rows, e)
+	return e, nil
+}
 
 type fakeStore struct {
 	projects map[uuid.UUID]store.Project
@@ -227,7 +238,7 @@ func TestRollbackNeverHealthyRefused(t *testing.T) {
 	failed := store.Deploy{ID: uuid.New(), ProjectID: p.ID, Status: store.DeployFailed, SourceKind: "inline", InlineCompose: "x"}
 	st := &fakeStore{deploys: []store.Deploy{failed}}
 	svc := &Service{Store: st, Sender: &fakeSender{connected: true}}
-	_, err := svc.Rollback(context.Background(), p.OrgID, p.HostID, p, failed.ID, nil)
+	_, err := svc.Rollback(context.Background(), p.OrgID, p.HostID, p, failed.ID, nil, StartOpts{})
 	if !errors.Is(err, ErrNotHealthy) {
 		t.Fatalf("got %v, want ErrNotHealthy", err)
 	}
@@ -360,8 +371,11 @@ func TestOnBranchUpdateCooldown(t *testing.T) {
 func TestStartMarksFailedOnNotDelivered(t *testing.T) {
 	p := store.Project{ID: uuid.New(), OrgID: uuid.New(), HostID: uuid.New(), Name: "shop", SourceKind: "inline", InlineCompose: "x"}
 	st := &fakeStore{}
-	svc := &Service{Store: st, Sender: &fakeSender{connected: true, err: ErrNotDelivered}}
-	d, err := svc.Start(context.Background(), p.OrgID, p.HostID, p, store.TriggerManual, nil, StartOpts{})
+	aud := &memAudit{}
+	svc := &Service{Store: st, Sender: &fakeSender{connected: true, err: ErrNotDelivered}, Audit: aud}
+	d, err := svc.Start(context.Background(), p.OrgID, p.HostID, p, store.TriggerManual, nil, StartOpts{
+		AuditTrigger: audit.TriggerUI,
+	})
 	if !errors.Is(err, ErrNotDelivered) {
 		t.Fatalf("got %v, want ErrNotDelivered", err)
 	}
@@ -370,6 +384,50 @@ func TestStartMarksFailedOnNotDelivered(t *testing.T) {
 	}
 	if d.Status != store.DeployFailed {
 		t.Fatalf("status = %s, want failed", d.Status)
+	}
+	if len(aud.rows) != 1 || aud.rows[0].Result != store.DeployFailed {
+		t.Fatalf("audit after failure: %+v", aud.rows)
+	}
+}
+
+func TestStartAuditsAfterSendWithQueuedResult(t *testing.T) {
+	p := store.Project{ID: uuid.New(), OrgID: uuid.New(), HostID: uuid.New(), Name: "shop", SourceKind: "inline", InlineCompose: "x"}
+	st := &fakeStore{}
+	aud := &memAudit{}
+	svc := &Service{Store: st, Sender: &fakeSender{connected: true}, Audit: aud}
+	d, err := svc.Start(context.Background(), p.OrgID, p.HostID, p, store.TriggerManual, nil, StartOpts{
+		AuditTrigger: audit.TriggerAPI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aud.rows) != 1 {
+		t.Fatalf("want 1 audit row, got %d", len(aud.rows))
+	}
+	row := aud.rows[0]
+	if row.ActionKind != audit.ActionDeploy || row.Result != store.DeployQueued || row.Trigger != audit.TriggerAPI {
+		t.Fatalf("audit row: %+v", row)
+	}
+	if row.Target != p.Name || d.ID == uuid.Nil {
+		t.Fatalf("target/deploy: %+v d=%v", row, d.ID)
+	}
+}
+
+func TestRollbackRespectsAuditTrigger(t *testing.T) {
+	p := store.Project{ID: uuid.New(), OrgID: uuid.New(), HostID: uuid.New(), Name: "shop", SourceKind: "inline", InlineCompose: "x"}
+	healthy := store.Deploy{ID: uuid.New(), ProjectID: p.ID, Status: store.DeployHealthy, SourceKind: "inline", InlineCompose: "x"}
+	newer := store.Deploy{ID: uuid.New(), ProjectID: p.ID, Status: store.DeployHealthy, SourceKind: "inline", InlineCompose: "y"}
+	st := &fakeStore{deploys: []store.Deploy{healthy, newer}}
+	aud := &memAudit{}
+	svc := &Service{Store: st, Sender: &fakeSender{connected: true}, Audit: aud}
+	_, err := svc.Rollback(context.Background(), p.OrgID, p.HostID, p, healthy.ID, nil, StartOpts{
+		AuditTrigger: audit.TriggerChat,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aud.rows) != 1 || aud.rows[0].ActionKind != audit.ActionRollback || aud.rows[0].Trigger != audit.TriggerChat {
+		t.Fatalf("rollback audit: %+v", aud.rows)
 	}
 }
 

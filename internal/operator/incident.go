@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/operator/provider"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -44,7 +45,8 @@ func (s *Service) explainIncident(ctx context.Context, orgID, incidentID uuid.UU
 	if err != nil {
 		return Answer{}, err
 	}
-	c := &conv{id: uuid.New(), org: orgID}
+	// Incident explain is driven by rule-fired alerts, not a free-form chat ask.
+	c := &conv{id: uuid.New(), org: orgID, trigger: audit.TriggerRule}
 	result, ok := s.addEvidence(ctx, c, out)
 	if !ok {
 		return Answer{ConversationID: c.id}, errors.New("operator: could not store incident evidence")

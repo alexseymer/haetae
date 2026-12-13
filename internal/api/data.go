@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -305,6 +306,13 @@ func (a *API) handleEnrollment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionEnrollmentToken,
+		Target: in.Name, Result: "ok",
+		Detail: map[string]any{"expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339)},
+	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"token":     token,
 		"expiresAt": rfc3339(tok.ExpiresAt),
@@ -337,6 +345,13 @@ func (a *API) handleRemoveHost(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.HostDisconnecter != nil {
 		disconnected = a.cfg.HostDisconnecter.DisconnectHost(id)
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), a.st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionHostRevoke,
+		Target: h.Name, Result: "ok",
+		Detail: map[string]any{"host_id": h.ID.String(), "disconnected": disconnected},
+	})
 	a.log.Info("audit: host removed",
 		"org", p.OrgID, "user", p.UserID, "host_id", h.ID, "host", h.Name, "disconnected", disconnected)
 	w.WriteHeader(http.StatusNoContent)

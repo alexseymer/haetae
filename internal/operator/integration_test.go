@@ -473,7 +473,7 @@ func TestOnAutoActionHook(t *testing.T) {
 
 	t.Run("zero notices when decide refuses", func(t *testing.T) {
 		cases := []struct {
-			name string
+			name  string
 			setup func(e *env) *provider.Fake
 		}{
 			{
@@ -661,6 +661,10 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		if err != nil || ans.Actions[0].Outcome != "refused" || ans.Actions[0].Detail != "autonomy level report allows no actions" || e.cmd.count() != 0 {
 			t.Fatalf("ans=%+v err=%v", ans, err)
 		}
+		aud, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart", Limit: 5})
+		if err != nil || len(aud) != 1 || aud[0].Result != "refused" || aud[0].Trigger != "chat" {
+			t.Fatalf("refuse audit: %+v err=%v", aud, err)
+		}
 	})
 	t.Run("level is read at decision time", func(t *testing.T) {
 		e := newEnv(t)
@@ -712,6 +716,14 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		rows := e.actions()
 		if len(rows) != 1 || rows[0].outcome != "succeeded" || rows[0].origin != "approved" || rows[0].level != "suggest" {
 			t.Fatalf("rows = %+v", rows)
+		}
+		prop, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart", Limit: 5})
+		if err != nil || len(prop) != 1 || prop[0].Result != "awaiting_approval" {
+			t.Fatalf("proposal audit: %+v err=%v", prop, err)
+		}
+		res, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart_result", Limit: 5})
+		if err != nil || len(res) != 1 || res[0].Result != "succeeded" {
+			t.Fatalf("restart_result audit: %+v err=%v", res, err)
 		}
 	})
 	t.Run("approval re-checks the level", func(t *testing.T) {

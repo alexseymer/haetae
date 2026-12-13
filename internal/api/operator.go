@@ -268,30 +268,31 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
-	actor := p.UserID
-	if err := audit.Record(r.Context(), st, audit.Entry{
-		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
-		Target: "org_settings", Result: "ok",
-		Detail: map[string]any{
-			"ai_enabled":             next.AIEnabled,
-			"autonomy":               next.Autonomy,
-			"daily_token_cap":        next.DailyTokenCap,
-			"ai_digest_enabled":      next.AIDigestEnabled,
-			"prev_ai_enabled":        prev.AIEnabled,
-			"prev_autonomy":          prev.Autonomy,
-			"prev_daily_token_cap":   prev.DailyTokenCap,
-			"prev_ai_digest_enabled": prev.AIDigestEnabled,
-		},
-	}); err != nil {
-		// The change is already stored; a missing audit row must be visible.
-		a.log.Error("audit: record operator settings change failed", "err", err, "org", p.OrgID, "user", p.UserID)
+	changed := prev.AIEnabled != next.AIEnabled || prev.Autonomy != next.Autonomy ||
+		prev.DailyTokenCap != next.DailyTokenCap || prev.AIDigestEnabled != next.AIDigestEnabled
+	if changed {
+		actor := p.UserID
+		a.recordAudit(r.Context(), st, audit.Entry{
+			OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+			Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+			Target: "org_settings", Result: "ok",
+			Detail: map[string]any{
+				"ai_enabled":             next.AIEnabled,
+				"autonomy":               next.Autonomy,
+				"daily_token_cap":        next.DailyTokenCap,
+				"ai_digest_enabled":      next.AIDigestEnabled,
+				"prev_ai_enabled":        prev.AIEnabled,
+				"prev_autonomy":          prev.Autonomy,
+				"prev_daily_token_cap":   prev.DailyTokenCap,
+				"prev_ai_digest_enabled": prev.AIDigestEnabled,
+			},
+		})
+		a.log.Info("audit: operator settings changed",
+			"org", p.OrgID, "user", p.UserID,
+			"ai_enabled", next.AIEnabled, "autonomy", next.Autonomy, "daily_token_cap", next.DailyTokenCap,
+			"ai_digest_enabled", next.AIDigestEnabled,
+			"prev_ai_enabled", prev.AIEnabled, "prev_autonomy", prev.Autonomy, "prev_daily_token_cap", prev.DailyTokenCap)
 	}
-	a.log.Info("audit: operator settings changed",
-		"org", p.OrgID, "user", p.UserID,
-		"ai_enabled", next.AIEnabled, "autonomy", next.Autonomy, "daily_token_cap", next.DailyTokenCap,
-		"ai_digest_enabled", next.AIDigestEnabled,
-		"prev_ai_enabled", prev.AIEnabled, "prev_autonomy", prev.Autonomy, "prev_daily_token_cap", prev.DailyTokenCap)
 	if (prev.Autonomy != next.Autonomy || prev.AIEnabled != next.AIEnabled) && a.cfg.PolicyPusher != nil {
 		a.cfg.PolicyPusher.PushPolicy(p.OrgID)
 	}
