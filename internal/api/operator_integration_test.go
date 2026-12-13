@@ -63,7 +63,7 @@ func (f *fakePusher) PushPolicy(id uuid.UUID) {
 }
 
 func TestOperatorSettingsAPI(t *testing.T) {
-	fs := &fakeOperatorSettings{val: OperatorSettingsValue{Autonomy: "report", DailyTokenCap: 200000}}
+	fs := &fakeOperatorSettings{val: OperatorSettingsValue{Autonomy: "report", DailyTokenCap: 200000, AIDigestEnabled: true}}
 	fp := &fakePusher{}
 	e := newEnv(t, func(c *Config) { c.OperatorSettings = fs; c.PolicyPusher = fp })
 	org, admin := e.addOrgWithUser("op", "admin@op.test", "admin")
@@ -81,7 +81,7 @@ func TestOperatorSettingsAPI(t *testing.T) {
 	if s := member.get("/api/settings/operator", &got); s != http.StatusOK {
 		t.Fatalf("member GET: %d", s)
 	}
-	if got["autonomy"] != "report" || got["available"] != false || got["reason"] != "turned off" {
+	if got["autonomy"] != "report" || got["available"] != false || got["reason"] != "turned off" || got["aiDigestEnabled"] != true {
 		t.Fatalf("GET body: %v", got)
 	}
 	prov := got["provider"].(map[string]any)
@@ -90,16 +90,17 @@ func TestOperatorSettingsAPI(t *testing.T) {
 		t.Fatalf("provider/usage: %v %v", prov, use)
 	}
 
-	body := map[string]any{"aiEnabled": true, "autonomy": "suggest", "dailyTokenCap": 1000}
+	body := map[string]any{"aiEnabled": true, "autonomy": "suggest", "dailyTokenCap": 1000, "aiDigestEnabled": true}
 	if s, _, _ := member.do(http.MethodPut, "/api/settings/operator", body); s != http.StatusForbidden {
 		t.Fatalf("member PUT: %d", s)
 	}
 	for name, bad := range map[string]map[string]any{
-		"autonomy":   {"aiEnabled": true, "autonomy": "root", "dailyTokenCap": 1},
-		"cap low":    {"aiEnabled": true, "autonomy": "act", "dailyTokenCap": -1},
-		"cap high":   {"aiEnabled": true, "autonomy": "act", "dailyTokenCap": 50_000_001},
+		"autonomy":   {"aiEnabled": true, "autonomy": "root", "dailyTokenCap": 1, "aiDigestEnabled": true},
+		"cap low":    {"aiEnabled": true, "autonomy": "act", "dailyTokenCap": -1, "aiDigestEnabled": true},
+		"cap high":   {"aiEnabled": true, "autonomy": "act", "dailyTokenCap": 50_000_001, "aiDigestEnabled": true},
 		"missing":    {"autonomy": "act"},
-		"wrong type": {"aiEnabled": "yes", "autonomy": "act", "dailyTokenCap": 1},
+		"no digest":  {"aiEnabled": true, "autonomy": "act", "dailyTokenCap": 1},
+		"wrong type": {"aiEnabled": "yes", "autonomy": "act", "dailyTokenCap": 1, "aiDigestEnabled": true},
 	} {
 		if s, _, _ := admin.do(http.MethodPut, "/api/settings/operator", bad); s != http.StatusBadRequest {
 			t.Fatalf("%s: %d", name, s)
@@ -122,7 +123,7 @@ func TestOperatorSettingsAPI(t *testing.T) {
 	if s, _, _ := admin.do(http.MethodPut, "/api/settings/operator", body); s != http.StatusOK {
 		t.Fatalf("admin PUT: %d", s)
 	}
-	if fs.val != (OperatorSettingsValue{AIEnabled: true, Autonomy: "suggest", DailyTokenCap: 1000}) {
+	if fs.val != (OperatorSettingsValue{AIEnabled: true, Autonomy: "suggest", DailyTokenCap: 1000, AIDigestEnabled: true}) {
 		t.Fatalf("stored %+v", fs.val)
 	}
 	if len(fp.orgs) != 1 || fp.orgs[0] != org.ID {
@@ -146,6 +147,22 @@ func TestOperatorSettingsAPI(t *testing.T) {
 	_, _, _ = admin.do(http.MethodPut, "/api/settings/operator", body)
 	if len(fp.orgs) != 3 {
 		t.Fatalf("no push when only aiEnabled changed: %v", fp.orgs)
+	}
+
+	// Digest switch: admin can turn it off; members cannot; no policy push.
+	body["aiDigestEnabled"] = false
+	if s, _, raw := admin.do(http.MethodPut, "/api/settings/operator", body); s != http.StatusOK {
+		t.Fatalf("digest off: %d %s", s, raw)
+	}
+	if fs.val.AIEnabled || fs.val.AIDigestEnabled {
+		t.Fatalf("stored after digest off: %+v", fs.val)
+	}
+	var after map[string]any
+	if s := admin.get("/api/settings/operator", &after); s != http.StatusOK || after["aiDigestEnabled"] != false {
+		t.Fatalf("GET after digest off: %d %v", s, after)
+	}
+	if len(fp.orgs) != 3 {
+		t.Fatalf("digest toggle must not push policy: %v", fp.orgs)
 	}
 }
 

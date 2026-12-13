@@ -14,9 +14,10 @@ const MaxDailyTokenCap = 50_000_000
 
 // OperatorSettingsValue is an organisation's AI operator configuration.
 type OperatorSettingsValue struct {
-	AIEnabled     bool   `json:"aiEnabled"`
-	Autonomy      string `json:"autonomy"` // report | suggest | act
-	DailyTokenCap int64  `json:"dailyTokenCap"`
+	AIEnabled       bool   `json:"aiEnabled"`
+	Autonomy        string `json:"autonomy"` // report | suggest | act
+	DailyTokenCap   int64  `json:"dailyTokenCap"`
+	AIDigestEnabled bool   `json:"aiDigestEnabled"`
 }
 
 // OperatorProvider describes the server-wide AI provider (read-only).
@@ -143,13 +144,14 @@ func (a *API) operatorJSON(ctx context.Context, orgID uuid.UUID, v OperatorSetti
 	}
 	ok, reason := ops.Available(ctx, orgID)
 	return map[string]any{
-		"aiEnabled":     v.AIEnabled,
-		"autonomy":      v.Autonomy,
-		"dailyTokenCap": v.DailyTokenCap,
-		"provider":      ops.ProviderInfo(),
-		"usageToday":    usage,
-		"available":     ok,
-		"reason":        reason,
+		"aiEnabled":       v.AIEnabled,
+		"autonomy":        v.Autonomy,
+		"dailyTokenCap":   v.DailyTokenCap,
+		"aiDigestEnabled": v.AIDigestEnabled,
+		"provider":        ops.ProviderInfo(),
+		"usageToday":      usage,
+		"available":       ok,
+		"reason":          reason,
 	}, nil
 }
 
@@ -181,15 +183,16 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	_, p := a.scoped(r)
 	var in struct {
-		AIEnabled     *bool   `json:"aiEnabled"`
-		Autonomy      *string `json:"autonomy"`
-		DailyTokenCap *int64  `json:"dailyTokenCap"`
+		AIEnabled       *bool   `json:"aiEnabled"`
+		Autonomy        *string `json:"autonomy"`
+		DailyTokenCap   *int64  `json:"dailyTokenCap"`
+		AIDigestEnabled *bool   `json:"aiDigestEnabled"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.AIEnabled == nil || in.Autonomy == nil || in.DailyTokenCap == nil {
-		writeError(w, http.StatusBadRequest, "aiEnabled, autonomy and dailyTokenCap are required")
+	if in.AIEnabled == nil || in.Autonomy == nil || in.DailyTokenCap == nil || in.AIDigestEnabled == nil {
+		writeError(w, http.StatusBadRequest, "aiEnabled, autonomy, dailyTokenCap and aiDigestEnabled are required")
 		return
 	}
 	switch *in.Autonomy {
@@ -202,7 +205,10 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "dailyTokenCap must be between 0 and 50000000")
 		return
 	}
-	next := OperatorSettingsValue{AIEnabled: *in.AIEnabled, Autonomy: *in.Autonomy, DailyTokenCap: *in.DailyTokenCap}
+	next := OperatorSettingsValue{
+		AIEnabled: *in.AIEnabled, Autonomy: *in.Autonomy, DailyTokenCap: *in.DailyTokenCap,
+		AIDigestEnabled: *in.AIDigestEnabled,
+	}
 	ops := a.cfg.OperatorSettings
 	prev, err := ops.GetSettings(r.Context(), p.OrgID)
 	if err != nil {
@@ -218,7 +224,9 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 	a.log.Info("audit: operator settings changed",
 		"org", p.OrgID, "user", p.UserID,
 		"ai_enabled", next.AIEnabled, "autonomy", next.Autonomy, "daily_token_cap", next.DailyTokenCap,
-		"prev_ai_enabled", prev.AIEnabled, "prev_autonomy", prev.Autonomy, "prev_daily_token_cap", prev.DailyTokenCap)
+		"ai_digest_enabled", next.AIDigestEnabled,
+		"prev_ai_enabled", prev.AIEnabled, "prev_autonomy", prev.Autonomy, "prev_daily_token_cap", prev.DailyTokenCap,
+		"prev_ai_digest_enabled", prev.AIDigestEnabled)
 	if (prev.Autonomy != next.Autonomy || prev.AIEnabled != next.AIEnabled) && a.cfg.PolicyPusher != nil {
 		a.cfg.PolicyPusher.PushPolicy(p.OrgID)
 	}

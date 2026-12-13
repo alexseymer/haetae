@@ -16,6 +16,7 @@ import { docUrl } from "../lib/help";
 export function OperatorSettingsSection({ isAdmin }: { isAdmin: boolean }) {
   const [data, setData] = useState<OperatorSettings | null>(null);
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiDigestEnabled, setAiDigestEnabled] = useState(true);
   const [autonomy, setAutonomy] = useState<OperatorAutonomy>("report");
   const [cap, setCap] = useState("200000");
   const [capError, setCapError] = useState<string | null>(null);
@@ -36,6 +37,7 @@ export function OperatorSettingsSection({ isAdmin }: { isAdmin: boolean }) {
   const apply = useCallback((s: OperatorSettings) => {
     setData(s);
     setAiEnabled(s.aiEnabled);
+    setAiDigestEnabled(s.aiDigestEnabled);
     setAutonomy(s.autonomy);
     setCap(String(s.dailyTokenCap));
   }, []);
@@ -68,6 +70,7 @@ export function OperatorSettingsSection({ isAdmin }: { isAdmin: boolean }) {
         aiEnabled,
         autonomy,
         dailyTokenCap: Number(cap),
+        aiDigestEnabled,
       });
       if (!mountedRef.current) return;
       apply(s);
@@ -169,6 +172,22 @@ export function OperatorSettingsSection({ isAdmin }: { isAdmin: boolean }) {
                 </label>
                 <p className="field-hint">
                   Rule-based alerts and the daily briefing work with or without it.
+                </p>
+              </div>
+              <div className="field">
+                <label className="checkbox" htmlFor="operator-digest">
+                  <input
+                    id="operator-digest"
+                    name="aiDigestEnabled"
+                    type="checkbox"
+                    checked={aiDigestEnabled}
+                    onChange={(e) => setAiDigestEnabled(e.target.checked)}
+                  />
+                  <span>Post the daily Digest</span>
+                </label>
+                <p className="field-hint">
+                  One chat message after the Briefing when logs or Findings need attention.
+                  Off by choice; Alerts and the Briefing keep working either way.
                 </p>
               </div>
               <div className="field">

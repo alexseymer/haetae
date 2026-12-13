@@ -42,6 +42,30 @@ func TestOperatorSettingsDefaultsAndRoundTrip(t *testing.T) {
 	if got, _ = o.s.GetOperatorSettings(ctx, org.ID); got.AIDigestEnabled {
 		t.Fatalf("digest flag not stored: %+v", got)
 	}
+	// Turning digests off must not drop the organisation from the Briefing schedule.
+	borgs, err := o.s.BriefingOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, b := range borgs {
+		if b.OrgID == org.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("BriefingOrgs lost the organisation after digests were turned off")
+	}
+	dorgs, err := o.s.DigestOrgs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dorgs {
+		if d.OrgID == org.ID && d.Enabled {
+			t.Fatalf("DigestOrgs still Enabled after SetAIDigestEnabled(false): %+v", d)
+		}
+	}
 	if err := o.s.SetOperatorSettings(ctx, org.ID, store.OperatorSettings{Autonomy: "root"}); err == nil {
 		t.Fatal("bad autonomy accepted")
 	}

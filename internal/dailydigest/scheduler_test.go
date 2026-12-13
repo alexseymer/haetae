@@ -2,6 +2,7 @@ package dailydigest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -148,6 +149,10 @@ func digestOf(kind, title string, attention bool, statements ...string) operator
 	}
 	if attention {
 		d.Evidence = []operator.Evidence{{ID: "ev_1", Title: "Errors on hel1", Link: "/hosts/x/logs"}}
+		d.UsedAI = kind == operator.DigestLogs
+		if !d.UsedAI {
+			d.Reason = "turned off"
+		}
 	}
 	return d
 }
@@ -193,6 +198,37 @@ func TestDailyDigestPostsOnceOnAttentionDay(t *testing.T) {
 	}
 	if m.IdempotencyKey == "" || len(m.Evidence) == 0 || m.Evidence[0].Path != "/hosts/x/logs" {
 		t.Fatalf("key %q evidence %+v", m.IdempotencyKey, m.Evidence)
+	}
+	if m.Meta == nil || len(m.Meta.Sections) != 2 {
+		t.Fatalf("meta sections: %+v", m.Meta)
+	}
+	raw, err := json.Marshal(m.Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shape struct {
+		Title    string `json:"title"`
+		Sections []struct {
+			Title  string   `json:"title"`
+			UsedAI bool     `json:"usedAI"`
+			Reason string   `json:"reason"`
+			Lines  []string `json:"lines"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		t.Fatalf("meta JSON: %v\n%s", err, raw)
+	}
+	if shape.Title != "Daily digest" || len(shape.Sections) != 2 {
+		t.Fatalf("meta shape: %s", raw)
+	}
+	if shape.Sections[0].Title != "Log summary: all hosts, last 24h" || !shape.Sections[0].UsedAI ||
+		len(shape.Sections[0].Lines) != 1 || shape.Sections[0].Lines[0] != "Error pattern new on hel1." {
+		t.Fatalf("log section: %+v", shape.Sections[0])
+	}
+	if shape.Sections[1].Title != "Security digest" || shape.Sections[1].UsedAI ||
+		shape.Sections[1].Reason != "turned off" ||
+		len(shape.Sections[1].Lines) != 1 || shape.Sections[1].Lines[0] != "Two critical findings on hel1." {
+		t.Fatalf("security section: %+v", shape.Sections[1])
 	}
 
 	// Later ticks the same day, and a second pass: still one message.
@@ -254,6 +290,10 @@ func TestDailyDigestPendingOnlyDayPostsOneMessage(t *testing.T) {
 	}
 	if strings.Contains(enq.msgs[0].Body, "Log summary") || !strings.Contains(enq.msgs[0].Body, "Security digest") {
 		t.Fatalf("body %q: want the security digest only", enq.msgs[0].Body)
+	}
+	if enq.msgs[0].Meta == nil || len(enq.msgs[0].Meta.Sections) != 1 ||
+		enq.msgs[0].Meta.Sections[0].Title != "Security digest" {
+		t.Fatalf("sections: %+v", enq.msgs[0].Meta)
 	}
 	if st.watermarks != 1 || !st.watermark.Equal(at(8, 5)) {
 		t.Fatalf("watermark moves %d, value %v; want one move to %v", st.watermarks, st.watermark, at(8, 5))

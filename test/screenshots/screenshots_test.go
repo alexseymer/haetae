@@ -168,7 +168,7 @@ func (h *harness) seedAlertSettings() {
 func (h *harness) putOperator(enabled bool, autonomy string, cap int64) {
 	h.t.Helper()
 	if status, body := h.api(h.admin, "PUT", "/api/settings/operator", map[string]any{
-		"aiEnabled": enabled, "autonomy": autonomy, "dailyTokenCap": cap,
+		"aiEnabled": enabled, "autonomy": autonomy, "dailyTokenCap": cap, "aiDigestEnabled": true,
 	}); status != 200 {
 		h.t.Fatalf("PUT operator settings: %d %s", status, body)
 	}
