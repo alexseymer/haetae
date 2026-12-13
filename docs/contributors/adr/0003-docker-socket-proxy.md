@@ -1,0 +1,51 @@
+# ADR 0003: An allowlisting proxy in front of the Docker socket
+
+Status: Accepted · 2026-12-13 (the maintainer decided to include it in 0.9.0, roadmap H6 step A)
+
+## Context
+
+The agent's service user `haetae-agent` is in the `docker` group, which is root-equivalent: anyone who runs code as that user can start a privileged container and own the host. `docs/contributors/threat-model.md` lists this as the main gap. The in-process filter of H6 step B (`internal/agent/dockerapi`, `AllowedCalls`) only guards against agent bugs, because a compromised agent can dial `/var/run/docker.sock` itself.
+
+Three things reach the Docker socket today:
+
+1. the agent's own client (`internal/agent/dockerapi`): monitoring, logs, events, restart, pull;
+2. the inventory helper (`haetae-inventory`, Syft) through `DOCKER_HOST`;
+3. deploy and ingress, which run the `docker` / `docker compose` CLI (`internal/agent/deploy`, `internal/agent/ingress`).
+
+## Decision
+
+Add a small proxy process, `haetae-dockerproxy` (one static Go binary in this module, no new dependency), that is the only process with access to the real socket. The agent user leaves the `docker` group. The proxy serves **one socket per profile**, and each profile is an allowlist of method, path pattern and query rules. A request outside the profile is refused with `403` before it reaches the daemon, logged (rate limited) and counted.
+
+### Contract
+
+- Binary and flags: `haetae-dockerproxy --upstream /var/run/docker.sock --runtime-dir /run/haetae --group haetae-agent`. Environment `HAETAE_DOCKERPROXY_UPSTREAM`, `_RUNTIME_DIR`, `_GROUP` are the text equivalents. Unix sockets only: the proxy opens **no TCP port** and no other listener.
+- Sockets, created in the runtime dir (mode `0750`, owned by the proxy user, group `haetae-agent`), each mode `0660`, same owner and group:
+  - `agent.sock`: the profile `agent` (see below), for the agent's own client;
+  - `inventory.sock`: the profile `inventory`, for `haetae-inventory`;
+  - `deploy.sock`: the profile `deploy`, for the Docker CLI that deploy and ingress run.
+- The allowlists are **data in one shared Go package** (`internal/dockerallow`); the agent's in-process filter and the proxy use the same package, so there is one list to review. `dockerapi.AllowedCalls` becomes the `agent` profile; `docs/contributors/threat-model.md` keeps its table, still compared with the Go list by a test.
+- Profile `agent`: exactly today's `AllowedCalls`.
+- Profile `inventory`: only the read calls Syft's Docker source needs (image inspect, image save/`get`, container inspect and list, `version`, `info`); derived by tracing a real scan against a recording socket, with a test that fails when the helper needs a call that is not listed.
+- Profile `deploy`: the calls `docker compose up/down`, `docker build`, `docker pull` and the ingress commands need (container create, start, stop, restart, remove, wait; network create, connect, disconnect, remove, inspect, list; volume create, inspect, list; image build, create, inspect, tag, list; `events`, `version`, `info`, and the protocol upgrades BuildKit needs, `/session` and `/grpc`). Two rules make "the operator never deletes data" structural at the socket: **no `DELETE` on volumes and no `POST .../prune`**, and container removal is refused when the query has `v=1` or `v=true` (anonymous volumes). Everything else is refused.
+- Streaming (`logs`, `events`, image pull) and connection upgrades pass through; the proxy reads no request or response bodies into memory beyond a fixed bound, and the proxy stays under 64 MiB resident.
+- systemd unit `haetae-dockerproxy.service`: runs as an unprivileged user `haetae-dockerproxy` that is in the `docker` group; `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `RestrictAddressFamilies=AF_UNIX`, an empty `CapabilityBoundingSet`, `MemoryMax=64M`, `RuntimeDirectory=haetae`, `Restart=always`. The agent unit gets `Requires=haetae-dockerproxy.service` and `After=`.
+- Consumers: the agent's default Docker socket becomes `/run/haetae/agent.sock`; the inventory launcher passes `/run/haetae/inventory.sock` (`--docker-socket` and the allowlisted `DOCKER_HOST` it already forwards); deploy and ingress run their CLI with `DOCKER_HOST=unix:///run/haetae/deploy.sock`. Every path stays configurable (flag and environment variable), so a host without the proxy keeps working.
+- Installer: a new install creates the two users, installs both binaries and units, and does **not** add `haetae-agent` to the `docker` group. An upgrade is idempotent and safe: install the proxy, start it, verify `GET /version` on each socket, switch the agent's configuration, restart the agent, verify it reports in, and only then remove `haetae-agent` from the `docker` group. If any step fails the old configuration stays, and the installer says so. `--legacy-docker-group` keeps the old behaviour.
+- Release: the release builds and signs `haetae-dockerproxy-linux-amd64` and `-arm64` like the other binaries, lists them in `SHA256SUMS`, and the server serves them under `/download/` for the agent installer.
+
+## What this buys, and what it does not
+
+It buys:
+
+- the agent process no longer holds the real socket: a compromised agent is limited to the profiles it can reach, not to "any call";
+- the inventory helper, which parses untrusted image content, gets a read-only profile;
+- **volumes cannot be deleted through the socket at all**, and no profile can prune;
+- every refused call is logged and counted at one place, and other local users cannot use the socket (group `haetae-agent` only).
+
+It does **not** make a compromised agent harmless: deploy is a legitimate, server-authorised capability, and `deploy.sock` can create a container with a host mount or privileged mode, which is root-equivalent. A compromised agent can use it. The remaining protection for deploys is the server's authority and the mTLS stream.
+
+## Consequences and follow-up
+
+- The `deploy` profile is the honest remainder of the root-equivalent gap. The next step to close it is to split the privileged part from the agent: a separate deployer that only accepts deploy commands **signed by the control plane** (the server signs, the deployer verifies; a compromised agent can then replay but not forge). That is a protocol and key-management decision and needs its own ADR; it is not part of 0.9.0.
+- The proxy is one more process per host: an extra unit to run and a binary to ship; its memory is separate from the agent's 50 MB budget and measured on its own.
+- Hosts that cannot run the proxy (no systemd, rootless Docker) keep `--legacy-docker-group` and the in-process filter.
