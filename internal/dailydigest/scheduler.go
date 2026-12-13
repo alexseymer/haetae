@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -156,8 +157,12 @@ func (s *Scheduler) sendOrg(ctx context.Context, o store.DigestOrg, now time.Tim
 	y, m, d := local.Date()
 	// Same local date rule as the briefing: a DST gap normalises the target.
 	target := time.Date(y, m, d, hour, 0, 0, 0, loc).Add(Delay)
-	if now.Before(target) || now.Sub(target) > CatchUpWindow {
-		return nil
+	// HAETAE_DIGEST_NOW is test-only and ignored unless HAETAE_TEST_HOOKS=1.
+	force := os.Getenv("HAETAE_TEST_HOOKS") == "1" && os.Getenv("HAETAE_DIGEST_NOW") != ""
+	if !force {
+		if now.Before(target) || now.Sub(target) > CatchUpWindow {
+			return nil
+		}
 	}
 
 	localDate := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
@@ -197,12 +202,14 @@ func (s *Scheduler) run(ctx context.Context, o store.DigestOrg, localDate time.T
 	}
 
 	var parts []string
+	var sections []store.ChatDigestSection
 	var ev []store.ChatEvidence
 	for _, d := range []operator.Digest{logD, secD} {
 		if d.Quiet || !d.NeedsAttention {
 			continue
 		}
 		parts = append(parts, d.Text())
+		sections = append(sections, sectionFromDigest(d))
 		for _, e := range d.Evidence {
 			if strings.HasPrefix(e.Link, "/") && !strings.HasPrefix(e.Link, "//") && len(ev) < maxEvidence {
 				ev = append(ev, store.ChatEvidence{Label: e.Title, Path: e.Link})
@@ -213,11 +220,15 @@ func (s *Scheduler) run(ctx context.Context, o store.DigestOrg, localDate time.T
 	posted := false
 	if len(parts) > 0 {
 		msg := store.ChatMessage{
-			Channel:        store.ChannelWeb,
-			Direction:      "out",
-			Kind:           store.KindDigest,
-			Body:           strings.Join(parts, "\n\n"),
-			Evidence:       ev,
+			Channel:   store.ChannelWeb,
+			Direction: "out",
+			Kind:      store.KindDigest,
+			Body:      strings.Join(parts, "\n\n"),
+			Evidence:  ev,
+			Meta: &store.ChatMeta{
+				Title:    "Daily digest",
+				Sections: sections,
+			},
 			IdempotencyKey: fmt.Sprintf("digest:%s:%s", o.OrgID, localDate.Format("2006-01-02")),
 		}
 		if err := s.Enq.EnqueueMessage(ctx, o.OrgID, msg); err != nil {
@@ -235,4 +246,20 @@ func (s *Scheduler) run(ctx context.Context, o store.DigestOrg, localDate time.T
 		return posted, err
 	}
 	return posted, nil
+}
+
+// sectionFromDigest maps one operator digest onto the chat card section shape.
+func sectionFromDigest(d operator.Digest) store.ChatDigestSection {
+	lines := make([]string, 0, len(d.Statements))
+	for _, st := range d.Statements {
+		if t := strings.TrimSpace(st.Text); t != "" {
+			lines = append(lines, t)
+		}
+	}
+	return store.ChatDigestSection{
+		Title:  d.Title,
+		UsedAI: d.UsedAI,
+		Reason: d.Reason,
+		Lines:  lines,
+	}
 }

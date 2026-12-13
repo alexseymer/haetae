@@ -58,7 +58,7 @@ type harness struct {
 	pool          *pgxpool.Pool
 }
 
-func startHarness(t *testing.T) *harness {
+func startHarness(t *testing.T, serverExtra ...string) *harness {
 	t.Helper()
 	if err := exec.Command("docker", "info").Run(); err != nil {
 		t.Fatalf("docker required: %v", err)
@@ -93,7 +93,7 @@ func startHarness(t *testing.T) *harness {
 	h.webURL = "https://127.0.0.1:" + h.webPort
 	h.gwURL = "https://127.0.0.1:" + h.gwPort
 
-	h.startServer()
+	h.startServer(serverExtra, true)
 	h.bootstrapAdmin()
 	h.enrollAndRunAgent()
 	h.tuneAlerts()
@@ -131,7 +131,7 @@ func filterEnv(in []string, prefixes ...string) []string {
 	var out []string
 	for _, e := range in {
 		key, _, _ := strings.Cut(e, "=")
-		skip := key == "HAETAE_BRIEFING_NOW" || key == "HAETAE_TEST_HOOKS"
+		skip := key == "HAETAE_BRIEFING_NOW" || key == "HAETAE_DIGEST_NOW" || key == "HAETAE_TEST_HOOKS"
 		for _, p := range prefixes {
 			if strings.HasPrefix(key, p) {
 				skip = true
@@ -144,8 +144,9 @@ func filterEnv(in []string, prefixes ...string) []string {
 	return out
 }
 
-func (h *harness) startServer() {
+func (h *harness) startServer(extra []string, waitSetupCode bool) {
 	h.t.Helper()
+	h.serverOut = &syncBuffer{}
 	h.serverCmd = exec.Command(h.serverBin, "serve")
 	h.serverCmd.Env = append(filterEnv(os.Environ(), aiEnvPrefixes...),
 		"HAETAE_DATABASE_URL="+h.dbURL,
@@ -159,6 +160,7 @@ func (h *harness) startServer() {
 		"HAETAE_AI_BASE_URL="+h.prov.URL()+"/v1",
 		"HAETAE_AI_MODEL=test",
 	)
+	h.serverCmd.Env = append(h.serverCmd.Env, extra...)
 	h.serverCmd.Stdout, h.serverCmd.Stderr = h.serverOut, h.serverOut
 	h.serverCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := h.serverCmd.Start(); err != nil {
@@ -172,11 +174,39 @@ func (h *harness) startServer() {
 		resp.Body.Close()
 		return resp.StatusCode == 200
 	})
-	setupCodeFile := filepath.Join(h.dataDir, "setup-code")
-	waitFor(h.t, 10*time.Second, "setup-code file", func() bool {
-		_, err := os.Stat(setupCodeFile)
-		return err == nil
-	})
+	if waitSetupCode {
+		setupCodeFile := filepath.Join(h.dataDir, "setup-code")
+		waitFor(h.t, 10*time.Second, "setup-code file", func() bool {
+			_, err := os.Stat(setupCodeFile)
+			return err == nil
+		})
+	}
+}
+
+// restartServer kills the server and starts it again with optional extra env
+// (for example HAETAE_DIGEST_NOW=1). The agent stays up; cookies are reused.
+func (h *harness) restartServer(extra ...string) {
+	h.t.Helper()
+	killProcessGroup(h.serverCmd)
+	h.startServer(extra, false)
+	if status, body := h.api(h.admin, "GET", "/api/me", nil); status != 200 {
+		if status, body = h.api(h.admin, "POST", "/api/login", map[string]string{
+			"email": adminEmail, "password": adminPassword,
+		}); status != 200 {
+			h.t.Fatalf("re-login after restart: %d %s", status, body)
+		}
+	}
+	if h.agentCmd != nil && h.agentCmd.Process != nil {
+		waitFor(h.t, 45*time.Second, "host reconnected", func() bool {
+			var hosts struct {
+				Hosts []struct {
+					Connected bool `json:"connected"`
+				} `json:"hosts"`
+			}
+			status, _ := h.api(h.admin, "GET", "/api/hosts", nil, &hosts)
+			return status == 200 && len(hosts.Hosts) == 1 && hosts.Hosts[0].Connected
+		})
+	}
 }
 
 func (h *harness) bootstrapAdmin() {
@@ -264,11 +294,17 @@ func (h *harness) tuneAlerts() {
 	}
 }
 
-// setOperator calls PUT /api/settings/operator.
+// setOperator calls PUT /api/settings/operator (digests stay enabled).
 func (h *harness) setOperator(enabled bool, autonomy string, cap int64) {
 	h.t.Helper()
+	h.setOperatorDigest(enabled, autonomy, cap, true)
+}
+
+// setOperatorDigest calls PUT /api/settings/operator with the digest switch.
+func (h *harness) setOperatorDigest(enabled bool, autonomy string, cap int64, digests bool) {
+	h.t.Helper()
 	if status, body := h.api(h.admin, "PUT", "/api/settings/operator", map[string]any{
-		"aiEnabled": enabled, "autonomy": autonomy, "dailyTokenCap": cap,
+		"aiEnabled": enabled, "autonomy": autonomy, "dailyTokenCap": cap, "aiDigestEnabled": digests,
 	}); status != 200 {
 		h.t.Fatalf("PUT operator settings: %d %s", status, body)
 	}
@@ -378,6 +414,15 @@ type chatMsg struct {
 		Label string `json:"label"`
 		Path  string `json:"path"`
 	} `json:"evidence"`
+	Meta *struct {
+		Title    string `json:"title"`
+		Sections []struct {
+			Title  string   `json:"title"`
+			UsedAI bool     `json:"usedAI"`
+			Reason string   `json:"reason"`
+			Lines  []string `json:"lines"`
+		} `json:"sections"`
+	} `json:"meta"`
 }
 
 func (h *harness) listChat() []chatMsg {

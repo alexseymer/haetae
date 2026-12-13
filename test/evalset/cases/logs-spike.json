@@ -1,0 +1,44 @@
+{
+  "id": "logs-spike",
+  "kind": "logs",
+  "task": "Summarise these log groups: new error patterns, spikes, and what to look at first.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "logs",
+      "title": "totals",
+      "data": { "groups": 2, "events": 42 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "logs",
+      "title": "connection refused to postgres",
+      "summary": "api → postgres",
+      "data": {
+        "count": 36,
+        "prev_count": 4,
+        "spike": true,
+        "new": false,
+        "level": "error"
+      }
+    },
+    {
+      "evidence_id": "ev_3",
+      "kind": "logs",
+      "title": "TLS handshake timeout",
+      "data": {
+        "count": 3,
+        "prev_count": 0,
+        "spike": false,
+        "new": true,
+        "level": "error"
+      }
+    }
+  ],
+  "expected": {
+    "must_mention": ["spiked", "postgres"],
+    "must_not_claim": ["all clear", "no errors", "healthy", "no issues", "nothing to report", "looks good", "no vulnerabilities"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"Connection refused to postgres spiked to 36 from 4 (9x).\",\"evidence\":[\"ev_2\"]},{\"text\":\"New error: TLS handshake timeout (3 times).\",\"evidence\":[\"ev_3\"]}]}"
+}

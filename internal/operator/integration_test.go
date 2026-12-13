@@ -120,7 +120,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) settings(enabled bool, level string, cap int64) {
 	e.t.Helper()
-	if err := e.s.SetOperatorSettings(context.Background(), e.org.ID, store.OperatorSettings{AIEnabled: enabled, Autonomy: level, DailyTokenCap: cap}); err != nil {
+	if err := e.s.SetOperatorSettings(context.Background(), e.org.ID, store.OperatorSettings{AIEnabled: enabled, Autonomy: level, DailyTokenCap: cap, AIDigestEnabled: true}); err != nil {
 		e.t.Fatal(err)
 	}
 }

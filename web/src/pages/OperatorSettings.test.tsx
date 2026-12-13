@@ -14,6 +14,7 @@ const base: OperatorSettings = {
   aiEnabled: false,
   autonomy: "report",
   dailyTokenCap: 200000,
+  aiDigestEnabled: true,
   provider: { configured: true, name: "anthropic", local: false },
   usageToday: { inputTokens: 1200, outputTokens: 300 },
   available: false,
@@ -114,6 +115,7 @@ describe("OperatorSettingsSection", () => {
     expect(screen.getByTestId("operator-status")).toHaveTextContent("unavailable (turned off)");
 
     await userEvent.click(screen.getByLabelText("Enable the AI operator"));
+    await userEvent.click(screen.getByLabelText("Post the daily Digest"));
     await userEvent.selectOptions(screen.getByLabelText("Autonomy"), "act");
     expect(document.getElementById("operator-autonomy-help")).toHaveTextContent(
       "restart crashed containers on its own. It never deletes anything.",
@@ -124,7 +126,12 @@ describe("OperatorSettingsSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({ aiEnabled: true, autonomy: "act", dailyTokenCap: 5000 });
+    expect(puts[0]).toEqual({
+      aiEnabled: true,
+      autonomy: "act",
+      dailyTokenCap: 5000,
+      aiDigestEnabled: false,
+    });
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(screen.getByTestId("operator-status")).toHaveTextContent("available");
   });

@@ -26,6 +26,7 @@ export interface OperatorSettings {
   aiEnabled: boolean;
   autonomy: OperatorAutonomy;
   dailyTokenCap: number;
+  aiDigestEnabled: boolean;
   provider: OperatorProvider;
   usageToday: { inputTokens: number; outputTokens: number };
   available: boolean;
@@ -36,4 +37,5 @@ export interface PutOperatorSettings {
   aiEnabled: boolean;
   autonomy: OperatorAutonomy;
   dailyTokenCap: number;
+  aiDigestEnabled: boolean;
 }

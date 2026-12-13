@@ -2,6 +2,7 @@ package dailydigest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -148,6 +149,10 @@ func digestOf(kind, title string, attention bool, statements ...string) operator
 	}
 	if attention {
 		d.Evidence = []operator.Evidence{{ID: "ev_1", Title: "Errors on hel1", Link: "/hosts/x/logs"}}
+		d.UsedAI = kind == operator.DigestLogs
+		if !d.UsedAI {
+			d.Reason = "turned off"
+		}
 	}
 	return d
 }
@@ -193,6 +198,37 @@ func TestDailyDigestPostsOnceOnAttentionDay(t *testing.T) {
 	}
 	if m.IdempotencyKey == "" || len(m.Evidence) == 0 || m.Evidence[0].Path != "/hosts/x/logs" {
 		t.Fatalf("key %q evidence %+v", m.IdempotencyKey, m.Evidence)
+	}
+	if m.Meta == nil || len(m.Meta.Sections) != 2 {
+		t.Fatalf("meta sections: %+v", m.Meta)
+	}
+	raw, err := json.Marshal(m.Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shape struct {
+		Title    string `json:"title"`
+		Sections []struct {
+			Title  string   `json:"title"`
+			UsedAI bool     `json:"usedAI"`
+			Reason string   `json:"reason"`
+			Lines  []string `json:"lines"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(raw, &shape); err != nil {
+		t.Fatalf("meta JSON: %v\n%s", err, raw)
+	}
+	if shape.Title != "Daily digest" || len(shape.Sections) != 2 {
+		t.Fatalf("meta shape: %s", raw)
+	}
+	if shape.Sections[0].Title != "Log summary: all hosts, last 24h" || !shape.Sections[0].UsedAI ||
+		len(shape.Sections[0].Lines) != 1 || shape.Sections[0].Lines[0] != "Error pattern new on hel1." {
+		t.Fatalf("log section: %+v", shape.Sections[0])
+	}
+	if shape.Sections[1].Title != "Security digest" || shape.Sections[1].UsedAI ||
+		shape.Sections[1].Reason != "turned off" ||
+		len(shape.Sections[1].Lines) != 1 || shape.Sections[1].Lines[0] != "Two critical findings on hel1." {
+		t.Fatalf("security section: %+v", shape.Sections[1])
 	}
 
 	// Later ticks the same day, and a second pass: still one message.
@@ -255,6 +291,10 @@ func TestDailyDigestPendingOnlyDayPostsOneMessage(t *testing.T) {
 	if strings.Contains(enq.msgs[0].Body, "Log summary") || !strings.Contains(enq.msgs[0].Body, "Security digest") {
 		t.Fatalf("body %q: want the security digest only", enq.msgs[0].Body)
 	}
+	if enq.msgs[0].Meta == nil || len(enq.msgs[0].Meta.Sections) != 1 ||
+		enq.msgs[0].Meta.Sections[0].Title != "Security digest" {
+		t.Fatalf("sections: %+v", enq.msgs[0].Meta)
+	}
 	if st.watermarks != 1 || !st.watermark.Equal(at(8, 5)) {
 		t.Fatalf("watermark moves %d, value %v; want one move to %v", st.watermarks, st.watermark, at(8, 5))
 	}
@@ -286,5 +326,34 @@ func TestDailyDigestSkipsDisabledOrgsAndRetriesAfterError(t *testing.T) {
 	}
 	if _, ok := st.runs[key(off, time.Date(2026, 10, 29, 8, 10, 0, 0, time.UTC))]; ok {
 		t.Fatal("disabled org has a run")
+	}
+}
+
+// TestDailyDigestForcedButDisabledPostsNothing checks that HAETAE_DIGEST_NOW
+// (with HAETAE_TEST_HOOKS=1) does not bypass ai_digest_enabled=false: no claim,
+// no digester call, no chat message.
+func TestDailyDigestForcedButDisabledPostsNothing(t *testing.T) {
+	t.Setenv("HAETAE_TEST_HOOKS", "1")
+	t.Setenv("HAETAE_DIGEST_NOW", "1")
+	org := uuid.New()
+	st := &memStore{orgs: []store.DigestOrg{
+		{OrgID: org, TimeZone: "UTC", BriefingHour: 8, Enabled: false},
+	}, runs: map[string]*run{}}
+	enq := &memEnq{}
+	dg := &fakeDigester{logAttention: true, secAttention: true}
+	// Outside the briefing window so only force would make a run due.
+	clk := &fixedClock{now: time.Date(2026, 10, 29, 3, 0, 0, 0, time.UTC)}
+	s := newScheduler(st, enq, dg, clk)
+
+	s.Check(context.Background())
+	s.Check(context.Background())
+	if len(enq.msgs) != 0 {
+		t.Fatalf("disabled+forced posted %d messages", len(enq.msgs))
+	}
+	if dg.calls != 0 {
+		t.Fatalf("disabled+forced digester calls=%d, want 0", dg.calls)
+	}
+	if _, ok := st.runs[key(org, time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC))]; ok {
+		t.Fatal("disabled+forced claimed a digest_runs row")
 	}
 }
