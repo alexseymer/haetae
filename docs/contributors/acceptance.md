@@ -39,6 +39,21 @@ These narrowings apply to the numbers above. None of them is hidden in a test.
 - **Containers on one machine**: all hosts share one kernel and one Docker daemon.
 - **Release**: not built or pushed on this VM (no `buildx`); the multi-arch image build, registry push and cosign signing live in `.github/workflows/release.yml` and have not run yet (`docs/contributors/release.md`). The real-stack suites run in CI only nightly (`.github/workflows/nightly.yml`), not per pull request.
 
+## Digest evaluation (H11)
+
+Constrained JSON Digest output and a labelled evaluation set under
+`test/evalset/` (see that README for how to add a case). Run with
+`make eval-digests` (fake provider, deterministic). With
+`HAETAE_PROVIDER_BASE_URL`, `HAETAE_PROVIDER_MODEL` and `HAETAE_PROVIDER_KEY`
+set (same names as the H9 harness; never log the key), the runner scores a
+real OpenAI-compatible endpoint.
+
+Record each live score here (even if some cases fail):
+
+| Date (UTC) | Model | Mode | Passed / total | Notes |
+|---|---|---|---|---|
+| _(none yet)_ | | | | Fake-provider baseline: `make eval-digests` on this branch. Anthropic remains verified only against fakes for wire format; Digest `response_format` is OpenAI-compatible only. |
+
 ## Known limits and follow-ups
 
 Tracked for after 0.8.0 (issue #13 and below):
@@ -48,6 +63,7 @@ Tracked for after 0.8.0 (issue #13 and below):
 - `ai_actions` has no `approved_by` (the pressing account is only linked through the inbound chat message).
 - Reasons for a provider timeout read "provider unreachable".
 - Hosted-service operations (billing, tenancy at scale) are outside this build.
+- Digest evaluation (H11): live model scores are not yet recorded; the fake-provider set is the CI baseline.
 
 ## Reproducing
 

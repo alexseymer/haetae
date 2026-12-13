@@ -58,11 +58,23 @@ type oaTool struct {
 	Function oaFunc `json:"function"`
 }
 
+type oaJSONSchema struct {
+	Name   string          `json:"name"`
+	Schema json.RawMessage `json:"schema"`
+	Strict bool            `json:"strict,omitempty"`
+}
+
+type oaResponseFormat struct {
+	Type       string       `json:"type"`
+	JSONSchema oaJSONSchema `json:"json_schema"`
+}
+
 type oaRequest struct {
-	Model     string      `json:"model"`
-	Messages  []oaMessage `json:"messages"`
-	Tools     []oaTool    `json:"tools,omitempty"`
-	MaxTokens int         `json:"max_tokens"`
+	Model          string            `json:"model"`
+	Messages       []oaMessage       `json:"messages"`
+	Tools          []oaTool          `json:"tools,omitempty"`
+	MaxTokens      int               `json:"max_tokens"`
+	ResponseFormat *oaResponseFormat `json:"response_format,omitempty"`
 }
 
 type oaResponse struct {
@@ -108,6 +120,20 @@ func (o *openAI) Complete(ctx context.Context, req Request) (Response, error) {
 	for _, t := range req.Tools {
 		body.Tools = append(body.Tools, oaTool{Type: "function",
 			Function: oaFunc{Name: t.Name, Description: t.Description, Parameters: schemaOrObject(t.Schema)}})
+	}
+	if req.ResponseFormat != nil && len(req.ResponseFormat.Schema) > 0 {
+		name := req.ResponseFormat.Name
+		if name == "" {
+			name = "response"
+		}
+		body.ResponseFormat = &oaResponseFormat{
+			Type: "json_schema",
+			JSONSchema: oaJSONSchema{
+				Name:   name,
+				Schema: req.ResponseFormat.Schema,
+				Strict: req.ResponseFormat.Strict,
+			},
+		}
 	}
 
 	headers := map[string]string{}

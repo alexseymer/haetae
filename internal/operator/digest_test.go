@@ -2,9 +2,11 @@ package operator
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/alexseymer/haetae/internal/operator/provider"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -66,6 +68,56 @@ func TestCleanClaimRejected(t *testing.T) {
 	}
 	if cleanClaimRe.MatchString("2 critical vulnerabilities are open") {
 		t.Error("a notable statement must not match the clean-claim filter")
+	}
+}
+
+func TestCheckDigestOutputRejectsInvalid(t *testing.T) {
+	ids := []string{"ev_1", "ev_2"}
+	if _, err := CheckDigestOutput(`{"statements":[{"text":"spike on api","evidence":["ev_1"]}]}`, ids); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	cases := map[string]string{
+		"invalid JSON":               `{"statements":[`,
+		"missing evidence id":        `{"statements":[{"text":"spike","evidence":["ev_1","ev_9"]}]}`,
+		"unknown evidence id only":   `{"statements":[{"text":"spike","evidence":["ev_9"]}]}`,
+		"statement without evidence": `{"statements":[{"text":"spike","evidence":[]}]}`,
+		"actions field":              `{"statements":[{"text":"x","evidence":["ev_1"]}],"actions":[]}`,
+	}
+	for name, in := range cases {
+		_, err := CheckDigestOutput(in, ids)
+		if !errors.Is(err, errInvalidModelOutput) {
+			t.Errorf("%s: err = %v; want errInvalidModelOutput", name, err)
+		}
+	}
+}
+
+func TestDigestReasonInvalidModelOutput(t *testing.T) {
+	if got := digestReason(errInvalidModelOutput); got != reasonInvalidModelOutput {
+		t.Fatalf("digestReason = %q; want %q", got, reasonInvalidModelOutput)
+	}
+	if got := digestReason(fmt.Errorf("parse: %w", errInvalidModelOutput)); got != reasonInvalidModelOutput {
+		t.Fatalf("wrapped digestReason = %q", got)
+	}
+}
+
+func TestDigestRequestCarriesJSONSchema(t *testing.T) {
+	f := &provider.Fake{IsLocal: true, Responses: []provider.Response{
+		{Text: `{"statements":[{"text":"new error pattern","evidence":["ev_1"]}]}`},
+	}}
+	// Exercise only the request shape via Fake: complete path needs a Service.
+	req := provider.Request{
+		System: "sys", Messages: []provider.Message{{Role: provider.RoleUser, Text: "{}"}},
+		MaxTokens: 256, ResponseFormat: digestResponseFormat(),
+	}
+	if _, err := f.Complete(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	got := f.Requests()
+	if len(got) != 1 || got[0].ResponseFormat == nil || got[0].ResponseFormat.Name != "digest" || !got[0].ResponseFormat.Strict {
+		t.Fatalf("ResponseFormat = %+v", got[0].ResponseFormat)
+	}
+	if string(got[0].ResponseFormat.Schema) != string(DigestJSONSchema) {
+		t.Fatalf("schema mismatch")
 	}
 }
 

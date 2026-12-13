@@ -42,12 +42,22 @@ type ToolCall struct {
 	Args json.RawMessage
 }
 
+// ResponseFormat optionally constrains the model's text to a JSON schema.
+// OpenAI-compatible backends send it as response_format; others ignore it and
+// callers must validate the text themselves.
+type ResponseFormat struct {
+	Name   string          // schema name handed to the provider
+	Schema json.RawMessage // a JSON Schema object
+	Strict bool            // ask the provider for strict schema adherence
+}
+
 // Request is one model call.
 type Request struct {
-	System    string
-	Messages  []Message
-	Tools     []ToolSpec
-	MaxTokens int
+	System         string
+	Messages       []Message
+	Tools          []ToolSpec
+	MaxTokens      int
+	ResponseFormat *ResponseFormat
 }
 
 // Usage is the token count the provider reported for a call.

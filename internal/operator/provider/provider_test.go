@@ -157,6 +157,25 @@ func TestOpenAIWireFormat(t *testing.T) {
 	}
 }
 
+func TestOpenAIResponseFormatJSONSchema(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"statements":{"type":"array"}},"required":["statements"],"additionalProperties":false}`)
+	reply := `{"choices":[{"message":{"content":"{\"statements\":[]}"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
+	var c captured
+	s := server(t, 200, reply, &c)
+	p, err := New(Config{Kind: "local", BaseURL: s.URL, Model: "m", APIKey: secretKey, HTTPClient: s.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Complete(context.Background(), Request{
+		Messages:       []Message{{Role: RoleUser, Text: "x"}},
+		ResponseFormat: &ResponseFormat{Name: "digest", Schema: schema, Strict: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonEq(t, c.body["response_format"], `{"type":"json_schema","json_schema":{"name":"digest","strict":true,"schema":{"type":"object","properties":{"statements":{"type":"array"}},"required":["statements"],"additionalProperties":false}}}`)
+}
+
 func TestOpenAIBearerOnlyWithKey(t *testing.T) {
 	var c captured
 	s := server(t, 200, `{"choices":[{"message":{"content":"x"}}]}`, &c)

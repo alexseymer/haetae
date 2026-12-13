@@ -41,6 +41,10 @@ var (
 	errNoStatements = errors.New("the model returned no statement backed by evidence")
 )
 
+// digestRepairPrompt asks for a schema-valid digest after a failed parse or
+// evidence check. One retry only.
+const digestRepairPrompt = `Your last reply was not a valid digest. Reply again with only the JSON object {"statements":[{"text":"...","evidence":["ev_1"]}]}, with no other text. Every statement must cite at least one evidence id from the user message. Do not invent evidence ids.`
+
 // ParseDigestWindow parses "1h", "6h" or "24h"; "" means 24h.
 func ParseDigestWindow(s string) (time.Duration, error) {
 	switch strings.TrimSpace(s) {
@@ -241,6 +245,9 @@ func gateReason(err error) string {
 }
 
 func digestReason(err error) string {
+	if errors.Is(err, errInvalidModelOutput) {
+		return reasonInvalidModelOutput
+	}
 	if errors.Is(err, errNoStatements) {
 		return "the AI returned no statement backed by evidence"
 	}
@@ -251,6 +258,8 @@ func digestReason(err error) string {
 }
 
 // aiDigest asks the model once (plus one repair) over the evidence of in.
+// The request carries a JSON schema when the provider supports it; the text
+// is always strictly validated. Invalid output never becomes an AI digest.
 func (s *Service) aiDigest(ctx context.Context, orgID uuid.UUID, in digestInput, base Digest) (Digest, error) {
 	c := &conv{id: uuid.New(), org: orgID}
 	items := make([]json.RawMessage, 0, len(in.outs))
@@ -274,36 +283,35 @@ func (s *Service) aiDigest(ctx context.Context, orgID uuid.UUID, in digestInput,
 	if err != nil {
 		return Digest{}, err
 	}
-	resp, err := s.complete(ctx, orgID, provider.Request{System: in.system, Messages: []provider.Message{user}, MaxTokens: answerTokens})
+	req := provider.Request{
+		System: in.system, Messages: []provider.Message{user}, MaxTokens: answerTokens,
+		ResponseFormat: digestResponseFormat(),
+	}
+	resp, err := s.complete(ctx, orgID, req)
 	if err != nil {
 		return Digest{}, err
 	}
-	w, perr := parseAnswer(resp.Text)
+	kept, perr := digestStatements(c, resp.Text)
 	if perr != nil {
 		bad, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleAssistant, Text: truncateBytes(resp.Text, 2000)})
 		if err != nil {
 			return Digest{}, err
 		}
-		fix, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleUser, Text: repairPrompt})
+		fix, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleUser, Text: digestRepairPrompt})
 		if err != nil {
 			return Digest{}, err
 		}
-		resp2, err := s.complete(ctx, orgID, provider.Request{System: in.system, Messages: []provider.Message{user, bad, fix}, MaxTokens: answerTokens})
+		req2 := provider.Request{
+			System: in.system, Messages: []provider.Message{user, bad, fix}, MaxTokens: answerTokens,
+			ResponseFormat: digestResponseFormat(),
+		}
+		resp2, err := s.complete(ctx, orgID, req2)
 		if err != nil {
 			return Digest{}, err
 		}
-		if w, perr = parseAnswer(resp2.Text); perr != nil {
-			return Digest{}, perr
+		if kept, perr = digestStatements(c, resp2.Text); perr != nil {
+			return Digest{}, errInvalidModelOutput
 		}
-	}
-	// A digest never proposes actions: w.Actions is ignored.
-	var kept []Statement
-	kept0, _, _ := validate(c, w.Statements)
-	for _, st := range kept0 {
-		if cleanClaimRe.MatchString(st.Text) {
-			continue
-		}
-		kept = append(kept, st)
 	}
 	if len(kept) > digestMaxStatement {
 		kept = kept[:digestMaxStatement]
@@ -346,6 +354,26 @@ func (s *Service) aiDigest(ctx context.Context, orgID uuid.UUID, in digestInput,
 	}
 	sort.Slice(d.Evidence, func(i, j int) bool { return evSeq(d.Evidence[i].ID) < evSeq(d.Evidence[j].ID) })
 	return d, nil
+}
+
+// digestStatements parses and strictly validates one model reply for a digest.
+func digestStatements(c *conv, text string) ([]Statement, error) {
+	w, err := parseDigest(text)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidModelOutput, err)
+	}
+	kept0, _, err := validateDigest(c, w.Statements)
+	if err != nil {
+		return nil, err
+	}
+	var kept []Statement
+	for _, st := range kept0 {
+		if cleanClaimRe.MatchString(st.Text) {
+			continue
+		}
+		kept = append(kept, st)
+	}
+	return kept, nil
 }
 
 // fitOuts keeps the leading records whose JSON fits the prompt budget.
