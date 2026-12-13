@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/operator"
 	"github.com/alexseymer/haetae/internal/store"
 	"github.com/google/uuid"
@@ -603,6 +604,19 @@ func (s *Service) applyApproval(ctx context.Context, acc store.ChatAccount, msg 
 		return replyActionRejected, nil
 	}
 	if action == store.ActionDecline {
+		containerID := ""
+		if act, err := s.st.GetAction(ctx, msg.OrgID, approvalID); err == nil {
+			containerID = act.ContainerID
+		}
+		actor := acc.UserID
+		if err := audit.Record(ctx, s.st, audit.Entry{
+			OrgID: msg.OrgID, At: s.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+			Trigger: audit.TriggerChat, ActionKind: audit.ActionApproval,
+			Target: containerID, Result: "declined",
+			Detail: map[string]any{"action_id": approvalID.String()},
+		}); err != nil {
+			s.log.Error("audit: record decline failed", "err", err, "org", msg.OrgID, "approval", approvalID)
+		}
 		return "Declined.", nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, executeTimeout)

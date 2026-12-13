@@ -29,17 +29,19 @@ import {
   validateAlertSettings,
   type AlertSettingsErrors,
 } from "../lib/alertSettings";
+import { AuditSettingsSection } from "./AuditSettings";
 import { OperatorSettingsSection } from "./OperatorSettings";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { INTROS } from "../lib/help";
 
-type SettingsTab = "account" | "alerts" | "chat" | "operator";
+type SettingsTab = "account" | "alerts" | "chat" | "operator" | "audit";
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "account", label: "Account" },
   { id: "alerts", label: "Alerts" },
   { id: "chat", label: "Chat channels" },
   { id: "operator", label: "AI operator" },
+  { id: "audit", label: "Audit log" },
 ];
 
 const LINKABLE: Array<{ id: LinkableChannel; label: string }> = [
@@ -760,6 +762,17 @@ export function SettingsPage() {
         >
           <p className="tab-intro">{INTROS.settingsOperator}</p>
           <OperatorSettingsSection isAdmin={isAdmin} />
+        </div>
+      ) : null}
+
+      {tab === "audit" ? (
+        <div
+          role="tabpanel"
+          id="panel-settings-audit"
+          aria-labelledby="tab-settings-audit"
+        >
+          <p className="tab-intro">{INTROS.settingsAudit}</p>
+          <AuditSettingsSection isAdmin={isAdmin} />
         </div>
       ) : null}
 

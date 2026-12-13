@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/deploys"
 	"github.com/alexseymer/haetae/internal/deployspec"
 	"github.com/alexseymer/haetae/internal/store"
@@ -85,6 +86,13 @@ func (a *API) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionProjectCreate,
+		Target: proj.Name, Result: "ok",
+		Detail: map[string]any{"project_id": proj.ID.String(), "host_id": hostID.String()},
+	})
 	a.refreshWatch(hostID)
 	writeJSON(w, http.StatusCreated, map[string]any{"project": projectJSON(proj)})
 }
@@ -315,6 +323,13 @@ func (a *API) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionProjectDelete,
+		Target: proj.Name, Result: "ok",
+		Detail: map[string]any{"project_id": proj.ID.String(), "host_id": proj.HostID.String()},
+	})
 	a.refreshWatch(proj.HostID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -349,7 +364,9 @@ func (a *API) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	startedBy := p.UserID
-	d, err := a.cfg.Deploys.Start(r.Context(), p.OrgID, proj.HostID, proj, store.TriggerManual, &startedBy, deploys.StartOpts{})
+	d, err := a.cfg.Deploys.Start(r.Context(), p.OrgID, proj.HostID, proj, store.TriggerManual, &startedBy, deploys.StartOpts{
+		AuditTrigger: "ui",
+	})
 	if errors.Is(err, deploys.ErrBusy) {
 		writeError(w, http.StatusConflict, "a deploy is already running for this project")
 		return
@@ -493,7 +510,9 @@ func (a *API) handleRollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	startedBy := p.UserID
-	nd, err := a.cfg.Deploys.Rollback(r.Context(), p.OrgID, proj.HostID, proj, did, &startedBy)
+	nd, err := a.cfg.Deploys.Rollback(r.Context(), p.OrgID, proj.HostID, proj, did, &startedBy, deploys.StartOpts{
+		AuditTrigger: "ui",
+	})
 	switch {
 	case errors.Is(err, deploys.ErrBusy):
 		writeError(w, http.StatusConflict, "a deploy is already running for this project")

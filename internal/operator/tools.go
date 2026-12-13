@@ -42,11 +42,12 @@ type evRec struct {
 // conv is the state of one conversation: the fixed org, the evidence gathered
 // and the tool-call count.
 type conv struct {
-	id    uuid.UUID
-	org   uuid.UUID
-	evs   []*evRec
-	calls int
-	seq   int
+	id      uuid.UUID
+	org     uuid.UUID
+	evs     []*evRec
+	calls   int
+	seq     int
+	trigger string // audit trigger for proposals from this conversation
 }
 
 func (c *conv) find(id string) *evRec {
