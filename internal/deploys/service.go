@@ -106,8 +106,8 @@ func (s *Service) recordDeployAudit(ctx context.Context, orgID, hostID uuid.UUID
 	}
 	trig := opts.AuditTrigger
 	if trig == "" {
-		switch {
-		case trigger == store.TriggerPush:
+		switch trigger {
+		case store.TriggerPush:
 			trig = audit.TriggerAuto
 		default:
 			trig = audit.TriggerUI
