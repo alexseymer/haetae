@@ -18,6 +18,7 @@ Start with [../../CONTRIBUTING.md](../../CONTRIBUTING.md) and the [core principl
 | [design/m7-security.md](design/m7-security.md) | Security scanning design |
 | [design/m8-operator.md](design/m8-operator.md) | AI operator design |
 | [acceptance.md](acceptance.md) | Acceptance report: each criterion, its test, measured value, caveats |
+| [threat-model.md](threat-model.md) | Agent trust boundaries, Docker socket, AllowedCalls list (H5) |
 | [benchmarks-m7.md](benchmarks-m7.md) | Scanner memory and Grype versus Trivy comparison |
 | [release.md](release.md) | Building release artifacts and the server image |
 | [security-ui.md](security-ui.md) | The Security tab and its API |
