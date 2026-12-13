@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/alexseymer/haetae/internal/agent/ingress"
+	"github.com/alexseymer/haetae/internal/audit"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -148,6 +149,12 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 			d.Outcome, d.Detail = OutcomeRefused, "could not record the proposal"
 			return d
 		}
+		s.recordOrgAudit(ctx, audit.Entry{
+			OrgID: c.org, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
+			Trigger: audit.TriggerChat, ActionKind: audit.ActionRestart,
+			Target: stored.ContainerID, Result: store.ActionAwaitingApproval,
+			Detail: map[string]any{"action_id": stored.ID.String(), "origin": store.ActionOriginProposed},
+		})
 		d.Outcome, d.ApprovalID = OutcomeAwaitingApproval, stored.ID
 		return d
 	}
@@ -163,6 +170,12 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 	}
 	outcome, detail := s.sendRestart(ctx, hostID, p.ContainerID, agentv1.Authorization_AUTHORIZATION_AUTO)
 	s.finishAction(ctx, c.org, stored.ID, outcome, detail)
+	s.recordOrgAudit(ctx, audit.Entry{
+		OrgID: c.org, At: s.cfg.Now(), ActorKind: audit.ActorOperator,
+		Trigger: audit.TriggerAuto, ActionKind: audit.ActionRestart,
+		Target: stored.ContainerID, Result: outcome,
+		Detail: map[string]any{"action_id": stored.ID.String(), "origin": store.ActionOriginAuto},
+	})
 	if outcome == store.ActionFailed {
 		d.Outcome, d.Detail = OutcomeFailed, detail
 		return d
@@ -315,12 +328,29 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		}
 		return err
 	}
+	// One approval entry linked to H1's approved_by (actor_id); no duplicate columns.
+	approver := approvedBy
+	s.recordOrgAudit(ctx, audit.Entry{
+		OrgID: orgID, At: s.cfg.Now(), ActorKind: audit.ActorUser, ActorID: &approver,
+		Trigger: audit.TriggerChat, ActionKind: audit.ActionApproval,
+		Target: claimed.ContainerID, Result: store.ActionOriginApproved,
+		Detail: map[string]any{"action_id": claimed.ID.String()},
+	})
 	outcome, detail := s.sendRestart(ctx, ct.HostID, claimed.ContainerID, agentv1.Authorization_AUTHORIZATION_APPROVED)
 	s.finishAction(ctx, orgID, approvalID, outcome, detail)
 	if outcome == store.ActionFailed {
 		return errors.New("operator: restart failed: " + detail)
 	}
 	return nil
+}
+
+func (s *Service) recordOrgAudit(ctx context.Context, e audit.Entry) {
+	if s.cfg.Store == nil {
+		return
+	}
+	if err := audit.Record(ctx, s.cfg.Store, e); err != nil {
+		s.cfg.Log.Warn("operator: organisation audit insert failed", "err", err)
+	}
 }
 
 // stateShowsUnhealthy is the closed set shared with evidenceShowsUnhealthy.

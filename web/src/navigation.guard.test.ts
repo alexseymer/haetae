@@ -16,7 +16,7 @@ describe("navigation targets", () => {
       /^"\/[a-z-]*"$/, // "/login", "/", "/setup", "/settings", "/incidents", "/chat"
       /^`\/hosts\/\$\{[a-z]+\.id\}`$/, // `/hosts/${h.id}`
       /^`\/hosts\/\$\{[a-z]+\.id\}\?tab=(security|deploy)`$/, // `/hosts/${h.id}?tab=security`
-      /^"\/settings\?tab=(chat|operator)"$/, // constant Settings tab links
+      /^"\/settings\?tab=(chat|operator|audit)"$/, // constant Settings tab links
       /^`\/hosts\/\$\{[a-z]+\.hostId\}`$/, // `/hosts/${project.hostId}` / incident.hostId
       /^`\/incidents\/\$\{[a-z]+\.id\}`$/, // `/incidents/${inc.id}`
       /^`\/projects\/\$\{[a-z]+\.id\}`$/, // `/projects/${p.id}`

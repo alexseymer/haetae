@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -16,9 +17,10 @@ const MaxDailyTokenCap = 50_000_000
 
 // OperatorSettingsValue is an organisation's AI operator configuration.
 type OperatorSettingsValue struct {
-	AIEnabled     bool   `json:"aiEnabled"`
-	Autonomy      string `json:"autonomy"` // report | suggest | act
-	DailyTokenCap int64  `json:"dailyTokenCap"`
+	AIEnabled       bool   `json:"aiEnabled"`
+	Autonomy        string `json:"autonomy"` // report | suggest | act
+	DailyTokenCap   int64  `json:"dailyTokenCap"`
+	AIDigestEnabled bool   `json:"aiDigestEnabled"`
 }
 
 // OperatorProvider describes the server-wide AI provider (read-only).
@@ -186,13 +188,14 @@ func (a *API) operatorJSON(ctx context.Context, orgID uuid.UUID, v OperatorSetti
 	}
 	ok, reason := ops.Available(ctx, orgID)
 	return map[string]any{
-		"aiEnabled":     v.AIEnabled,
-		"autonomy":      v.Autonomy,
-		"dailyTokenCap": v.DailyTokenCap,
-		"provider":      ops.ProviderInfo(),
-		"usageToday":    usage,
-		"available":     ok,
-		"reason":        reason,
+		"aiEnabled":       v.AIEnabled,
+		"autonomy":        v.Autonomy,
+		"dailyTokenCap":   v.DailyTokenCap,
+		"aiDigestEnabled": v.AIDigestEnabled,
+		"provider":        ops.ProviderInfo(),
+		"usageToday":      usage,
+		"available":       ok,
+		"reason":          reason,
 	}, nil
 }
 
@@ -222,11 +225,12 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "operator not configured")
 		return
 	}
-	_, p := a.scoped(r)
+	st, p := a.scoped(r)
 	var in struct {
-		AIEnabled     *bool   `json:"aiEnabled"`
-		Autonomy      *string `json:"autonomy"`
-		DailyTokenCap *int64  `json:"dailyTokenCap"`
+		AIEnabled       *bool   `json:"aiEnabled"`
+		Autonomy        *string `json:"autonomy"`
+		DailyTokenCap   *int64  `json:"dailyTokenCap"`
+		AIDigestEnabled *bool   `json:"aiDigestEnabled"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return
@@ -245,7 +249,6 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "dailyTokenCap must be between 0 and 50000000")
 		return
 	}
-	next := OperatorSettingsValue{AIEnabled: *in.AIEnabled, Autonomy: *in.Autonomy, DailyTokenCap: *in.DailyTokenCap}
 	ops := a.cfg.OperatorSettings
 	prev, err := ops.GetSettings(r.Context(), p.OrgID)
 	if err != nil {
@@ -253,14 +256,41 @@ func (a *API) handlePutOperatorSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	next := OperatorSettingsValue{
+		AIEnabled: *in.AIEnabled, Autonomy: *in.Autonomy, DailyTokenCap: *in.DailyTokenCap,
+		AIDigestEnabled: prev.AIDigestEnabled,
+	}
+	if in.AIDigestEnabled != nil {
+		next.AIDigestEnabled = *in.AIDigestEnabled
+	}
 	if err := ops.SetSettings(r.Context(), p.OrgID, next); err != nil {
 		a.log.Error("set operator settings", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	if err := audit.Record(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+		Target: "org_settings", Result: "ok",
+		Detail: map[string]any{
+			"ai_enabled":             next.AIEnabled,
+			"autonomy":               next.Autonomy,
+			"daily_token_cap":        next.DailyTokenCap,
+			"ai_digest_enabled":      next.AIDigestEnabled,
+			"prev_ai_enabled":        prev.AIEnabled,
+			"prev_autonomy":          prev.Autonomy,
+			"prev_daily_token_cap":   prev.DailyTokenCap,
+			"prev_ai_digest_enabled": prev.AIDigestEnabled,
+		},
+	}); err != nil {
+		// The change is already stored; a missing audit row must be visible.
+		a.log.Error("audit: record operator settings change failed", "err", err, "org", p.OrgID, "user", p.UserID)
+	}
 	a.log.Info("audit: operator settings changed",
 		"org", p.OrgID, "user", p.UserID,
 		"ai_enabled", next.AIEnabled, "autonomy", next.Autonomy, "daily_token_cap", next.DailyTokenCap,
+		"ai_digest_enabled", next.AIDigestEnabled,
 		"prev_ai_enabled", prev.AIEnabled, "prev_autonomy", prev.Autonomy, "prev_daily_token_cap", prev.DailyTokenCap)
 	if (prev.Autonomy != next.Autonomy || prev.AIEnabled != next.AIEnabled) && a.cfg.PolicyPusher != nil {
 		a.cfg.PolicyPusher.PushPolicy(p.OrgID)

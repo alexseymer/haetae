@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/secrets"
 	"github.com/alexseymer/haetae/internal/store"
@@ -66,6 +68,9 @@ type StartOpts struct {
 	// OverrideSource, when set, replaces the project's source on the deploy
 	// snapshot (used for rollbacks of a stored version).
 	OverrideSource *store.Deploy
+	// AuditTrigger is chat|ui|api|rule|auto for the audit log. Empty defaults
+	// to ui for manual/rollback with a user, and auto for push.
+	AuditTrigger string
 }
 
 // Service starts deploys and builds WatchSets.
@@ -73,6 +78,8 @@ type Service struct {
 	Store  Store
 	Sender Sender
 	Box    *secrets.Box
+	// Audit receives append-only rows for deploy and rollback; nil skips.
+	Audit audit.Inserter
 
 	mu       sync.Mutex
 	lastPush map[uuid.UUID]time.Time // project ID → last push-triggered Start
@@ -84,6 +91,46 @@ func (s *Service) clock() time.Time {
 		return s.now()
 	}
 	return time.Now()
+}
+
+func (s *Service) recordDeployAudit(ctx context.Context, orgID, hostID uuid.UUID, project store.Project, d store.Deploy, trigger string, startedBy *uuid.UUID, opts StartOpts) {
+	if s.Audit == nil {
+		return
+	}
+	action := audit.ActionDeploy
+	if trigger == store.TriggerRollback || opts.IsRollback {
+		action = audit.ActionRollback
+	}
+	actorKind := audit.ActorSystem
+	var actorID *uuid.UUID
+	if startedBy != nil && *startedBy != uuid.Nil {
+		actorKind = audit.ActorUser
+		actorID = startedBy
+	}
+	trig := opts.AuditTrigger
+	if trig == "" {
+		switch {
+		case trigger == store.TriggerPush:
+			trig = audit.TriggerAuto
+		default:
+			trig = audit.TriggerUI
+		}
+	}
+	detail := map[string]any{
+		"deploy_id":  d.ID.String(),
+		"project_id": project.ID.String(),
+		"host_id":    hostID.String(),
+	}
+	if d.RollbackOf != nil {
+		detail["rollback_of"] = d.RollbackOf.String()
+	}
+	if err := audit.Record(ctx, s.Audit, audit.Entry{
+		OrgID: orgID, At: s.clock(), ActorKind: actorKind, ActorID: actorID,
+		Trigger: trig, ActionKind: action, Target: project.Name, Result: d.Status, Detail: detail,
+	}); err != nil {
+		// The deploy already ran; a missing audit row must be visible.
+		slog.Error("audit: record deploy failed", "err", err, "org", orgID, "action", action)
+	}
 }
 
 // Start creates a deploy and asks the agent to run it.
@@ -113,6 +160,7 @@ func (s *Service) Start(ctx context.Context, orgID, hostID uuid.UUID, project st
 		}
 		return store.Deploy{}, err
 	}
+	s.recordDeployAudit(ctx, orgID, hostID, project, d, trigger, startedBy, opts)
 
 	cmd, err := s.buildDeployCommand(ctx, orgID, project, d, opts)
 	if err != nil {
@@ -248,6 +296,7 @@ func (s *Service) Rollback(ctx context.Context, orgID, hostID uuid.UUID, project
 		IsRollback:     true,
 		RollbackOf:     &rb,
 		OverrideSource: &target,
+		AuditTrigger:   audit.TriggerUI,
 	})
 }
 

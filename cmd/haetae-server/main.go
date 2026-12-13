@@ -266,7 +266,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	matchWorker := gateway.NewMatchWorker(ctx, vulnMgr, log.With("component", "sbom-match"), 2)
 	gw.SetSbomHandlers(st, matchWorker)
 	gw.SetFindingsLookup(updates.StoreFindings{Store: st})
-	deploySvc := &deploys.Service{Store: st, Sender: gw, Box: box}
+	deploySvc := &deploys.Service{Store: st, Sender: gw, Box: box, Audit: st}
 	gw.SetDeploys(deploySvc)
 	go server.RunUpdatesLoop(ctx, st, gw, log.With("component", "updates"))
 	gs, err := server.ListenGateway(cfg.gatewayAddr, gw, ca, cfg.gatewayNames)

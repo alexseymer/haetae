@@ -349,7 +349,9 @@ func (a *API) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	startedBy := p.UserID
-	d, err := a.cfg.Deploys.Start(r.Context(), p.OrgID, proj.HostID, proj, store.TriggerManual, &startedBy, deploys.StartOpts{})
+	d, err := a.cfg.Deploys.Start(r.Context(), p.OrgID, proj.HostID, proj, store.TriggerManual, &startedBy, deploys.StartOpts{
+		AuditTrigger: "ui",
+	})
 	if errors.Is(err, deploys.ErrBusy) {
 		writeError(w, http.StatusConflict, "a deploy is already running for this project")
 		return
