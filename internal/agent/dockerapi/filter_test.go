@@ -77,8 +77,8 @@ func TestTransportRefusesDisallowed(t *testing.T) {
 func TestTransportAllowsListedCalls(t *testing.T) {
 	c := startUnixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := stripAPIVersion(r.URL.Path)
-		switch {
-		case path == "/version":
+		switch path {
+		case "/version":
 			_ = json.NewEncoder(w).Encode(map[string]string{"Version": "24.0.0", "ApiVersion": "1.41"})
 		default:
 			http.NotFound(w, r)

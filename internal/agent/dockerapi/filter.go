@@ -164,7 +164,8 @@ func logRefusal(method, path string, err error) {
 
 	// Log a truncated path in both path= and err= so neither attribute is unbounded.
 	logErr := err.Error()
-	if ce, ok := err.(*CallNotAllowedError); ok {
+	var ce *CallNotAllowedError
+	if errors.As(err, &ce) {
 		logErr = (&CallNotAllowedError{Method: ce.Method, Path: loggedPath}).Error()
 	}
 
