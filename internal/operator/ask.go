@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/operator/provider"
 )
 
@@ -33,7 +34,7 @@ func (s *Service) ask(ctx context.Context, orgID uuid.UUID, question string) (An
 	if question == "" {
 		return Answer{}, errors.New("operator: empty question")
 	}
-	c := &conv{id: uuid.New(), org: orgID}
+	c := &conv{id: uuid.New(), org: orgID, trigger: audit.TriggerChat}
 	first, err := s.egressMessage(ctx, provider.Message{Role: provider.RoleUser, Text: question})
 	if err != nil {
 		return Answer{ConversationID: c.id}, err

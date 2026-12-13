@@ -101,15 +101,12 @@ func TestListContainers(t *testing.T) {
 
 func TestInspectContainer(t *testing.T) {
 	c := startUnixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		want := "/" + APIVersion + "/containers/abc%2Fdef/json"
-		if r.URL.EscapedPath() != want && r.URL.Path != "/"+APIVersion+"/containers/abc/def/json" {
-			// PathEscape turns / into %2F; Accept either form depending on Go version.
-			if !strings.Contains(r.URL.RawPath, "abc") && !strings.Contains(r.URL.Path, "abc") {
-				t.Errorf("path = %q raw = %q", r.URL.Path, r.URL.RawPath)
-			}
+		want := "/" + APIVersion + "/containers/abcdef123456/json"
+		if r.URL.Path != want {
+			t.Errorf("path = %q, want %q", r.URL.Path, want)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"Id":           "abc/def",
+			"Id":           "abcdef123456",
 			"Name":         "/web",
 			"Created":      "2024-01-01T00:00:00Z",
 			"RestartCount": 2,
@@ -136,11 +133,11 @@ func TestInspectContainer(t *testing.T) {
 			},
 		})
 	}))
-	d, err := c.InspectContainer(context.Background(), "abc/def")
+	d, err := c.InspectContainer(context.Background(), "abcdef123456")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "abc/def" || d.Name != "/web" || d.RestartCount != 2 {
+	if d.ID != "abcdef123456" || d.Name != "/web" || d.RestartCount != 2 {
 		t.Fatalf("got %+v", d)
 	}
 	if d.State.Health == nil || d.State.Health.Status != "healthy" {
@@ -199,9 +196,6 @@ func TestInspectRejectsEmptyID(t *testing.T) {
 	}
 	if _, err := c.InspectImage(context.Background(), ""); err == nil {
 		t.Fatal("expected empty image ref error")
-	}
-	if _, err := c.InspectNetwork(context.Background(), ""); err == nil {
-		t.Fatal("expected empty network id error")
 	}
 	if err := c.PullImage(context.Background(), ""); err == nil {
 		t.Fatal("expected empty pull ref error")

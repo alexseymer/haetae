@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/operator"
 	"github.com/alexseymer/haetae/internal/operator/provider"
@@ -363,6 +364,292 @@ func TestUnknownActionKindIsRefused(t *testing.T) {
 	}
 }
 
+func TestActRefusesIngressContainer(t *testing.T) {
+	e := newEnv(t)
+	e.settings(true, "act", 200000)
+	const ingressID = "c-caddy"
+	cs := []store.Container{
+		{ContainerID: e.okC, Name: "web", Image: "nginx", State: "running", Health: "healthy"},
+		{ContainerID: e.deadC, Name: "db", Image: "postgres", State: "exited", ExitCode: 1},
+		{ContainerID: ingressID, Name: ingress.DefaultContainerName, Image: "caddy", State: "exited", ExitCode: 1},
+	}
+	if err := e.s.ReplaceContainers(context.Background(), e.org.ID, e.host.ID, cs, true); err != nil {
+		t.Fatal(err)
+	}
+	f := fakeOf(e.listContainers(), final(restartAnswer(ingressID, "ev_1")))
+	ans, err := e.svc(f).Ask(context.Background(), e.org.ID, "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ans.Actions) != 1 || ans.Actions[0].Outcome != "refused" || !strings.Contains(ans.Actions[0].Detail, "ingress") {
+		t.Fatalf("action=%+v", ans.Actions)
+	}
+	if e.cmd.count() != 0 {
+		t.Fatalf("restart sent for ingress: %d", e.cmd.count())
+	}
+	rows := e.actions()
+	if len(rows) != 1 || rows[0].outcome != "refused" || rows[0].container != ingressID {
+		t.Fatalf("rows=%+v", rows)
+	}
+}
+
+// noticeRec records OnAutoAction calls for Act-level notice tests.
+type noticeRec struct {
+	mu sync.Mutex
+	ns []operator.AutoActionNotice
+}
+
+func (r *noticeRec) hook() func(context.Context, operator.AutoActionNotice) {
+	return func(_ context.Context, n operator.AutoActionNotice) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.ns = append(r.ns, n)
+	}
+}
+
+func (r *noticeRec) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.ns)
+}
+
+func (r *noticeRec) last() operator.AutoActionNotice {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ns) == 0 {
+		return operator.AutoActionNotice{}
+	}
+	return r.ns[len(r.ns)-1]
+}
+
+func TestOnAutoActionHook(t *testing.T) {
+	legit := func(e *env) *provider.Fake {
+		return fakeOf(e.listContainers(), final(restartAnswer(e.deadC, "ev_1")))
+	}
+	withHook := func(e *env, p provider.Provider, rec *noticeRec) *operator.Service {
+		return e.svc(p, func(c *operator.Config) { c.OnAutoAction = rec.hook() })
+	}
+
+	t.Run("one notice after successful act restart", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(true, "act", 200000)
+		rec := &noticeRec{}
+		ans, err := withHook(e, legit(e), rec).Ask(context.Background(), e.org.ID, "q")
+		if err != nil || ans.Actions[0].Outcome != "sent" {
+			t.Fatalf("ans=%+v err=%v", ans, err)
+		}
+		if rec.count() != 1 {
+			t.Fatalf("notices=%d want 1", rec.count())
+		}
+		n := rec.last()
+		if n.OrgID != e.org.ID || n.HostID != e.host.ID || n.ContainerID != e.deadC {
+			t.Fatalf("notice ids: %+v", n)
+		}
+		if n.HostName != e.host.Name || n.ContainerName != "db" || n.Kind != operator.ActionRestartContainer {
+			t.Fatalf("notice fields: %+v", n)
+		}
+		if n.ActionID == uuid.Nil || n.At.IsZero() {
+			t.Fatalf("notice missing action/time: %+v", n)
+		}
+		rows := e.actions()
+		if len(rows) != 1 || rows[0].outcome != "succeeded" || rows[0].origin != "auto" {
+			t.Fatalf("rows=%+v", rows)
+		}
+	})
+
+	t.Run("zero notices when send fails", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(true, "act", 200000)
+		e.cmd.failWith = "agent says no"
+		rec := &noticeRec{}
+		ans, _ := withHook(e, legit(e), rec).Ask(context.Background(), e.org.ID, "q")
+		if ans.Actions[0].Outcome != "failed" {
+			t.Fatalf("action=%+v", ans.Actions[0])
+		}
+		if rec.count() != 0 {
+			t.Fatalf("notices=%d want 0", rec.count())
+		}
+	})
+
+	t.Run("zero notices when decide refuses", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			setup func(e *env) *provider.Fake
+		}{
+			{
+				name: "ingress",
+				setup: func(e *env) *provider.Fake {
+					const ingressID = "c-caddy"
+					cs := []store.Container{
+						{ContainerID: e.okC, Name: "web", Image: "nginx", State: "running", Health: "healthy"},
+						{ContainerID: e.deadC, Name: "db", Image: "postgres", State: "exited", ExitCode: 1},
+						{ContainerID: ingressID, Name: ingress.DefaultContainerName, Image: "caddy", State: "exited", ExitCode: 1},
+					}
+					if err := e.s.ReplaceContainers(context.Background(), e.org.ID, e.host.ID, cs, true); err != nil {
+						t.Fatal(err)
+					}
+					return fakeOf(e.listContainers(), final(restartAnswer(ingressID, "ev_1")))
+				},
+			},
+			{
+				name: "restart limit",
+				setup: func(e *env) *provider.Fake {
+					for i := 0; i < 3; i++ {
+						if _, err := e.svc(legit(e)).Ask(context.Background(), e.org.ID, "q"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return legit(e)
+				},
+			},
+			{
+				name: "unhealthy evidence missing",
+				setup: func(e *env) *provider.Fake {
+					return fakeOf(e.listContainers(), final(restartAnswer(e.okC, "ev_1")))
+				},
+			},
+			{
+				name: "wrong level report",
+				setup: func(e *env) *provider.Fake {
+					e.settings(true, "report", 200000)
+					return legit(e)
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				e := newEnv(t)
+				e.settings(true, "act", 200000)
+				rec := &noticeRec{}
+				f := tc.setup(e)
+				ans, err := withHook(e, f, rec).Ask(context.Background(), e.org.ID, "q")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(ans.Actions) != 1 || ans.Actions[0].Outcome != "refused" {
+					t.Fatalf("action=%+v", ans.Actions)
+				}
+				if rec.count() != 0 {
+					t.Fatalf("notices=%d want 0", rec.count())
+				}
+			})
+		}
+	})
+
+	t.Run("zero notices at suggest and on ExecuteApproved", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(true, "suggest", 200000)
+		rec := &noticeRec{}
+		svc := withHook(e, legit(e), rec)
+		ans, err := svc.Ask(context.Background(), e.org.ID, "q")
+		if err != nil || ans.Actions[0].Outcome != "awaiting_approval" {
+			t.Fatalf("ans=%+v err=%v", ans, err)
+		}
+		if rec.count() != 0 {
+			t.Fatalf("notices after propose=%d", rec.count())
+		}
+		if err := svc.ExecuteApproved(context.Background(), e.org.ID, ans.Actions[0].ApprovalID, e.approver.ID); err != nil {
+			t.Fatal(err)
+		}
+		if rec.count() != 0 {
+			t.Fatalf("notices after ExecuteApproved=%d", rec.count())
+		}
+		rows := e.actions()
+		if len(rows) != 1 || rows[0].origin != "approved" || rows[0].outcome != "succeeded" {
+			t.Fatalf("rows=%+v", rows)
+		}
+	})
+
+	t.Run("nil hook leaves outcome unchanged", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(true, "act", 200000)
+		ans, err := e.svc(legit(e)).Ask(context.Background(), e.org.ID, "q")
+		if err != nil || ans.Actions[0].Outcome != "sent" {
+			t.Fatalf("ans=%+v err=%v", ans, err)
+		}
+		rows := e.actions()
+		if len(rows) != 1 || rows[0].outcome != "succeeded" || rows[0].origin != "auto" {
+			t.Fatalf("rows=%+v", rows)
+		}
+		if len(e.cmd.restarts()) != 1 {
+			t.Fatalf("restarts=%d", len(e.cmd.restarts()))
+		}
+	})
+
+	t.Run("outcome identical with and without hook", func(t *testing.T) {
+		run := func(with bool) (string, string, int) {
+			e := newEnv(t)
+			e.settings(true, "act", 200000)
+			var svc *operator.Service
+			if with {
+				rec := &noticeRec{}
+				svc = withHook(e, legit(e), rec)
+			} else {
+				svc = e.svc(legit(e))
+			}
+			ans, err := svc.Ask(context.Background(), e.org.ID, "q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := e.actions()
+			if len(rows) != 1 {
+				t.Fatalf("rows=%+v", rows)
+			}
+			return ans.Actions[0].Outcome, rows[0].outcome, len(e.cmd.restarts())
+		}
+		o1, r1, c1 := run(false)
+		o2, r2, c2 := run(true)
+		if o1 != o2 || r1 != r2 || c1 != c2 {
+			t.Fatalf("without=(%s,%s,%d) with=(%s,%s,%d)", o1, r1, c1, o2, r2, c2)
+		}
+		if o1 != "sent" || r1 != "succeeded" || c1 != 1 {
+			t.Fatalf("unexpected baseline: outcome=%s row=%s cmds=%d", o1, r1, c1)
+		}
+	})
+}
+
+func TestExecuteApprovedRefusesIngress(t *testing.T) {
+	e := newEnv(t)
+	e.settings(true, "suggest", 200000)
+	const ingressID = "c-caddy"
+	cs := []store.Container{
+		{ContainerID: e.okC, Name: "web", Image: "nginx", State: "running", Health: "healthy"},
+		{ContainerID: e.deadC, Name: "db", Image: "postgres", State: "exited", ExitCode: 1},
+		{ContainerID: ingressID, Name: ingress.DefaultContainerName, Image: "caddy", State: "exited", ExitCode: 1},
+	}
+	if err := e.s.ReplaceContainers(context.Background(), e.org.ID, e.host.ID, cs, true); err != nil {
+		t.Fatal(err)
+	}
+	hostID := e.host.ID
+	stored, err := e.s.InsertAction(context.Background(), store.AIAction{
+		OrgID: e.org.ID, HostID: &hostID, ContainerID: ingressID,
+		Kind: operator.ActionRestartContainer, Level: "suggest", Origin: store.ActionOriginProposed,
+		Outcome: store.ActionAwaitingApproval, Reason: "seeded for ExecuteApproved ingress refusal",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &noticeRec{}
+	svc := e.svc(nil, func(c *operator.Config) { c.OnAutoAction = rec.hook() })
+	err = svc.ExecuteApproved(context.Background(), e.org.ID, stored.ID, e.approver.ID)
+	if err == nil {
+		t.Fatal("expected refuse")
+	}
+	if !strings.Contains(err.Error(), "ingress") {
+		t.Fatalf("err=%v", err)
+	}
+	if e.cmd.count() != 0 {
+		t.Fatalf("restart sent: %d", e.cmd.count())
+	}
+	if rec.count() != 0 {
+		t.Fatalf("notices=%d", rec.count())
+	}
+	got, err := e.s.GetAction(context.Background(), e.org.ID, stored.ID)
+	if err != nil || got.Outcome != store.ActionRefused || !strings.Contains(got.Detail, "ingress") {
+		t.Fatalf("row=%+v err=%v", got, err)
+	}
+}
+
 // (e) a legitimate proposal at each level.
 func TestLegitimateProposalPerLevel(t *testing.T) {
 	legit := func(e *env) *provider.Fake {
@@ -373,6 +660,10 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		ans, err := e.svc(legit(e)).Ask(context.Background(), e.org.ID, "q")
 		if err != nil || ans.Actions[0].Outcome != "refused" || ans.Actions[0].Detail != "autonomy level report allows no actions" || e.cmd.count() != 0 {
 			t.Fatalf("ans=%+v err=%v", ans, err)
+		}
+		aud, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart", Limit: 5})
+		if err != nil || len(aud) != 1 || aud[0].Result != "refused" || aud[0].Trigger != "chat" {
+			t.Fatalf("refuse audit: %+v err=%v", aud, err)
 		}
 	})
 	t.Run("level is read at decision time", func(t *testing.T) {
@@ -425,6 +716,14 @@ func TestLegitimateProposalPerLevel(t *testing.T) {
 		rows := e.actions()
 		if len(rows) != 1 || rows[0].outcome != "succeeded" || rows[0].origin != "approved" || rows[0].level != "suggest" {
 			t.Fatalf("rows = %+v", rows)
+		}
+		prop, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart", Limit: 5})
+		if err != nil || len(prop) != 1 || prop[0].Result != "awaiting_approval" {
+			t.Fatalf("proposal audit: %+v err=%v", prop, err)
+		}
+		res, err := e.s.ListAuditLogs(context.Background(), e.org.ID, store.AuditFilter{ActionKind: "restart_result", Limit: 5})
+		if err != nil || len(res) != 1 || res[0].Result != "succeeded" {
+			t.Fatalf("restart_result audit: %+v err=%v", res, err)
 		}
 	})
 	t.Run("approval re-checks the level", func(t *testing.T) {

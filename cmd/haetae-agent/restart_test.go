@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/alexseymer/haetae/internal/agent/dockerapi"
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 )
 
 type fakeRestarter struct {
@@ -29,13 +30,13 @@ func TestRestartGuard(t *testing.T) {
 		wantErr                 string
 	}{
 		{"normal", "/web-1", "host", ""},
-		{"caddy", "/haetae-caddy", "host", "ingress"},
+		{"caddy", "/" + ingress.DefaultContainerName, "host", "ingress"},
 		{"self", "/agent", id[:12], "own container"},
 		{"short hostname is not an id", "/web-1", "agent", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeRestarter{detail: dockerapi.ContainerDetail{ID: id, Name: tc.ctrName}}
-			err := restartGuard{docker: f, caddyName: "haetae-caddy", hostname: tc.hostname}.restart(context.Background(), "x")
+			err := restartGuard{docker: f, caddyName: ingress.DefaultContainerName, hostname: tc.hostname}.restart(context.Background(), "x")
 			if tc.wantErr == "" {
 				if err != nil || len(f.restarted) != 1 || f.restarted[0] != id {
 					t.Fatalf("err=%v restarted=%v", err, f.restarted)

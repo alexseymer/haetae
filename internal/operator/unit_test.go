@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 	"github.com/alexseymer/haetae/internal/operator/provider"
 	"github.com/alexseymer/haetae/internal/store"
 )
@@ -194,6 +195,22 @@ func TestAvailableWithoutProvider(t *testing.T) {
 	}
 	if _, err := s.Ask(context.Background(), [16]byte{1}, "q"); !errors.Is(err, ErrDisabled) {
 		t.Fatalf("Ask err = %v", err)
+	}
+}
+
+func TestProtectedRestartDetailRefusesIngress(t *testing.T) {
+	if got := protectedRestartDetail(store.Container{Name: ingress.DefaultContainerName}); !strings.Contains(got, "ingress") {
+		t.Fatalf("default ingress: %q", got)
+	}
+	if got := protectedRestartDetail(store.Container{Name: "/" + ingress.DefaultContainerName}); !strings.Contains(got, "ingress") {
+		t.Fatalf("slash-prefixed ingress: %q", got)
+	}
+	if got := protectedRestartDetail(store.Container{Name: "shop-api"}); got != "" {
+		t.Fatalf("normal container refused: %q", got)
+	}
+	// Custom Caddy names and the agent's own container are not in inventory.
+	if got := protectedRestartDetail(store.Container{Name: "htest-caddy"}); got != "" {
+		t.Fatalf("custom caddy name should not match default: %q", got)
 	}
 }
 

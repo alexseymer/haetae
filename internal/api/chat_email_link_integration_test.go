@@ -101,6 +101,10 @@ func TestEmailLinkConfirmLinksVerifiedAccount(t *testing.T) {
 	if err != nil || ext != "member@chat.test" || !verified {
 		t.Fatalf("account: %q %v %v", ext, verified, err)
 	}
+	confirms, err := f.e.st.ListAuditLogs(context.Background(), f.org.ID, store.AuditFilter{ActionKind: "chat_link_confirm", Limit: 5})
+	if err != nil || len(confirms) != 1 {
+		t.Fatalf("chat_link_confirm audit: len=%d err=%v", len(confirms), err)
+	}
 	// Replay is rejected (single use).
 	if s := f.member.post("/api/chat/link/confirm", map[string]any{"channel": "email", "code": code}, nil); s != http.StatusBadRequest {
 		t.Fatalf("replay: %d", s)

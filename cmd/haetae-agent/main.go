@@ -15,6 +15,7 @@ import (
 
 	"github.com/alexseymer/haetae/internal/agent"
 	"github.com/alexseymer/haetae/internal/agent/deploy"
+	"github.com/alexseymer/haetae/internal/agent/ingress"
 	"github.com/alexseymer/haetae/internal/agent/scan"
 	"github.com/alexseymer/haetae/internal/redact"
 	"github.com/alexseymer/haetae/internal/version"
@@ -174,7 +175,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	scanner := scan.NewScanner(scanCfg, mon.Docker(), nil, out, log.With("component", "scan"))
 	caddyContainer := caddyName
 	if caddyContainer == "" {
-		caddyContainer = "haetae-caddy"
+		caddyContainer = ingress.DefaultContainerName
 	}
 	sec := startSecurity(ctx, mon.Docker(), out, *stateDir, caddyContainer, *httpPort, *httpsPort, log)
 	mon.OnRunning = func(running map[string]string) {
