@@ -29,11 +29,13 @@ type stubCLI struct {
 	sseMu     sync.Mutex
 	sseWait   chan struct{}
 	sseEvents []string
+	sseReady  chan struct{} // closed once per SSE accept (handshake for tests)
 }
 
 func newStubCLI() *stubCLI {
 	return &stubCLI{
-		sseWait: make(chan struct{}),
+		sseWait:  make(chan struct{}),
+		sseReady: make(chan struct{}, 1),
 	}
 }
 
@@ -106,6 +108,11 @@ func (s *stubCLI) serveSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
+
+	select {
+	case s.sseReady <- struct{}{}:
+	default:
+	}
 
 	s.sseMu.Lock()
 	s.sseWait = make(chan struct{})
@@ -194,8 +201,12 @@ func TestContractRPCAndSSE(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- ch.Run(runCtx) }()
 
-	// Give Run time to open the SSE stream, then push an inbound message.
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-stub.sseReady:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for SSE connect")
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "receive",
@@ -249,6 +260,11 @@ func TestContractRPCAndSSE(t *testing.T) {
 	}
 	if len(stub.sent) < 2 {
 		t.Fatalf("expected send + reply send, sent=%d", len(stub.sent))
+	}
+	for i, params := range stub.sent {
+		if params["account"] != "+15550001111" {
+			t.Errorf("sent[%d] missing account: %#v", i, params)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@
 package signal
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,11 +10,22 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexseymer/haetae/internal/chat"
 	"github.com/alexseymer/haetae/internal/store"
+)
+
+const (
+	defaultIdleTimeout = 90 * time.Second
+	maxSSELineBytes    = 1 << 20 // 1 MiB; oversize lines are dropped whole
+	handlerQueueSize   = 8
+	maxBodyRunes       = 3500 // matches chat.maxBodyRunes
+	maxHTTPErrBytes    = 200
 )
 
 // Handler receives inbound Signal traffic.
@@ -28,6 +40,30 @@ type Channel struct {
 	Client  *http.Client
 	Handler Handler
 	Account string // local signal account (optional)
+
+	// idleTimeout is the SSE read-idle watchdog; zero means defaultIdleTimeout.
+	// Tests may set a short value.
+	idleTimeout time.Duration
+
+	handlerOnce sync.Once
+	handlerJobs chan func()
+
+	// linesRead counts SSE lines consumed (tests: stream progress while handlers block).
+	linesRead atomic.Int64
+}
+
+// ValidateURL requires an absolute http or https HAETAE_SIGNAL_URL.
+func ValidateURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("HAETAE_SIGNAL_URL must be an absolute URL")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return nil
+	default:
+		return fmt.Errorf("HAETAE_SIGNAL_URL: scheme must be http or https")
+	}
 }
 
 // Name returns store.ChannelSignal.
@@ -40,6 +76,17 @@ func (c *Channel) client() *http.Client {
 	return chat.NewHTTPClient(30 * time.Second)
 }
 
+func (c *Channel) sendParams(recipient, message string) map[string]any {
+	params := map[string]any{
+		"recipient": []string{recipient},
+		"message":   message,
+	}
+	if c.Account != "" {
+		params["account"] = c.Account
+	}
+	return params
+}
+
 // Send delivers a plain-text message with a short ref for keyword replies.
 func (c *Channel) Send(ctx context.Context, msg store.ChatMessage, account *store.ChatAccount) error {
 	if account == nil {
@@ -49,14 +96,7 @@ func (c *Channel) Send(ctx context.Context, msg store.ChatMessage, account *stor
 	if msg.Kind == store.KindIncident {
 		body = chat.FormatSignalHint(body, msg.ID)
 	}
-	params := map[string]any{
-		"recipient": []string{account.ExternalID},
-		"message":   body,
-	}
-	if c.Account != "" {
-		params["account"] = c.Account
-	}
-	_, err := c.rpc(ctx, "send", params)
+	_, err := c.rpc(ctx, "send", c.sendParams(account.ExternalID, body))
 	return err
 }
 
@@ -64,19 +104,26 @@ func (c *Channel) Send(ctx context.Context, msg store.ChatMessage, account *stor
 // (.../api/v1/rpc), it listens on the sibling SSE endpoint (.../api/v1/events).
 // Otherwise it polls the JSON-RPC receive method (stubs and older setups).
 func (c *Channel) Run(ctx context.Context) error {
+	c.startHandlerWorker(ctx)
 	if events := c.eventsURL(); events != "" {
+		slog.Info("signal: receive mode", "mode", "events")
 		return c.runSSE(ctx, events)
 	}
+	slog.Info("signal: receive mode", "mode", "polling")
 	return c.runPollReceive(ctx)
 }
 
 func (c *Channel) eventsURL() string {
 	const suffix = "/api/v1/rpc"
 	u := strings.TrimRight(c.URL, "/")
-	if strings.HasSuffix(u, suffix) {
-		return strings.TrimSuffix(u, suffix) + "/api/v1/events"
+	if !strings.HasSuffix(u, suffix) {
+		return ""
 	}
-	return ""
+	events := strings.TrimSuffix(u, suffix) + "/api/v1/events"
+	if c.Account != "" {
+		return events + "?account=" + url.QueryEscape(c.Account)
+	}
+	return events
 }
 
 func (c *Channel) runPollReceive(ctx context.Context) error {
@@ -166,43 +213,184 @@ func (c *Channel) sseClient() *http.Client {
 	}
 }
 
-func (c *Channel) readSSE(ctx context.Context, r io.Reader) error {
-	buf := make([]byte, 0, 4096)
-	tmp := make([]byte, 1024)
+func (c *Channel) idle() time.Duration {
+	if c.idleTimeout > 0 {
+		return c.idleTimeout
+	}
+	return defaultIdleTimeout
+}
+
+func (c *Channel) startHandlerWorker(ctx context.Context) {
+	c.handlerOnce.Do(func() {
+		c.handlerJobs = make(chan func(), handlerQueueSize)
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case job := <-c.handlerJobs:
+					if job != nil {
+						job()
+					}
+				}
+			}
+		}()
+	})
+}
+
+func (c *Channel) enqueueHandler(job func()) {
+	if c.handlerJobs == nil {
+		job()
+		return
+	}
+	select {
+	case c.handlerJobs <- job:
+	default:
+		slog.Warn("signal: handler queue full, dropping event")
+	}
+}
+
+func (c *Channel) readSSE(ctx context.Context, body io.ReadCloser) error {
+	idle := c.idle()
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go func() {
+		select {
+		case <-timer.C:
+			_ = body.Close()
+		case <-watchDone:
+		case <-ctx.Done():
+			_ = body.Close()
+		}
+	}()
+
+	br := bufio.NewReaderSize(body, 64<<10)
+	var dataLines []string
+	resetIdle := func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(idle)
+	}
+
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		n, err := r.Read(tmp)
-		if n > 0 {
-			buf = append(buf, tmp[:n]...)
-			for {
-				i := bytes.IndexByte(buf, '\n')
-				if i < 0 {
-					break
+		line, err := readSSELine(br, maxSSELineBytes)
+		if err == errLineTooLong {
+			slog.Warn("signal: SSE line exceeds limit, dropping")
+			resetIdle()
+			c.linesRead.Add(1)
+			// Discard until end of this oversize line, then continue.
+			if derr := discardSSELine(br); derr != nil {
+				if derr == io.EOF {
+					return nil
 				}
-				line := string(bytes.TrimSpace(buf[:i]))
-				buf = buf[i+1:]
-				if line == "" || strings.HasPrefix(line, ":") {
-					continue
-				}
-				if strings.HasPrefix(line, "data:") {
-					data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-					if data == "" {
-						continue
-					}
-					c.handleSSEData(ctx, []byte(data))
-				}
+				return derr
 			}
-			if len(buf) > 1<<20 {
-				buf = buf[:0]
-			}
+			continue
+		}
+		resetIdle()
+		if err == nil {
+			c.linesRead.Add(1)
 		}
 		if err != nil {
 			if err == io.EOF {
+				if len(dataLines) > 0 {
+					c.dispatchSSEData(ctx, strings.Join(dataLines, "\n"))
+				}
 				return nil
 			}
 			return err
+		}
+
+		if line == "" {
+			if len(dataLines) > 0 {
+				payload := strings.Join(dataLines, "\n")
+				dataLines = nil
+				c.dispatchSSEData(ctx, payload)
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue // keepalive comment
+		}
+		if strings.HasPrefix(line, "event:") || strings.HasPrefix(line, "id:") {
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			field := strings.TrimPrefix(line, "data:")
+			if strings.HasPrefix(field, " ") {
+				field = field[1:]
+			}
+			dataLines = append(dataLines, field)
+		}
+	}
+}
+
+func (c *Channel) dispatchSSEData(ctx context.Context, data string) {
+	if data == "" {
+		return
+	}
+	raw := []byte(data)
+	c.enqueueHandler(func() { c.handleSSEData(ctx, raw) })
+}
+
+var errLineTooLong = fmt.Errorf("sse line too long")
+
+// readSSELine reads one SSE line terminated by LF, CRLF, or lone CR.
+// If the line exceeds max bytes before a terminator, it returns errLineTooLong
+// without consuming the rest of the line (caller must discardSSELine).
+func readSSELine(br *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			if err == io.EOF && len(buf) > 0 {
+				return string(buf), nil
+			}
+			return "", err
+		}
+		if b == '\n' {
+			return string(buf), nil
+		}
+		if b == '\r' {
+			// CRLF: consume the following LF when present.
+			if next, err := br.Peek(1); err == nil && len(next) == 1 && next[0] == '\n' {
+				_, _ = br.ReadByte()
+			}
+			return string(buf), nil
+		}
+		if len(buf) >= max {
+			// Put the byte back so discardSSELine sees it as part of the line.
+			_ = br.UnreadByte()
+			return "", errLineTooLong
+		}
+		buf = append(buf, b)
+	}
+}
+
+func discardSSELine(br *bufio.Reader) error {
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return err
+		}
+		if b == '\n' {
+			return nil
+		}
+		if b == '\r' {
+			if next, err := br.Peek(1); err == nil && len(next) == 1 && next[0] == '\n' {
+				_, _ = br.ReadByte()
+			}
+			return nil
 		}
 	}
 }
@@ -258,25 +446,20 @@ func (c *Channel) handleReceive(ctx context.Context, raw json.RawMessage) {
 		if text == "" || ext == "" {
 			continue
 		}
+		text = chat.LimitRunes(text, maxBodyRunes)
 		fields := strings.Fields(text)
 		if len(fields) >= 2 {
 			if kw := strings.ToLower(fields[0]); kw == "later" || kw == "mute" || kw == "ack" || kw == "acknowledge" {
 				reply, _ := c.Handler.HandleSignalKeyword(ctx, store.ChannelSignal, ext, fields[0], fields[1])
 				if reply != "" {
-					_, _ = c.rpc(ctx, "send", map[string]any{
-						"recipient": []string{ext},
-						"message":   reply,
-					})
+					_, _ = c.rpc(ctx, "send", c.sendParams(ext, reply))
 				}
 				continue
 			}
 		}
 		reply, _ := c.Handler.HandleInboundText(ctx, store.ChannelSignal, ext, text)
 		if reply != "" {
-			_, _ = c.rpc(ctx, "send", map[string]any{
-				"recipient": []string{ext},
-				"message":   reply,
-			})
+			_, _ = c.rpc(ctx, "send", c.sendParams(ext, reply))
 		}
 	}
 }
@@ -328,7 +511,11 @@ func (c *Channel) rpc(ctx context.Context, method string, params map[string]any)
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("signal: HTTP %d: %s", resp.StatusCode, string(data))
+		msg := string(data)
+		if len(msg) > maxHTTPErrBytes {
+			msg = msg[:maxHTTPErrBytes]
+		}
+		return nil, fmt.Errorf("signal: HTTP %d: %s", resp.StatusCode, msg)
 	}
 	var out struct {
 		Result json.RawMessage `json:"result"`

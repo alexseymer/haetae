@@ -28,6 +28,11 @@ func startChat(ctx context.Context, st *store.Store, dataDir string, log *slog.L
 	if err := chat.ValidatePublicURL(publicURL); err != nil {
 		return nil, err
 	}
+	if u := os.Getenv("HAETAE_SIGNAL_URL"); u != "" {
+		if err := signal.ValidateURL(u); err != nil {
+			return nil, err
+		}
+	}
 
 	channels, attach := buildChatChannels(publicURL)
 	svc := chat.New(chat.Config{

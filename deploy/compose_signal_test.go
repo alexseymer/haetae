@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,8 +56,14 @@ func TestSignalProfileInCompose(t *testing.T) {
 	if !strings.Contains(block, "mem_limit:") {
 		t.Error("signal service missing mem_limit")
 	}
+	if !strings.Contains(block, "pids_limit:") {
+		t.Error("signal service missing pids_limit")
+	}
 	if !strings.Contains(block, "signal:/var/lib/signal-cli") {
 		t.Error("signal service missing named volume mount")
+	}
+	if regexp.MustCompile(`(?m)^\s+internal:\s*true\s*$`).MatchString(block) {
+		t.Error("signal network must not be internal (egress required)")
 	}
 	if !strings.Contains(c, "\n  signal:\n") || !strings.Contains(c, "\nvolumes:\n") {
 		t.Error("signal volume declaration expected under volumes")
@@ -66,6 +73,40 @@ func TestSignalProfileInCompose(t *testing.T) {
 	vols := c[volIdx:]
 	if !regexp.MustCompile(`(?m)^  signal:\s*$`).MatchString(vols) {
 		t.Error("named volume 'signal' not declared")
+	}
+	if !strings.Contains(c, "\nnetworks:\n") {
+		t.Error("compose must declare networks")
+	}
+	if !regexp.MustCompile(`(?m)^  backend:\s*$`).MatchString(c) || !regexp.MustCompile(`(?m)^  signal:\s*$`).MatchString(c[strings.Index(c, "\nnetworks:\n"):]) {
+		t.Error("networks backend and signal must be declared")
+	}
+}
+
+func TestInstallServerComposeMatchesFile(t *testing.T) {
+	root := repoRoot(t)
+	want, err := os.ReadFile(filepath.Join(root, "deploy", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "deploy", "install-server.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start = "cat >\"$HAETAE_DIR/compose.yaml\" <<'COMPOSE'\n"
+	s := string(script)
+	i := strings.Index(s, start)
+	if i < 0 {
+		t.Fatal("install-server.sh: compose heredoc start not found")
+	}
+	rest := s[i+len(start):]
+	j := strings.Index(rest, "\nCOMPOSE\n")
+	if j < 0 {
+		t.Fatal("install-server.sh: compose heredoc end not found")
+	}
+	// Include the newline that terminates the last heredoc line.
+	got := rest[:j+1]
+	if got != string(want) {
+		t.Fatalf("install-server.sh heredoc differs from deploy/compose.yaml (%d vs %d bytes)", len(got), len(want))
 	}
 }
 
@@ -111,29 +152,102 @@ func TestSignalProfileListedByCompose(t *testing.T) {
 		t.Fatalf("profiles output missing signal:\n%s", out)
 	}
 
-	// With the profile enabled, the signal service still has no published ports.
-	cmd = exec.Command("docker", "compose", "--project-directory", dir, "--env-file", envPath, "-f", composePath, "--profile", "signal", "config")
+	cmd = exec.Command("docker", "compose", "--project-directory", dir, "--env-file", envPath, "-f", composePath, "--profile", "signal", "config", "--format", "json")
+	cmd.Env = append(os.Environ(), "HAETAE_DB_PASSWORD=test-password-not-secret")
 	out, err = cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("compose config --profile signal: %v\n%s", err, out)
+		t.Fatalf("compose config --format json: %v\n%s", err, out)
 	}
-	cfg := string(out)
-	// Find published ports under the signal service in the rendered config.
-	sigIdx := strings.Index(cfg, "signal:")
-	if sigIdx < 0 {
-		t.Fatalf("rendered config missing signal service:\n%s", cfg)
+
+	var cfg struct {
+		Services map[string]struct {
+			Profiles    []string       `json:"profiles"`
+			Image       string         `json:"image"`
+			Ports       []any          `json:"ports"`
+			CapDrop     []string       `json:"cap_drop"`
+			SecurityOpt []string       `json:"security_opt"`
+			Networks    map[string]any `json:"networks"`
+		} `json:"services"`
+		Networks map[string]any `json:"networks"`
 	}
-	// Rough slice: from signal: to the next service at the same indent, or end.
-	slice := cfg[sigIdx:]
-	if i := strings.Index(slice[1:], "\n  "); i >= 0 {
-		// keep going; look for ports: with a published value near signal
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("parse compose json: %v\n%s", err, out)
 	}
-	portBlock := regexp.MustCompile(`(?s)signal:.*?ports:\s*\n(?:\s+-\s+.+\n)+`)
-	if portBlock.MatchString(slice) {
-		// Allow only if ports is empty list; reject non-empty published ports.
-		m := portBlock.FindString(slice)
-		if strings.Contains(m, ":") && !strings.Contains(m, "ports: []") {
-			t.Fatalf("signal service publishes ports in rendered config:\n%s", m)
+
+	sig, ok := cfg.Services["signal"]
+	if !ok {
+		t.Fatal("json config missing signal service")
+	}
+	hasProfile := false
+	for _, p := range sig.Profiles {
+		if p == "signal" {
+			hasProfile = true
+			break
 		}
 	}
+	if !hasProfile {
+		t.Fatalf("signal profiles = %#v, want signal", sig.Profiles)
+	}
+	if len(sig.Ports) > 0 {
+		t.Fatalf("signal must not publish ports: %#v", sig.Ports)
+	}
+	if !containsFold(sig.CapDrop, "ALL") {
+		t.Fatalf("signal cap_drop = %#v, want ALL", sig.CapDrop)
+	}
+	if !hasNoNewPrivileges(sig.SecurityOpt) {
+		t.Fatalf("signal security_opt = %#v, want no-new-privileges", sig.SecurityOpt)
+	}
+	if !regexp.MustCompile(`@sha256:[0-9a-f]{64}$`).MatchString(sig.Image) {
+		t.Fatalf("signal image not pinned by digest: %q", sig.Image)
+	}
+
+	db, ok := cfg.Services["db"]
+	if !ok {
+		t.Fatal("json config missing db service")
+	}
+	dbNets := networkNames(db.Networks)
+	sigNets := networkNames(sig.Networks)
+	if len(sigNets) == 0 {
+		t.Fatal("signal has no networks")
+	}
+	for _, n := range sigNets {
+		for _, d := range dbNets {
+			if n == d {
+				t.Fatalf("signal shares db network %q (signal=%v db=%v)", n, sigNets, dbNets)
+			}
+		}
+	}
+	if _, ok := cfg.Networks["backend"]; !ok {
+		t.Fatal("missing backend network")
+	}
+	if _, ok := cfg.Networks["signal"]; !ok {
+		t.Fatal("missing signal network")
+	}
+}
+
+func networkNames(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func containsFold(ss []string, want string) bool {
+	for _, s := range ss {
+		if strings.EqualFold(s, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNoNewPrivileges(opts []string) bool {
+	for _, o := range opts {
+		o = strings.ToLower(strings.TrimSpace(o))
+		if o == "no-new-privileges:true" || o == "no-new-privileges" {
+			return true
+		}
+	}
+	return false
 }

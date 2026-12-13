@@ -235,6 +235,8 @@ services:
       - FOWNER
     security_opt:
       - no-new-privileges:true
+    networks:
+      - backend
   server:
     image: ${HAETAE_IMAGE:?HAETAE_IMAGE is required}
     depends_on:
@@ -263,6 +265,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    networks:
+      - backend
+      - signal
   # Optional Signal add-on (JSON-RPC HTTP). Not started by default.
   # Enable: docker compose --profile signal up -d
   # Then set HAETAE_SIGNAL_URL=http://signal:8080/api/v1/rpc in haetae.env
@@ -276,15 +281,23 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     cpus: "1.0"
+    pids_limit: 256
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # No ports: reachable only on the Compose network as http://signal:8080
+    networks:
+      - signal
+    # No ports: reachable only on the signal Compose network as http://signal:8080
+    # Not internal: signal-cli needs egress to Signal servers.
 
 volumes:
   db:
   data:
+  signal:
+
+networks:
+  backend:
   signal:
 COMPOSE
 

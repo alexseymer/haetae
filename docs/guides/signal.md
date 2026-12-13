@@ -13,7 +13,7 @@ cd /opt/haetae
 docker compose --profile signal up -d
 ```
 
-The `signal` service has no published host port. Only containers on the Compose network can reach it.
+The `signal` service has no published host port. Only containers on the `signal` Compose network (shared with `server`) can reach it; it does not join the database network.
 
 In `/opt/haetae/haetae.env` set:
 
@@ -21,7 +21,7 @@ In `/opt/haetae/haetae.env` set:
 HAETAE_SIGNAL_URL=http://signal:8080/api/v1/rpc
 ```
 
-After you register or link a Signal number (next section), also set:
+After you register or link a Signal number (next section), set `HAETAE_SIGNAL_ACCOUNT` to that number (or ACI). Always set it when signal-cli has more than one local account; setting it with a single account is recommended so every RPC targets the right one:
 
 ```
 HAETAE_SIGNAL_ACCOUNT=+15551234567
@@ -37,13 +37,14 @@ or run the installer again. The server log at start should list `signal` among t
 
 ## Call the JSON-RPC API
 
-Because signal-cli is not published on the host, call it from a short-lived container on the same Compose network. From `/opt/haetae`:
+Because signal-cli is not published on the host, call it from a short-lived container on the `signal` Compose network. From `/opt/haetae`:
 
 ```sh
 SIGNAL_NET=$(docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{$k}}{{end}}' "$(docker compose --profile signal ps -q signal)")
 
 rpc() {
-  docker run --rm --network "$SIGNAL_NET" curlimages/curl:8.11.1 \
+  docker run --rm --network "$SIGNAL_NET" \
+    curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69 \
     -sS -H 'Content-Type: application/json' \
     -d "$1" \
     http://signal:8080/api/v1/rpc
