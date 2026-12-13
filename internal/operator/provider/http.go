@@ -141,7 +141,13 @@ func doJSON(ctx context.Context, client *http.Client, endpoint string, headers m
 	if code < 200 || code >= 300 {
 		e := &Error{Status: code}
 		if !tooBig {
-			e.Detail = cleanDetail(errorMessage(body), secret)
+			d := errorMessage(body)
+			if d == "" && code == http.StatusBadRequest {
+				// Plain-text 400 bodies (e.g. response_format rejection) still
+				// need a short clipped detail for retry decisions.
+				d = string(body)
+			}
+			e.Detail = cleanDetail(d, secret)
 		}
 		switch {
 		case code == http.StatusUnauthorized:

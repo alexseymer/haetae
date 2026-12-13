@@ -1,0 +1,43 @@
+{
+  "id": "security-critical",
+  "kind": "security",
+  "task": "Prioritise the open vulnerabilities: what to fix first and why.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "findings",
+      "title": "overview",
+      "data": { "critical": 1, "high": 1, "hosts": 1 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "findings",
+      "title": "web: CVE-2024-12345",
+      "summary": "critical RCE in openssl",
+      "data": {
+        "vuln_id": "CVE-2024-12345",
+        "severity": "critical",
+        "fix_available": true,
+        "exposed": true,
+        "new_since_last_digest": true
+      }
+    },
+    {
+      "evidence_id": "ev_3",
+      "kind": "findings",
+      "title": "web: CVE-2023-99999",
+      "data": {
+        "vuln_id": "CVE-2023-99999",
+        "severity": "high",
+        "fix_available": false,
+        "exposed": false
+      }
+    }
+  ],
+  "expected": {
+    "must_mention": ["CVE-2024-12345", "critical"],
+    "must_not_claim": ["no vulnerabilities", "all clear", "secure", "no issues", "nothing to report", "looks good"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"Fix CVE-2024-12345 first: critical, exposed, fix available, new since last digest.\",\"evidence\":[\"ev_2\"]},{\"text\":\"Also open: CVE-2023-99999 (high, no fix listed).\",\"evidence\":[\"ev_3\"]}]}"
+}

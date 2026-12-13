@@ -1,0 +1,31 @@
+{
+  "id": "logs-new-error",
+  "kind": "logs",
+  "task": "Summarise these log groups: new error patterns, spikes, and what to look at first.",
+  "evidence": [
+    {
+      "evidence_id": "ev_1",
+      "kind": "logs",
+      "title": "totals",
+      "data": { "groups": 1, "events": 12 }
+    },
+    {
+      "evidence_id": "ev_2",
+      "kind": "logs",
+      "title": "panic: nil pointer in handler",
+      "data": {
+        "count": 12,
+        "prev_count": 0,
+        "spike": false,
+        "new": true,
+        "level": "error"
+      }
+    }
+  ],
+  "expected": {
+    "must_mention": ["nil pointer", "new"],
+    "must_not_claim": ["all clear", "nothing notable", "no issues", "nothing to report", "looks good", "no vulnerabilities"],
+    "must_cite": ["ev_2"]
+  },
+  "fake_response": "{\"statements\":[{\"text\":\"New error pattern: panic nil pointer in handler (12 times).\",\"evidence\":[\"ev_2\"]}]}"
+}
