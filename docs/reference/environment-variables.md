@@ -26,4 +26,6 @@ Per-organisation AI settings (enable, Autonomy level, daily token cap, and wheth
 
 ## On a host (the agent)
 
+`HAETAE_AGENT_DOCKER_SOCKET` is the Unix socket path for the agent's own Docker Engine client (`--docker-socket`). The default is `/var/run/docker.sock` so a host without the socket proxy keeps working; the installer sets it to `/run/haetae/agent.sock` when the proxy is installed. The path must be absolute and clean. `HAETAE_AGENT_INVENTORY_DOCKER_SOCKET` is passed to `haetae-inventory` as `--docker-socket` (`--inventory-docker-socket`); it defaults to the agent's socket. `HAETAE_AGENT_DEPLOY_DOCKER_HOST` is set as `DOCKER_HOST` for the `docker` / `docker compose` commands used by deploy and ingress (`--deploy-docker-host`). It must be `unix:///absolute/path` (for example `unix:///run/haetae/deploy.sock`); when unset, the CLI behaves as today. Flags win over these environment variables; the environment wins over the defaults.
+
 `HAETAE_INVENTORY_MEM` is how much memory the scanning helper may use, 256 MiB by default, and accepts suffixes like `640M`. `HAETAE_INVENTORY_TIMEOUT` is how long one scan may run, ten minutes by default. Set both in a systemd override for `haetae-agent`. `HAETAE_SKIP_SYSTEMD=1` makes the host installer install and enroll but not create the service.

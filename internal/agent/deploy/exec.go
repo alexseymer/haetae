@@ -34,8 +34,12 @@ type Runner interface {
 // kill on cancel, and line-oriented stdout/stderr with a 64 KiB line cap.
 // The child gets a fixed minimal environment (never os.Environ()), plus
 // Cmd.Env. StateDir is required so HOME can be <StateDir>/home.
+// DockerHost, when set (unix:///absolute/path), is exported as DOCKER_HOST;
+// when empty, DOCKER_HOST is passed through from the agent environment only
+// if already present (legacy behaviour).
 type ExecRunner struct {
-	StateDir string
+	StateDir   string
+	DockerHost string
 }
 
 // Run implements Runner.
@@ -109,7 +113,12 @@ func (r ExecRunner) minimalEnv(extra []string) ([]string, error) {
 		"HOME=" + home,
 		"LANG=C.UTF-8",
 	}
-	for _, k := range []string{"DOCKER_HOST", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"} {
+	if r.DockerHost != "" {
+		env = append(env, "DOCKER_HOST="+r.DockerHost)
+	} else if v, ok := os.LookupEnv("DOCKER_HOST"); ok && v != "" {
+		env = append(env, "DOCKER_HOST="+v)
+	}
+	for _, k := range []string{"DOCKER_CONFIG", "XDG_RUNTIME_DIR"} {
 		if v, ok := os.LookupEnv(k); ok && v != "" {
 			env = append(env, k+"="+v)
 		}
