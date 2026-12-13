@@ -66,10 +66,9 @@ export function AuditSettingsSection({ isAdmin }: { isAdmin: boolean }) {
 
   if (!isAdmin) {
     return (
-      <EmptyState
-        title="Admins only"
-        text="The audit log is visible to administrators of this Organisation."
-      />
+      <EmptyState title="Admins only">
+        The audit log is visible to administrators of this Organisation.
+      </EmptyState>
     );
   }
 
@@ -105,7 +104,7 @@ export function AuditSettingsSection({ isAdmin }: { isAdmin: boolean }) {
         </label>
       </div>
       {entries.length === 0 ? (
-        <EmptyState title="No entries" text="Actions you take will show up here." />
+        <EmptyState title="No entries">Actions you take will show up here.</EmptyState>
       ) : (
         <>
           <div className="table-wrap">
