@@ -184,8 +184,9 @@ func requireDocker(t *testing.T) {
 }
 
 // buildDist builds linux/amd64 and linux/arm64 agent + inventory binaries into
-// a temp directory and writes a matching SHA256SUMS. The arm64 binaries are
-// built only (never executed).
+// a temp directory, writes dockerproxy stubs (the real binary is another
+// worker's job), and a matching SHA256SUMS. The arm64 binaries are built only
+// (never executed).
 func buildDist(t *testing.T) string {
 	t.Helper()
 	dist := t.TempDir()
@@ -201,17 +202,34 @@ func buildDist(t *testing.T) string {
 				t.Fatalf("build %s: %v\n%s", pair.out, err, o)
 			}
 		}
+		writeProxyStub(t, filepath.Join(dist, "haetae-dockerproxy-linux-"+arch), true)
 	}
-	writeSums(t, dist, false)
+	writeSums(t, dist)
 	return dist
 }
 
-func writeSums(t *testing.T, dist string, tamper bool) {
+func writeProxyStub(t *testing.T, path string, checkOK bool) {
+	t.Helper()
+	exit := "0"
+	if !checkOK {
+		exit = "1"
+	}
+	// Log --check so upgrade-order tests can assert it ran before gpasswd.
+	body := "#!/bin/sh\ncase \"$1\" in\n--check) printf '%s\\n' \"haetae-dockerproxy --check\" >>/tmp/calls.log; exit " + exit + " ;;\n--version) echo haetae-dockerproxy test; exit 0 ;;\n*) exit 0 ;;\nesac\n"
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeSums writes SHA256SUMS for the download set. Optional tamperPrefixes
+// corrupt checksums for every name that has one of those prefixes.
+func writeSums(t *testing.T, dist string, tamperPrefixes ...string) {
 	t.Helper()
 	var b strings.Builder
 	names := []string{
 		"haetae-agent-linux-amd64", "haetae-agent-linux-arm64",
 		"haetae-inventory-linux-amd64", "haetae-inventory-linux-arm64",
+		"haetae-dockerproxy-linux-amd64", "haetae-dockerproxy-linux-arm64",
 	}
 	for _, name := range names {
 		raw, err := os.ReadFile(filepath.Join(dist, name))
@@ -219,8 +237,11 @@ func writeSums(t *testing.T, dist string, tamper bool) {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(raw)
-		if tamper {
-			sum[0] ^= 0xff
+		for _, p := range tamperPrefixes {
+			if p == "*" || strings.HasPrefix(name, p) {
+				sum[0] ^= 0xff
+				break
+			}
 		}
 		fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(sum[:]), name)
 	}
@@ -281,6 +302,7 @@ func TestInstallScriptEnrollsAnAgent(t *testing.T) {
 		` && test -f /root-fs/var/lib/haetae-agent/identity.json` +
 		` && test "$(stat -c %a /root-fs/usr/local/bin/haetae-agent)" = 755` +
 		` && test "$(stat -c %a /root-fs/usr/local/bin/haetae-inventory)" = 755` +
+		` && test "$(stat -c %a /root-fs/usr/local/bin/haetae-dockerproxy)" = 755` +
 		` && test "$(stat -c %a /root-fs/var/lib/haetae-agent)" = 700` +
 		` && cat /root-fs/var/lib/haetae-agent/identity.json`
 	out, err := dockerInstall(t, script)
@@ -295,7 +317,7 @@ func TestInstallScriptEnrollsAnAgent(t *testing.T) {
 func TestInstallScriptRejectsATamperedBinary(t *testing.T) {
 	requireDocker(t)
 	dist := buildDist(t)
-	writeSums(t, dist, true)
+	writeSums(t, dist, "*")
 	p := startServer(t, "HAETAE_DIST_DIR="+dist)
 	command := setupAdminAndEnrollment(t, p, "tamper-host")
 
@@ -307,6 +329,27 @@ func TestInstallScriptRejectsATamperedBinary(t *testing.T) {
 	}
 	if strings.Contains(out, "INSTALLED") {
 		t.Fatalf("tampered binary was installed:\n%s", out)
+	}
+}
+
+func TestInstallScriptRejectsATamperedProxyBinary(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	writeSums(t, dist, "haetae-dockerproxy-")
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "tamper-proxy-host")
+
+	script := `set -o pipefail; ` + command +
+		`; ec=$?; if [ -e /root-fs/usr/local/bin/haetae-agent ] || [ -e /root-fs/usr/local/bin/haetae-dockerproxy ] || [ -e /root-fs/var/lib/haetae-agent/identity.json ]; then echo INSTALLED; exit 99; fi; exit $ec`
+	out, err := dockerInstall(t, script)
+	if err == nil {
+		t.Fatalf("expected non-zero exit for tampered proxy; out:\n%s", out)
+	}
+	if strings.Contains(out, "INSTALLED") {
+		t.Fatalf("tampered proxy was installed:\n%s", out)
+	}
+	if !strings.Contains(out, "checksum mismatch for haetae-dockerproxy-linux-") {
+		t.Fatalf("expected proxy checksum failure message:\n%s", out)
 	}
 }
 
@@ -374,18 +417,41 @@ func TestInstallScriptShellcheck(t *testing.T) {
 	}
 }
 
-func TestInstallScriptSystemdReloadEnableRestart(t *testing.T) {
+func TestInstallScriptSystemdProxyUnits(t *testing.T) {
 	requireDocker(t)
 	dist := buildDist(t)
 	p := startServer(t, "HAETAE_DIST_DIR="+dist)
 	command := setupAdminAndEnrollment(t, p, "systemd-host")
 
-	shimDir := writeSystemdShims(t)
+	shimDir := writeSystemdShims(t, shimOpts{})
 	script := command +
 		` && test -f /etc/systemd/system/haetae-agent.service` +
+		` && test -f /etc/systemd/system/haetae-dockerproxy.service` +
 		` && grep -F "ExecStart='/usr/local/bin/haetae-agent' run --state-dir '/var/lib/haetae-agent'" /etc/systemd/system/haetae-agent.service` +
 		` && grep -F "ReadWritePaths='/var/lib/haetae-agent'" /etc/systemd/system/haetae-agent.service` +
-		` && test "$(tr '\n' ' ' </tmp/systemctl.log)" = "daemon-reload enable haetae-agent restart haetae-agent is-active --quiet haetae-agent "` +
+		` && grep -F 'Requires=haetae-dockerproxy.service' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'After=network-online.target haetae-dockerproxy.service' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_INVENTORY_DOCKER_SOCKET=/run/haetae/inventory.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_DEPLOY_DOCKER_HOST=unix:///run/haetae/deploy.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'NoNewPrivileges=yes' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'ProtectSystem=strict' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'ProtectHome=yes' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'PrivateTmp=yes' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'RestrictAddressFamilies=AF_UNIX' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'CapabilityBoundingSet=' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'MemoryMax=64M' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'RuntimeDirectory=haetae' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'RuntimeDirectoryMode=0750' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'User=haetae-dockerproxy' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'Group=haetae-agent' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'SupplementaryGroups=docker' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && ! grep -q '^Group=docker$' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -F 'Restart=always' /etc/systemd/system/haetae-dockerproxy.service` +
+		` && ! grep -q 'usermod -aG docker haetae-agent' /tmp/calls.log` +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && grep -q 'usermod -aG docker haetae-dockerproxy' /tmp/calls.log` +
+		` && grep -qE 'runuser|setpriv|su ' /tmp/calls.log` +
 		` && echo SYSTEMD_OK`
 	out, err := dockerInstallWithShims(t, shimDir, false, script)
 	if err != nil {
@@ -394,8 +460,192 @@ func TestInstallScriptSystemdReloadEnableRestart(t *testing.T) {
 	if !strings.Contains(out, "SYSTEMD_OK") {
 		t.Fatalf("missing success marker:\n%s", out)
 	}
+	if strings.Contains(out, "docker group grants root-equivalent") {
+		t.Fatalf("new install must not warn about adding agent to docker:\n%s", out)
+	}
+}
+
+func TestInstallScriptLegacyDockerGroup(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "legacy-host")
+	// Insert --legacy-docker-group before the end of the sh -s -- args.
+	legacy := command + " --legacy-docker-group"
+	if strings.Contains(command, " --legacy-docker-group") {
+		t.Fatal("command already had --legacy-docker-group")
+	}
+	// Enrollment command ends with flags; append works with sh -s -- ...
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := legacy +
+		` && test -f /etc/systemd/system/haetae-agent.service` +
+		` && test ! -f /etc/systemd/system/haetae-dockerproxy.service` +
+		` && ! grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q Requires=haetae-dockerproxy /etc/systemd/system/haetae-agent.service` +
+		` && grep -q 'usermod -aG docker haetae-agent' /tmp/calls.log` +
+		` && ! grep -q haetae-dockerproxy /tmp/calls.log` +
+		` && echo LEGACY_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("legacy install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "LEGACY_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
 	if !strings.Contains(out, "docker group grants root-equivalent") {
 		t.Fatalf("expected docker-group warning:\n%s", out)
+	}
+}
+
+func TestInstallScriptUpgradeRemovesDockerGroupAfterCheck(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "upgrade-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true})
+	// Seed an old-style unit, then run the default (proxy) install.
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old' '[Service]' 'User=haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && ` + command +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -q 'gpasswd -d haetae-agent docker' /tmp/calls.log` +
+		` && awk '/haetae-dockerproxy --check|gpasswd/{print}' /tmp/calls.log | head -1 | grep -q -- '--check'` +
+		` && echo UPGRADE_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("upgrade install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "UPGRADE_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+func TestInstallScriptUpgradeKeepsGroupWhenCheckFails(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	writeProxyStub(t, filepath.Join(dist, "haetae-dockerproxy-linux-amd64"), false)
+	writeProxyStub(t, filepath.Join(dist, "haetae-dockerproxy-linux-arm64"), false)
+	writeSums(t, dist)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "upgrade-fail-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true})
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-agent' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-agent' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && echo KEEP_GROUP_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "KEEP_GROUP_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+// Root --check can pass while the agent user cannot reach /run/haetae (wrong
+// RuntimeDirectory group). The install must keep the docker group and restore
+// the previous agent unit.
+func TestInstallScriptKeepsGroupWhenAgentUserCheckFails(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "agent-check-fail-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, agentCheckFail: true})
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-agent' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-agent' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && grep -qE 'runuser|setpriv|su ' /tmp/calls.log` +
+		` && echo AGENT_CHECK_FAIL_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "AGENT_CHECK_FAIL_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+func TestInstallScriptFailsClosedWithoutRunAsAgentTools(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "no-runas-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, noRunAsAgent: true})
+	script := `rm -f /bin/su /bin/setpriv /usr/bin/su /usr/bin/setpriv /sbin/runuser /usr/sbin/runuser /bin/runuser /usr/bin/runuser 2>/dev/null` +
+		`; mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-agent' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-agent' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && echo NO_RUNAS_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "NO_RUNAS_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "need runuser, setpriv, or su") {
+		t.Fatalf("expected clear missing-tool message:\n%s", out)
+	}
+}
+
+func TestInstallScriptKeepsGroupWhenAgentFlaps(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "flap-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, flappingAgent: true})
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-agent' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-agent' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && echo FLAP_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "FLAP_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+func TestInstallScriptSystemdIdempotent(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "systemd-idempotent-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := command +
+		` && rm -f /tmp/calls.log /tmp/systemctl.log` +
+		` && ` + command +
+		` && ! grep -q 'gpasswd' /tmp/calls.log` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && test -f /etc/systemd/system/haetae-dockerproxy.service` +
+		` && echo IDEMPOTENT_SYSTEMD_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("idempotent systemd install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "IDEMPOTENT_SYSTEMD_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
 	}
 }
 
@@ -405,7 +655,7 @@ func TestInstallScriptRefusesPrefixWithSystemd(t *testing.T) {
 	p := startServer(t, "HAETAE_DIST_DIR="+dist)
 	command := setupAdminAndEnrollment(t, p, "prefix-refuse-host")
 
-	shimDir := writeSystemdShims(t)
+	shimDir := writeSystemdShims(t, shimOpts{})
 	script := `set +e; ` + command +
 		`; ec=$?; if [ -f /tmp/systemctl.log ]; then echo SYSTEMCTL_CALLED; fi` +
 		`; echo "$ec"; exit 0`
@@ -427,7 +677,21 @@ func TestInstallScriptRefusesPrefixWithSystemd(t *testing.T) {
 	}
 }
 
-func writeSystemdShims(t *testing.T) string {
+type shimOpts struct {
+	// agentInDocker makes id -nG haetae-agent report membership in docker
+	// (upgrade path that must call gpasswd -d after a successful proxy check).
+	agentInDocker bool
+	// agentCheckFail makes runuser/setpriv/su fail when running --check, while
+	// a direct (root) haetae-dockerproxy --check still succeeds.
+	agentCheckFail bool
+	// noRunAsAgent omits runuser/setpriv/su shims so tests can also remove the
+	// real binaries and assert the install fails closed.
+	noRunAsAgent bool
+	// flappingAgent makes systemctl show -p NRestarts increase on each call.
+	flappingAgent bool
+}
+
+func writeSystemdShims(t *testing.T, opts shimOpts) string {
 	t.Helper()
 	dir := t.TempDir()
 	writeShim := func(name, body string) {
@@ -437,11 +701,58 @@ func writeSystemdShims(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	writeShim("systemctl", "#!/bin/sh\nprintf '%s' \"$*\" >>/tmp/systemctl.log\nprintf '\\n' >>/tmp/systemctl.log\ncase \"$1\" in\nis-active) exit 0 ;;\n*) exit 0 ;;\nesac\n")
-	writeShim("useradd", "#!/bin/sh\nexit 0\n")
-	writeShim("usermod", "#!/bin/sh\nexit 0\n")
+	systemctlBody := "#!/bin/sh\nprintf '%s' \"$*\" >>/tmp/systemctl.log\nprintf '\\n' >>/tmp/systemctl.log\ncase \"$1\" in\nis-active) exit 0 ;;\nshow)\n"
+	if opts.flappingAgent {
+		systemctlBody += `n=0
+if [ -f /tmp/nrestarts ]; then n=$(cat /tmp/nrestarts); fi
+n=$((n+1))
+echo "$n" >/tmp/nrestarts
+echo "NRestarts=$n"
+exit 0
+`
+	} else {
+		systemctlBody += "echo NRestarts=0\nexit 0\n"
+	}
+	systemctlBody += ";;\n*) exit 0 ;;\nesac\n"
+	writeShim("systemctl", systemctlBody)
+	writeShim("useradd", "#!/bin/sh\nprintf 'useradd %s\\n' \"$*\" >>/tmp/calls.log\nexit 0\n")
+	writeShim("usermod", "#!/bin/sh\nprintf 'usermod %s\\n' \"$*\" >>/tmp/calls.log\nexit 0\n")
+	writeShim("gpasswd", "#!/bin/sh\nprintf 'gpasswd %s\\n' \"$*\" >>/tmp/calls.log\nexit 0\n")
 	writeShim("chown", "#!/bin/sh\nexit 0\n")
-	writeShim("getent", "#!/bin/sh\ncase \"$1 $2\" in\n\"passwd haetae-agent\") echo 'haetae-agent:x:999:999::/:/sbin/nologin'; exit 0 ;;\n\"group docker\") echo 'docker:x:998:'; exit 0 ;;\n*) exit 2 ;;\nesac\n")
+	// Settle sleep must not stall the suite; wait loops still call sleep.
+	writeShim("sleep", "#!/bin/sh\nexit 0\n")
+	writeShim("getent", "#!/bin/sh\ncase \"$1 $2\" in\n\"passwd haetae-agent\") echo 'haetae-agent:x:999:999::/:/sbin/nologin'; exit 0 ;;\n\"passwd haetae-dockerproxy\") echo 'haetae-dockerproxy:x:997:997::/:/sbin/nologin'; exit 0 ;;\n\"group docker\") echo 'docker:x:998:'; exit 0 ;;\n*) exit 2 ;;\nesac\n")
+	idBody := "#!/bin/sh\ncase \"$*\" in\n-u) echo 0; exit 0 ;;\n"
+	if opts.agentInDocker {
+		idBody += `"-nG haetae-agent") echo 'haetae-agent docker'; exit 0 ;;` + "\n"
+	} else {
+		idBody += `"-nG haetae-agent") echo 'haetae-agent'; exit 0 ;;` + "\n"
+	}
+	idBody += "*) echo 0; exit 0 ;;\nesac\n"
+	writeShim("id", idBody)
+
+	if !opts.noRunAsAgent {
+		// Privilege-drop shims: strip flags up to --, then exec (or fail --check).
+		runBody := func(name string) string {
+			body := "#!/bin/sh\nprintf '%s %s\\n' \"" + name + "\" \"$*\" >>/tmp/calls.log\n"
+			body += "while [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--\" ]; then shift; break; fi\n  shift\ndone\n"
+			if opts.agentCheckFail {
+				body += "for a in \"$@\"; do\n  if [ \"$a\" = \"--check\" ]; then exit 1; fi\ndone\n"
+			}
+			body += "[ $# -gt 0 ] || exit 0\nexec \"$@\"\n"
+			return body
+		}
+		writeShim("runuser", runBody("runuser"))
+		writeShim("setpriv", runBody("setpriv"))
+		// su path uses: su -s /bin/sh haetae-agent -c '"$0" "$@"' -- cmd args
+		suBody := "#!/bin/sh\nprintf 'su %s\\n' \"$*\" >>/tmp/calls.log\n"
+		suBody += "while [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--\" ]; then shift; break; fi\n  shift\ndone\n"
+		if opts.agentCheckFail {
+			suBody += "for a in \"$@\"; do\n  if [ \"$a\" = \"--check\" ]; then exit 1; fi\ndone\n"
+		}
+		suBody += "[ $# -gt 0 ] || exit 0\nexec \"$@\"\n"
+		writeShim("su", suBody)
+	}
 	return dir
 }
 

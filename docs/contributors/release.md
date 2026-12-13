@@ -14,8 +14,8 @@ make bench-release-rss    # agent RSS on the release binary, 3 minutes (needs Do
 the short commit are stamped with `-ldflags -X internal/version.Version/Commit`, so
 `<binary> --version` prints `<name> <version> (<commit>)`.
 All binaries are `CGO_ENABLED=0`, `-trimpath`, `-s -w`. `make release` reuses `make dist`
-for agent and inventory (the files the server serves at `/download/`, names unchanged, with
-their own `bin/dist/SHA256SUMS`) and builds the server with the web UI embedded.
+for agent, inventory and dockerproxy (the files the server serves at `/download/`, names
+unchanged, with their own `bin/dist/SHA256SUMS`) and builds the server with the web UI embedded.
 A `-dirty` suffix means the tracked files differ from HEAD; do not publish such a build.
 
 ## Cut a release candidate (H7)
@@ -99,9 +99,10 @@ GitHub Release (corruption, not signature identity).
 |---|---|
 | `haetae-agent-linux-{amd64,arm64}` | about 10 MB each |
 | `haetae-inventory-linux-{amd64,arm64}` | about 75-80 MB each (Syft library) |
+| `haetae-dockerproxy-linux-{amd64,arm64}` | Docker socket allowlisting proxy (ADR 0003) |
 | `haetae-server-linux-{amd64,arm64}` | about 72-77 MB each, web UI embedded |
-| `haetae-<version>-linux-{amd64,arm64}.tar.gz` | the three binaries (unsuffixed names), LICENSE, README.md; about 51-56 MB |
-| `SHA256SUMS` | `sha256sum` format for all eight files above |
+| `haetae-<version>-linux-{amd64,arm64}.tar.gz` | the four binaries (unsuffixed names), LICENSE, README.md |
+| `SHA256SUMS` | `sha256sum` format for all ten files above |
 | `VERSION` | the version string, used by `make test-release` |
 | `haetae-server-<version>.oci.tar` | multi-arch OCI image, only when `docker buildx` exists |
 
@@ -115,10 +116,10 @@ make test-release
 
 `make test-release` checks: checksums; every binary is a static ELF of the right machine (no
 PT_INTERP, no NEEDED); `--version` of the amd64 binaries equals the stamped version; tarball
-contents equal the standalone binaries; `bin/dist/SHA256SUMS` has the four names and line
+contents equal the standalone binaries; `bin/dist/SHA256SUMS` has the six download names and line
 format `internal/installer` and `agent-install.sh` verify, and matches the release copies; the
 image starts, runs as non-root (65532), contains the release server binary with the embedded
-web UI and the installer download directory.
+web UI and the installer download directory (agent, inventory, dockerproxy per arch).
 
 ## Image
 

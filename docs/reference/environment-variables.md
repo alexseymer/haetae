@@ -27,3 +27,5 @@ Per-organisation AI settings (enable, Autonomy level, daily token cap, and wheth
 ## On a host (the agent)
 
 `HAETAE_INVENTORY_MEM` is how much memory the scanning helper may use, 256 MiB by default, and accepts suffixes like `640M`. `HAETAE_INVENTORY_TIMEOUT` is how long one scan may run, ten minutes by default. Set both in a systemd override for `haetae-agent`. `HAETAE_SKIP_SYSTEMD=1` makes the host installer install and enroll but not create the service.
+
+With the default install, the agent talks to Docker through `haetae-dockerproxy`. The unit sets `HAETAE_AGENT_DOCKER_SOCKET` (agent client, default `/run/haetae/agent.sock`), `HAETAE_AGENT_INVENTORY_DOCKER_SOCKET` (inventory helper, default `/run/haetae/inventory.sock`), and `HAETAE_AGENT_DEPLOY_DOCKER_HOST` (deploy and ingress CLI, default `unix:///run/haetae/deploy.sock`). The proxy itself accepts `HAETAE_DOCKERPROXY_UPSTREAM`, `HAETAE_DOCKERPROXY_RUNTIME_DIR` and `HAETAE_DOCKERPROXY_GROUP` (see ADR 0003). Append `--legacy-docker-group` to the host install command to skip the proxy and keep the agent in the `docker` group.

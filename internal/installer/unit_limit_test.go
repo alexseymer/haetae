@@ -8,6 +8,52 @@ import (
 	"testing"
 )
 
+// Proxy unit ownership: Group=haetae-agent so RuntimeDirectory is traversable by
+// the agent; docker is only SupplementaryGroups (ADR 0003).
+func TestProxyUnitGroupIsAgentNotDocker(t *testing.T) {
+	src, err := os.ReadFile("agent-install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	start := strings.Index(text, "write_proxy_unit()")
+	if start < 0 {
+		t.Fatal("write_proxy_unit not found")
+	}
+	end := strings.Index(text[start:], "\nwait_agent_active()")
+	if end < 0 {
+		t.Fatal("end of write_proxy_unit not found")
+	}
+	unit := text[start : start+end]
+	want := []string{
+		"User=haetae-dockerproxy",
+		"Group=haetae-agent",
+		"SupplementaryGroups=docker",
+		"NoNewPrivileges=yes",
+		"ProtectSystem=strict",
+		"ProtectHome=yes",
+		"PrivateTmp=yes",
+		"RestrictAddressFamilies=AF_UNIX",
+		"CapabilityBoundingSet=",
+		"MemoryMax=64M",
+		"RuntimeDirectory=haetae",
+		"RuntimeDirectoryMode=0750",
+		"Restart=always",
+		"--group haetae-agent",
+	}
+	for _, line := range want {
+		if !strings.Contains(unit, line) {
+			t.Errorf("proxy unit missing %q", line)
+		}
+	}
+	if strings.Contains(unit, "Group=docker") {
+		t.Error("proxy unit must not use Group=docker (RuntimeDirectory would exclude the agent)")
+	}
+	if strings.Contains(unit, "SupplementaryGroups=haetae-agent") {
+		t.Error("proxy unit must not use SupplementaryGroups=haetae-agent (Group= is primary)")
+	}
+}
+
 // The agent's unit must allow the inventory helper's 256 MB cap plus the page
 // cache that reading image layers charges to the same cgroup. A 400 MB limit
 // let the kernel kill the agent whenever a large image was scanned.
@@ -16,13 +62,26 @@ func TestUnitMemoryMaxLeavesHeadroomForHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^MemoryMax=(\d+)([MG])$`).FindSubmatch(src)
-	if m == nil {
+	// The proxy unit also sets MemoryMax=64M; assert the agent's 1G limit.
+	matches := regexp.MustCompile(`(?m)^MemoryMax=(\d+)([MG])$`).FindAllSubmatch(src, -1)
+	if len(matches) == 0 {
 		t.Fatal("agent-install.sh has no MemoryMax=<n>M|G line")
 	}
-	n, _ := strconv.Atoi(string(m[1]))
-	if strings.EqualFold(string(m[2]), "G") {
-		n *= 1024
+	var n int
+	foundAgent := false
+	for _, m := range matches {
+		v, _ := strconv.Atoi(string(m[1]))
+		if strings.EqualFold(string(m[2]), "G") {
+			v *= 1024
+		}
+		if v >= 1024 {
+			n = v
+			foundAgent = true
+			break
+		}
+	}
+	if !foundAgent {
+		t.Fatal("agent-install.sh has no agent-sized MemoryMax (expected >= 1G)")
 	}
 	helperCapMB := defaultHelperCapMB(t)
 	const minHeadroomMB = 768
