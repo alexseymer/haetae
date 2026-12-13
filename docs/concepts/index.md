@@ -28,9 +28,9 @@ If you use the AI operator, you decide how much it may do on its own. There are 
 | Suggest | May propose restarting a crashed container. An administrator approves each proposal with a button. |
 | Act | May restart crashed containers by itself. |
 
-There is exactly one action in total: restarting a container. It is only allowed for a container that is stopped, restarting or unhealthy, at most three times per container per hour, and never for Haetae's own ingress container or the agent. A proposal expires after 24 hours. The operator can never delete anything, deploy, run commands or change settings. If the AI is off, the level in effect is Report.
+There is exactly one action in total: restarting a container. It is only allowed for a container that is stopped, restarting or unhealthy, at most three times per container per hour, and never for Haetae's own ingress container or the agent. The server refuses the default ingress name; a renamed ingress or the agent's own container are refused by the agent, which is the authoritative guard for those cases. A proposal expires after 24 hours. The operator can never delete anything, deploy, run commands or change settings. If the AI is off, the level in effect is Report.
 
-For example, at Suggest, when `shop-api` has crashed, the operator posts a proposal to restart it. You press **Approve** in chat, and only then does it happen. At Act it restarts immediately and posts a short fixed notice afterwards (host, container, time and a link to the action), with no log text and no AI wording, so you still hear about it when the AI is off or unreachable.
+For example, at Suggest, when `shop-api` has crashed, the operator posts a proposal to restart it. You press **Approve** in chat, and only then does it happen. At Act it restarts immediately and posts a short fixed notice afterwards (host, container, time and a link to operator settings), with no log text and no AI wording, so you still hear about it when the AI is off or unreachable.
 
 ## Evidence
 
