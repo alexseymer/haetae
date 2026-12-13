@@ -1,0 +1,123 @@
+name: Provider run
+
+# Manual recorded run of the operator against a real OpenAI-compatible endpoint
+# (OpenRouter). Never runs on push/PR. Requires repository secret OPENROUTER_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: OpenRouter model id (must support tool calls and structured JSON)
+        required: true
+        default: openai/gpt-4o-mini
+      max_requests:
+        description: Hard client-side cap on provider HTTP requests (max 50)
+        required: true
+        default: "20"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-run
+  cancel-in-progress: false
+
+jobs:
+  provider-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The key is a secret of this environment, not of the repository. Create the
+    # environment with required reviewers and "deployment branches: main only", so a
+    # branch with a modified harness can never reach the key (see
+    # docs/contributors/provider-run.md). Without the environment the run fails safely.
+    environment: provider-run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Pre-pull sample image
+        run: docker pull busybox:1.37
+
+      - name: Self-test harness against fake upstream
+        run: |
+          export GOFLAGS=-p=1
+          nice -n 10 go test -tags providerrun -count=1 -timeout 20m -v ./test/providerrun/ -run 'TestProviderRunSelfTest|TestProviderRunKeyNever|Negative'
+
+      - name: Live provider run
+        id: live
+        env:
+          # Key only on this step (never on checkout/setup/self-test).
+          HAETAE_PROVIDER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HAETAE_PROVIDER_BASE_URL: https://openrouter.ai/api/v1
+          HAETAE_PROVIDER_MODEL: ${{ inputs.model }}
+          HAETAE_PROVIDER_MAX_REQUESTS: ${{ inputs.max_requests }}
+          HAETAE_PROVIDER_MAX_TOKENS: "50000"
+          HAETAE_PROVIDER_RESULTS: ${{ github.workspace }}/provider-run-results.json
+        run: |
+          set -euo pipefail
+          if [ -z "$HAETAE_PROVIDER_KEY" ]; then
+            echo "OPENROUTER_API_KEY secret is not set" >&2
+            exit 1
+          fi
+          # Clamp to the harness hard cap (rejects values above 50).
+          MR="${HAETAE_PROVIDER_MAX_REQUESTS}"
+          if ! [[ "$MR" =~ ^[0-9]+$ ]]; then
+            echo "max_requests must be a positive integer" >&2
+            exit 1
+          fi
+          if [ "$MR" -gt 50 ]; then
+            echo "clamping max_requests from $MR to 50" >&2
+            MR=50
+          fi
+          if [ "$MR" -lt 1 ]; then
+            echo "max_requests must be >= 1" >&2
+            exit 1
+          fi
+          export HAETAE_PROVIDER_MAX_REQUESTS="$MR"
+          export GOFLAGS=-p=1
+          nice -n 10 go test -tags providerrun -count=1 -timeout 40m -v ./test/providerrun/ -run TestProviderRunLive 2>&1 | tee provider-run.log
+
+      - name: Scan the files for the API key
+        id: scan
+        if: always() && steps.live.outcome != 'skipped'
+        env:
+          HAETAE_PROVIDER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          # The files are uploaded only when this scan is clean; a hit deletes them.
+          if [ -z "${HAETAE_PROVIDER_KEY:-}" ]; then
+            echo "OPENROUTER_API_KEY secret is not set" >&2
+            rm -f provider-run.log provider-run-results.json
+            exit 1
+          fi
+          if [ ! -f provider-run-results.json ]; then
+            echo "results file missing; treating as FAILURE" >&2
+            rm -f provider-run.log
+            exit 1
+          fi
+          KEY_B64="$(printf '%s' "$HAETAE_PROVIDER_KEY" | base64 -w0 2>/dev/null || printf '%s' "$HAETAE_PROVIDER_KEY" | base64)"
+          if grep -F -q -- "$HAETAE_PROVIDER_KEY" provider-run.log provider-run-results.json 2>/dev/null; then
+            echo "API key found in the run files; deleting them" >&2
+            rm -f provider-run.log provider-run-results.json
+            exit 1
+          fi
+          if grep -F -q -- "$KEY_B64" provider-run.log provider-run-results.json 2>/dev/null; then
+            echo "API key (base64) found in the run files; deleting them" >&2
+            rm -f provider-run.log provider-run-results.json
+            exit 1
+          fi
+          echo "key scan clean"
+
+      - name: Upload results
+        if: always() && steps.scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provider-run-results
+          path: |
+            provider-run-results.json
+            provider-run.log
+          if-no-files-found: ignore
+          retention-days: 30
