@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/alexseymer/haetae/internal/operator"
 	"github.com/alexseymer/haetae/internal/store"
@@ -329,13 +330,13 @@ func (s *Service) NotifyAutoAction(ctx context.Context, n operator.AutoActionNot
 // formatAutoActionBody builds the Act-level notice. Fields are taken only from
 // the notice (host, container, action, time, link); never from logs or the model.
 func formatAutoActionBody(publicURL string, n operator.AutoActionNotice) string {
-	host := LimitRunes(stripControls(n.HostName), maxFieldRunes)
+	host := LimitRunes(sanitizeAutoActionField(n.HostName), maxFieldRunes)
 	if host == "" {
 		host = "host"
 	}
-	container := LimitRunes(stripControls(strings.TrimPrefix(n.ContainerName, "/")), maxFieldRunes)
+	container := LimitRunes(sanitizeAutoActionField(strings.TrimPrefix(n.ContainerName, "/")), maxFieldRunes)
 	if container == "" {
-		id := LimitRunes(stripControls(n.ContainerID), maxFieldRunes)
+		id := LimitRunes(sanitizeAutoActionField(n.ContainerID), maxFieldRunes)
 		if r := []rune(id); len(r) > 12 {
 			id = string(r[:12])
 		}
@@ -349,9 +350,28 @@ func formatAutoActionBody(publicURL string, n operator.AutoActionNotice) string 
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	link := strings.TrimRight(publicURL, "/") + "/settings?tab=operator&action=" + n.ActionID.String()
+	link := strings.TrimRight(publicURL, "/") + "/settings?tab=operator"
 	return fmt.Sprintf("Haetae restarted %s on %s at %s (%s).\n%s",
 		container, host, at.Format(time.RFC3339), kind, link)
+}
+
+// sanitizeAutoActionField strips controls, Unicode format / separator
+// characters, and angle brackets from host and container names on the
+// Act-level notice path only. Dropping '<' and '>' breaks HTML tags and
+// Slack-style mentions before channel escaping runs (plain channels do not
+// otherwise escape markup).
+func sanitizeAutoActionField(s string) string {
+	s = stripControls(s)
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.Is(unicode.Cf, r), unicode.Is(unicode.Zl, r), unicode.Is(unicode.Zp, r):
+			return -1
+		case r == '<' || r == '>':
+			return -1
+		default:
+			return r
+		}
+	}, s)
 }
 
 // postApprovals posts an approve/decline message for every proposal awaiting

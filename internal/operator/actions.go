@@ -173,8 +173,11 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 }
 
 // protectedRestartDetail returns a refuse reason when the container is one the
-// operator must never restart. The agent's own container is not identifiable
-// from inventory (no label); only the default ingress name is checked here.
+// operator must never restart. Only the DEFAULT ingress name
+// (ingress.DefaultContainerName / haetae-caddy) is known to the server. A
+// renamed ingress (HAETAE_AGENT_CADDY_NAME), a link alias in Names[0], and the
+// agent's own container are protected only by the agent-side restartGuard;
+// that guard is authoritative for those cases.
 func protectedRestartDetail(ct store.Container) string {
 	name := strings.TrimPrefix(ct.Name, "/")
 	if name == ingress.DefaultContainerName {
