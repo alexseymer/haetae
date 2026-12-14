@@ -341,7 +341,10 @@ func probeDockerSocket(sock string) error {
 	if err != nil || fi.Mode()&os.ModeSocket == 0 {
 		return errors.New("docker socket unavailable")
 	}
-	conn, err := net.DialTimeout("unix", sock, dockerSocketProbeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), dockerSocketProbeTimeout)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", sock)
 	if err != nil {
 		return err
 	}
