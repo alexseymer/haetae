@@ -764,6 +764,12 @@ func TestProxyRSSUnderLoad(t *testing.T) {
 	sock := filepath.Join(runtimeDir, "agent.sock")
 	c := clientFor(sock)
 
+	// One warm-up request so the connection, goroutines and pools exist before we
+	// measure; what we look for is growth PER REQUEST (a leak), not set-up cost.
+	if resp, err := c.Get("http://docker/version"); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
 	runtime.GC()
 	beforeRSS, err := readVmRSS()
 	if err != nil {
@@ -771,6 +777,7 @@ func TestProxyRSSUnderLoad(t *testing.T) {
 	}
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
+	goroutinesBefore := runtime.NumGoroutine()
 
 	for i := 0; i < 2000; i++ {
 		resp, err := c.Get("http://docker/version")
@@ -797,9 +804,19 @@ func TestProxyRSSUnderLoad(t *testing.T) {
 	if afterRSS > beforeRSS {
 		rssDelta = afterRSS - beforeRSS
 	}
-	t.Logf("test process (not the binary): HeapAlloc delta=%d VmRSS delta=%d (2000 requests)", heapDelta, rssDelta)
-	if rssDelta > 8<<20 {
-		t.Fatalf("VmRSS grew by %d bytes over 2000 requests; want < 8 MiB (test process)", rssDelta)
+	goroutinesAfter := runtime.NumGoroutine()
+	// The VmRSS delta is logged only. It covers the whole test process (client, fake
+	// upstream, Go runtime arenas and thread stacks) and varies a lot between
+	// machines, so it says nothing about the proxy. The proxy's own resident memory
+	// is asserted on the real binary in TestProxyBinaryCheckAndRSS. What this test
+	// can show is a leak: heap or goroutines that grow with the number of requests.
+	t.Logf("test process (not the binary): HeapAlloc delta=%d VmRSS delta=%d goroutines %d -> %d (2000 requests)",
+		heapDelta, rssDelta, goroutinesBefore, goroutinesAfter)
+	if heapDelta > 4<<20 {
+		t.Fatalf("heap grew by %d bytes over 2000 requests; want < 4 MiB (a per-request leak)", heapDelta)
+	}
+	if goroutinesAfter > goroutinesBefore+16 {
+		t.Fatalf("goroutines grew from %d to %d over 2000 requests (a per-request leak)", goroutinesBefore, goroutinesAfter)
 	}
 }
 
