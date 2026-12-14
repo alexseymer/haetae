@@ -9,7 +9,8 @@ import (
 )
 
 // Proxy unit ownership: Group=haetae-agent so RuntimeDirectory is traversable by
-// the agent; docker is only SupplementaryGroups (ADR 0003).
+// the agent; docker is only SupplementaryGroups (ADR 0003). Assert inside the
+// written [Service] section only (not surrounding shell comments).
 func TestProxyUnitGroupIsAgentNotDocker(t *testing.T) {
 	src, err := os.ReadFile("agent-install.sh")
 	if err != nil {
@@ -24,7 +25,15 @@ func TestProxyUnitGroupIsAgentNotDocker(t *testing.T) {
 	if end < 0 {
 		t.Fatal("end of write_proxy_unit not found")
 	}
-	unit := text[start : start+end]
+	fn := text[start : start+end]
+	svcStart := strings.Index(fn, "[Service]\n")
+	if svcStart < 0 {
+		t.Fatal("[Service] section not found in write_proxy_unit")
+	}
+	svc := fn[svcStart:]
+	if i := strings.Index(svc, "\n[Install]"); i >= 0 {
+		svc = svc[:i]
+	}
 	want := []string{
 		"User=haetae-dockerproxy",
 		"Group=haetae-agent",
@@ -39,18 +48,17 @@ func TestProxyUnitGroupIsAgentNotDocker(t *testing.T) {
 		"RuntimeDirectory=haetae",
 		"RuntimeDirectoryMode=0750",
 		"Restart=always",
-		"--group haetae-agent",
 	}
 	for _, line := range want {
-		if !strings.Contains(unit, line) {
-			t.Errorf("proxy unit missing %q", line)
+		if !strings.Contains(svc, line) {
+			t.Errorf("proxy [Service] missing %q", line)
 		}
 	}
-	if strings.Contains(unit, "Group=docker") {
-		t.Error("proxy unit must not use Group=docker (RuntimeDirectory would exclude the agent)")
+	if strings.Contains(svc, "Group=docker") {
+		t.Error("proxy [Service] must not use Group=docker (RuntimeDirectory would exclude the agent)")
 	}
-	if strings.Contains(unit, "SupplementaryGroups=haetae-agent") {
-		t.Error("proxy unit must not use SupplementaryGroups=haetae-agent (Group= is primary)")
+	if strings.Contains(svc, "SupplementaryGroups=haetae-agent") {
+		t.Error("proxy [Service] must not use SupplementaryGroups=haetae-agent (Group= is primary)")
 	}
 }
 

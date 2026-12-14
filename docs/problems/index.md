@@ -14,6 +14,10 @@ Then check the network. The host must reach your Haetae server's gateway outboun
 
 The agent log says what is going on. A line `connected` means the session is up. `session ended, reconnecting` shows why it dropped and that it will try again, waiting between one and thirty seconds. "host revoked" means someone removed the host. Finally, the agent needs Docker through the socket proxy: `systemctl status haetae-dockerproxy` and `haetae-dockerproxy --check` as the `haetae-agent` user (`runuser -u haetae-agent -- haetae-dockerproxy --check`) should succeed. A check run as root can pass while the agent still cannot open `/run/haetae/`. On a `--legacy-docker-group` install, the agent user must be in the `docker` group instead, and the service must be restarted after you add it.
 
+## The agent shows no containers after an upgrade
+
+Since 0.9.0 the agent reaches Docker through the `haetae-dockerproxy` service, not through the `docker` group. If a host shows no containers, or deploys and scans fail with "docker socket unavailable", check in this order: `systemctl status haetae-dockerproxy` (it must be active), `ls -l /run/haetae/` (three sockets, group `haetae-agent`, directory mode 0750), and `runuser -u haetae-agent -- haetae-dockerproxy --check` (this must succeed as the agent user; a check as root alone proves nothing). The agent never falls back to `/var/run/docker.sock` by itself, so a failing proxy is visible as an error and not hidden. To go back, run the installer again with `--legacy-docker-group`; see [Enroll a host](../getting-started/enroll-a-host#going-back-to-the-old-setup).
+
 ## A deploy fails
 
 Open the project and select the deploy. The result panel shows the raw error and the log viewer shows the build log. The status tells you where it went wrong. **Failed** means fetching or building failed and the running version was not touched. **Rolled back** means the new version did not start and the old one was restored. **Rollback failed** means even that did not work and you need to look at the host.
