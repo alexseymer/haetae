@@ -2,57 +2,59 @@ package ingress
 
 import (
 	"context"
-	"errors"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// TestDockerHostHelperProcess is the child used by DockerHost ExecRunner tests.
-func TestDockerHostHelperProcess(t *testing.T) {
-	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
-		return
+func writeEnvScript(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "env.sh")
+	body := "#!/bin/sh\nprintf 'DOCKER_HOST=%s\\n' \"$DOCKER_HOST\"\nprintf 'DOCKER_CONTEXT=%s\\n' \"$DOCKER_CONTEXT\"\nprintf 'DOCKER_CONFIG=%s\\n' \"$DOCKER_CONFIG\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	os.Stdout.WriteString("DOCKER_HOST=" + os.Getenv("DOCKER_HOST") + "\n")
-	os.Exit(0)
+	return path
 }
 
 func TestExecRunnerDockerHostConfigured(t *testing.T) {
-	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
 	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "x")
+	t.Setenv("DOCKER_CONFIG", "/tmp/not-the-docker-config")
 	r := ExecRunner{DockerHost: "unix:///run/haetae/deploy.sock"}
 	var stdout strings.Builder
-	err := r.Run(context.Background(), os.Args[0], []string{"-test.run=^TestDockerHostHelperProcess$", "--"}, func(line string) {
+	err := r.Run(context.Background(), writeEnvScript(t), nil, func(line string) {
 		stdout.WriteString(line)
 		stdout.WriteByte('\n')
 	})
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			t.Fatalf("exit=%d out=%q err=%v", ee.ExitCode(), stdout.String(), err)
-		}
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "DOCKER_HOST=unix:///run/haetae/deploy.sock") {
-		t.Fatalf("stdout = %q", stdout.String())
+	got := stdout.String()
+	if !strings.Contains(got, "DOCKER_HOST=unix:///run/haetae/deploy.sock\n") {
+		t.Fatalf("stdout = %q", got)
+	}
+	if strings.Contains(got, "unix:///var/run/docker.sock") || strings.Contains(got, "DOCKER_CONTEXT=x") || strings.Contains(got, "DOCKER_CONFIG=/tmp/not-the-docker-config") {
+		t.Fatalf("child inherited docker env: %q", got)
 	}
 }
 
 func TestExecRunnerDockerHostUnset(t *testing.T) {
-	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
 	_ = os.Unsetenv("DOCKER_HOST")
 	r := ExecRunner{}
 	var stdout strings.Builder
-	err := r.Run(context.Background(), os.Args[0], []string{"-test.run=^TestDockerHostHelperProcess$", "--"}, func(line string) {
+	err := r.Run(context.Background(), writeEnvScript(t), nil, func(line string) {
 		stdout.WriteString(line)
 		stdout.WriteByte('\n')
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := strings.TrimSpace(stdout.String())
-	if line != "DOCKER_HOST=" {
+	if !strings.Contains(stdout.String(), "DOCKER_HOST=\n") {
+		t.Fatalf("stdout = %q, want empty DOCKER_HOST when not configured", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "DOCKER_HOST=unix://") {
 		t.Fatalf("stdout = %q, want empty DOCKER_HOST when not configured", stdout.String())
 	}
 }

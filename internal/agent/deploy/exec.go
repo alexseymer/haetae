@@ -36,7 +36,8 @@ type Runner interface {
 // Cmd.Env. StateDir is required so HOME can be <StateDir>/home.
 // DockerHost, when set (unix:///absolute/path), is exported as DOCKER_HOST;
 // when empty, DOCKER_HOST is passed through from the agent environment only
-// if already present (legacy behaviour).
+// if already present (legacy behaviour). DOCKER_CONTEXT and DOCKER_CONFIG
+// are never copied.
 type ExecRunner struct {
 	StateDir   string
 	DockerHost string
@@ -108,23 +109,30 @@ func (r ExecRunner) minimalEnv(extra []string) ([]string, error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("deploy: mkdir home: %w", err)
 	}
+	return DockerCLIEnv(home, r.DockerHost, extra), nil
+}
+
+// DockerCLIEnv is the fixed environment for a docker / docker compose child.
+// home is HOME. When dockerHost is non-empty it is the only DOCKER_HOST;
+// otherwise a non-empty DOCKER_HOST from this process is kept. PATH, LANG
+// and a non-empty XDG_RUNTIME_DIR are included. DOCKER_CONTEXT and
+// DOCKER_CONFIG are omitted so they cannot select another daemon. extra is
+// appended last. Ingress uses this same helper.
+func DockerCLIEnv(home, dockerHost string, extra []string) []string {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + home,
 		"LANG=C.UTF-8",
 	}
-	if r.DockerHost != "" {
-		env = append(env, "DOCKER_HOST="+r.DockerHost)
+	if dockerHost != "" {
+		env = append(env, "DOCKER_HOST="+dockerHost)
 	} else if v, ok := os.LookupEnv("DOCKER_HOST"); ok && v != "" {
 		env = append(env, "DOCKER_HOST="+v)
 	}
-	for _, k := range []string{"DOCKER_CONFIG", "XDG_RUNTIME_DIR"} {
-		if v, ok := os.LookupEnv(k); ok && v != "" {
-			env = append(env, k+"="+v)
-		}
+	if v, ok := os.LookupEnv("XDG_RUNTIME_DIR"); ok && v != "" {
+		env = append(env, "XDG_RUNTIME_DIR="+v)
 	}
-	env = append(env, extra...)
-	return env, nil
+	return append(env, extra...)
 }
 
 func scanLines(r io.Reader, emit func(string)) {

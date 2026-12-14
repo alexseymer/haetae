@@ -4,7 +4,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,18 +26,31 @@ type runArgs struct {
 	DockerSocket          string
 	InventoryDockerSocket string
 	DeployDockerHost      string // empty = unset; else unix:///absolute/path
-	ProcRoot              string
-	DiskPath              string
-	Interval              time.Duration
-	HTTPPort              int
-	HTTPSPort             int
-	MaxAutonomy           string
+	// InventoryExplicit is true when the inventory socket came from the flag
+	// or the environment. False means it followed the agent socket.
+	InventoryExplicit bool
+	// DeployExplicit is true when the deploy host came from the flag or the
+	// environment. False means deploy and ingress inherit DOCKER_HOST.
+	DeployExplicit bool
+	ProcRoot       string
+	DiskPath       string
+	Interval       time.Duration
+	HTTPPort       int
+	HTTPSPort      int
+	MaxAutonomy    string
 }
 
+// socketPathPattern is the allowlist for a Docker socket path: absolute,
+// and only letters, digits, and . _ / -. Combined with filepath.Clean so
+// "..", "//" and similar cannot pass.
+var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+
 // parseRunArgs parses run flags. Flags win over the environment; the
-// environment wins over defaults. Socket paths must be absolute and clean;
-// DeployDockerHost, when set, must be unix:///absolute/path.
-func parseRunArgs(args []string, getenv func(string) string) (runArgs, error) {
+// environment wins over defaults. A variable or flag that is set but empty
+// is an error (it does not select the default). Socket paths must match
+// socketPathPattern and be clean; DeployDockerHost, when set, must be
+// unix:// plus such a path.
+func parseRunArgs(args []string, lookup func(string) (string, bool)) (runArgs, error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", defaultStateDir, "where the agent keeps its identity")
 	dockerSocket := fs.String("docker-socket", "", "Docker Engine API socket for the agent client (env "+envAgentDockerSocket+"; default "+defaultDockerSocket+")")
@@ -54,16 +69,18 @@ func parseRunArgs(args []string, getenv func(string) string) (runArgs, error) {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	sock, err := resolveSocketPath("docker-socket", *dockerSocket, set["docker-socket"], getenv(envAgentDockerSocket), defaultDockerSocket)
+	agentEnv, agentEnvSet := lookup(envAgentDockerSocket)
+	sock, _, err := resolveSocketPath("docker-socket", envAgentDockerSocket, *dockerSocket, set["docker-socket"], agentEnv, agentEnvSet, defaultDockerSocket)
 	if err != nil {
 		return runArgs{}, err
 	}
-	invDefault := sock
-	inv, err := resolveSocketPath("inventory-docker-socket", *inventorySocket, set["inventory-docker-socket"], getenv(envInventoryDockerSocket), invDefault)
+	invEnv, invEnvSet := lookup(envInventoryDockerSocket)
+	inv, invExplicit, err := resolveSocketPath("inventory-docker-socket", envInventoryDockerSocket, *inventorySocket, set["inventory-docker-socket"], invEnv, invEnvSet, sock)
 	if err != nil {
 		return runArgs{}, err
 	}
-	host, err := resolveDeployDockerHost(*deployHost, set["deploy-docker-host"], getenv(envDeployDockerHost))
+	depEnv, depEnvSet := lookup(envDeployDockerHost)
+	host, depExplicit, err := resolveDeployDockerHost(*deployHost, set["deploy-docker-host"], depEnv, depEnvSet)
 	if err != nil {
 		return runArgs{}, err
 	}
@@ -73,6 +90,8 @@ func parseRunArgs(args []string, getenv func(string) string) (runArgs, error) {
 		DockerSocket:          sock,
 		InventoryDockerSocket: inv,
 		DeployDockerHost:      host,
+		InventoryExplicit:     invExplicit,
+		DeployExplicit:        depExplicit,
 		ProcRoot:              *procRoot,
 		DiskPath:              *diskPath,
 		Interval:              *interval,
@@ -82,53 +101,64 @@ func parseRunArgs(args []string, getenv func(string) string) (runArgs, error) {
 	}, nil
 }
 
-func resolveSocketPath(flagName, flagVal string, flagSet bool, envVal, defaultVal string) (string, error) {
+func resolveSocketPath(flagName, envName, flagVal string, flagSet bool, envVal string, envSet bool, defaultVal string) (string, bool, error) {
 	var path string
+	explicit := true
 	switch {
 	case flagSet:
+		if flagVal == "" {
+			return "", false, fmt.Errorf("%s: docker socket path is empty", flagName)
+		}
 		path = flagVal
-	case envVal != "":
+	case envSet:
+		if envVal == "" {
+			return "", false, fmt.Errorf("%s is set but empty", envName)
+		}
 		path = envVal
 	default:
 		path = defaultVal
+		explicit = false
 	}
 	if err := validateSocketPath(path); err != nil {
-		return "", fmt.Errorf("%s: %w", flagName, err)
+		return "", false, fmt.Errorf("%s: %w", flagName, err)
 	}
-	return path, nil
+	return path, explicit, nil
 }
 
-func resolveDeployDockerHost(flagVal string, flagSet bool, envVal string) (string, error) {
+func resolveDeployDockerHost(flagVal string, flagSet bool, envVal string, envSet bool) (string, bool, error) {
 	var host string
 	switch {
 	case flagSet:
+		if flagVal == "" {
+			return "", false, errors.New("--deploy-docker-host is set but empty")
+		}
 		host = flagVal
-	case envVal != "":
+	case envSet:
+		if envVal == "" {
+			return "", false, fmt.Errorf("%s is set but empty", envDeployDockerHost)
+		}
 		host = envVal
 	default:
-		return "", nil
-	}
-	if host == "" {
-		return "", nil
+		return "", false, nil
 	}
 	if err := validateDockerHost(host); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return host, nil
+	return host, true, nil
 }
 
 func validateSocketPath(path string) error {
 	if path == "" {
 		return errors.New("docker socket path is empty")
 	}
-	if strings.ContainsAny(path, " \t\n\r;&|$`") {
-		return fmt.Errorf("invalid docker socket path %q", path)
-	}
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("docker socket path must be absolute, got %q", path)
 	}
 	if filepath.Clean(path) != path {
 		return fmt.Errorf("docker socket path must be clean, got %q", path)
+	}
+	if !socketPathPattern.MatchString(path) {
+		return fmt.Errorf("invalid docker socket path %q", path)
 	}
 	return nil
 }
@@ -139,14 +169,31 @@ func validateDockerHost(host string) error {
 		return fmt.Errorf("deploy docker host must be unix:///absolute/path, got %q", host)
 	}
 	path := strings.TrimPrefix(host, prefix)
-	if path == "" || !filepath.IsAbs(path) {
-		return fmt.Errorf("deploy docker host must be unix:///absolute/path, got %q", host)
-	}
-	if filepath.Clean(path) != path {
-		return fmt.Errorf("deploy docker host path must be clean, got %q", host)
-	}
-	if strings.ContainsAny(path, " \t\n\r;&|$`") {
-		return fmt.Errorf("invalid deploy docker host %q", host)
+	if err := validateSocketPath(path); err != nil {
+		return fmt.Errorf("deploy docker host must be unix:///absolute/path: %w", err)
 	}
 	return nil
+}
+
+// warnUnsetProxySockets logs one warning when the agent socket is a proxy
+// path (anything other than the default socket) and the inventory socket
+// and/or the deploy host were left unset. It does not change those defaults:
+// inventory then follows the agent socket, and deploy and ingress inherit
+// DOCKER_HOST. The line names the missing settings and contains no values.
+func warnUnsetProxySockets(log *slog.Logger, ra runArgs) {
+	if log == nil || ra.DockerSocket == defaultDockerSocket {
+		return
+	}
+	var missing []string
+	if !ra.InventoryExplicit {
+		missing = append(missing, envInventoryDockerSocket)
+	}
+	if !ra.DeployExplicit {
+		missing = append(missing, envDeployDockerHost)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	log.Warn("agent docker socket is not the default; unset companion settings follow that socket or inherit DOCKER_HOST",
+		"missing", strings.Join(missing, ","))
 }

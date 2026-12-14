@@ -131,7 +131,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := dropAmbientCaps(); err != nil {
 		return fmt.Errorf("drop ambient capabilities: %w", err)
 	}
-	ra, err := parseRunArgs(args, os.Getenv)
+	ra, err := parseRunArgs(args, os.LookupEnv)
 	if err != nil {
 		return err
 	}
@@ -154,6 +154,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		"inventory", ra.InventoryDockerSocket,
 		"deploy_docker_host", deployHostLog,
 	)
+	warnUnsetProxySockets(log, ra)
 
 	allowLocalGit := os.Getenv("HAETAE_AGENT_ALLOW_LOCAL_GIT") == "1"
 	tlsInternal := os.Getenv("HAETAE_AGENT_CADDY_TLS") == "internal"
