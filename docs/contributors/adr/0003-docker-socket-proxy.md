@@ -34,6 +34,12 @@ Add a small proxy process, `haetae-dockerproxy` (one static Go binary in this mo
 - Installer: a new install creates the two users, installs both binaries and units, and does **not** add `haetae-agent` to the `docker` group. An upgrade is idempotent and safe: install the proxy, start it, verify `GET /version` on each socket, switch the agent's configuration, restart the agent, verify it reports in, and only then remove `haetae-agent` from the `docker` group. If any step fails the old configuration stays, and the installer says so. `--legacy-docker-group` keeps the old behaviour.
 - Release: the release builds and signs `haetae-dockerproxy-linux-amd64` and `-arm64` like the other binaries, lists them in `SHA256SUMS`, and the server serves them under `/download/` for the agent installer.
 
+## Verified against a real daemon
+
+The profiles were exercised against Docker 26.1.5 with a recording proxy and by running the real clients through the proxy sockets: `docker compose up -d`, a recreate after a change (which uses `rename`), `docker compose down`, the classic `docker build`, and a **BuildKit build** (`DOCKER_BUILDKIT=1`, buildx 0.13.1 with the default `docker` driver) with a local base image. The BuildKit build passed through `deploy.sock` with no refused call, so the `/session` and `/grpc` upgrades work. Refusals were checked with harmless requests only (never prune or delete against a real daemon): `compose down -v` is refused at the container removal with `v=1` and the volume survives, `Upgrade` on the agent and inventory sockets is refused, `%3F` smuggling is refused, container creation with `AutoRemove` is refused.
+
+Not verified: builds that pull their base image from a registry, `buildx` with other drivers (`docker-container`, remote), BuildKit features that need extra entitlements (`RUN --mount=type=ssh`, `--allow security.insecure`), and Docker versions other than 26.1.
+
 ## What this buys, and what it does not
 
 It buys:
