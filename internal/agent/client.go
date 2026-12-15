@@ -213,6 +213,11 @@ func session(ctx context.Context, client agentv1connect.AgentGatewayServiceClien
 	if opts.DockerVersion != nil {
 		info.DockerVersion = opts.DockerVersion(ctx)
 	}
+	mode := ModeDeploy
+	if opts.Policy != nil {
+		mode = opts.Policy.Mode()
+	}
+	info.Mode = string(mode)
 	if err := send(&agentv1.ConnectRequest{Msg: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{Host: info}}}); err != nil {
 		return fmt.Errorf("send hello: %w", err)
 	}

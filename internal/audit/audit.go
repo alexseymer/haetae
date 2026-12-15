@@ -51,6 +51,7 @@ const (
 	ActionChatLinkConfirm = "chat_link_confirm"
 	ActionChatUnlink      = "chat_unlink"
 	ActionHostRevoke      = "host_revoke"
+	ActionHostModeChange  = "host_mode_change"
 	ActionEnrollmentToken = "enrollment_token"
 
 	redactionFailed = "[redaction failed]"

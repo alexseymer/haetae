@@ -44,6 +44,7 @@ message HostInfo {
   string arch = 4;           // GOARCH
   string docker_version = 5; // empty if Docker is unreachable
   string agent_version = 6;
+  string mode = 7;           // observe, restart, deploy; empty from agents before 0.10
 }
 
 message ConnectRequest {

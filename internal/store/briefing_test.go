@@ -62,7 +62,7 @@ func TestBriefingFactsCountsAndItems(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
 	org, h := seedBriefingOrg(t, s, "facts-a")
-	if err := s.MarkConnected(ctx, h.ID, store.HostInfo{}, time.Now()); err != nil {
+	if _, err := s.MarkConnected(ctx, h.ID, store.HostInfo{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ReplaceContainers(ctx, org.ID, h.ID, []store.Container{

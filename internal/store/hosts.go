@@ -42,6 +42,9 @@ type HostInfo struct {
 	Arch          string
 	DockerVersion string
 	AgentVersion  string
+	// Mode is the host mode the agent reported (observe, restart or deploy).
+	// Empty when the agent did not report one.
+	Mode string
 }
 
 // Host is an enrolled agent host.
@@ -284,7 +287,7 @@ func (s *Store) RevokeHost(ctx context.Context, orgID, id uuid.UUID) (Host, erro
 	h, err := scanHost(tx.QueryRow(ctx, `
 		UPDATE hosts SET revoked_at = now(), connected = false
 		WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL
-		RETURNING id, org_id, name, hostname, os, kernel, arch, docker_version, agent_version,
+		RETURNING id, org_id, name, hostname, os, kernel, arch, docker_version, agent_version, COALESCE(agent_mode, ''),
 			cert_serial, cert_expires_at, prev_cert_serial, prev_cert_valid_until,
 			enrolled_at, last_seen_at, connected, revoked_at`, orgID, id))
 	if err != nil {
@@ -333,10 +336,14 @@ func (s *Store) ListHosts(ctx context.Context, orgID uuid.UUID) ([]Host, error) 
 	return out, nil
 }
 
-// MarkConnected sets connected=true, last_seen_at=at, and updates host info fields.
-func (s *Store) MarkConnected(ctx context.Context, id uuid.UUID, info HostInfo, at time.Time) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE hosts SET
+// MarkConnected sets connected=true, last_seen_at=at, and updates host info
+// fields. It returns the host mode stored before this call ("" when none was
+// stored), so the caller can tell whether the mode changed.
+func (s *Store) MarkConnected(ctx context.Context, id uuid.UUID, info HostInfo, at time.Time) (string, error) {
+	var prev *string
+	err := s.pool.QueryRow(ctx, `
+		WITH prev AS (SELECT agent_mode FROM hosts WHERE id = $1)
+		UPDATE hosts h SET
 			connected = true,
 			last_seen_at = $2,
 			hostname = $3,
@@ -344,18 +351,33 @@ func (s *Store) MarkConnected(ctx context.Context, id uuid.UUID, info HostInfo, 
 			kernel = $5,
 			arch = $6,
 			docker_version = $7,
-			agent_version = $8
-		WHERE id = $1 AND revoked_at IS NULL`,
+			agent_version = $8,
+			agent_mode = $9
+		FROM prev
+		WHERE h.id = $1 AND h.revoked_at IS NULL
+		RETURNING prev.agent_mode`,
 		id, at,
 		info.Hostname, info.OS, info.Kernel, info.Arch, info.DockerVersion, info.AgentVersion,
-	)
+		nullIfEmpty(info.Mode),
+	).Scan(&prev)
 	if err != nil {
-		return fmt.Errorf("store: MarkConnected: %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("store: MarkConnected: %w", ErrNotFound)
+		}
+		return "", fmt.Errorf("store: MarkConnected: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("store: MarkConnected: %w", ErrNotFound)
+	if prev == nil {
+		return "", nil
 	}
-	return nil
+	return *prev, nil
+}
+
+// nullIfEmpty maps the empty string to SQL NULL.
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // MarkSeen updates last_seen_at for the host.
@@ -392,7 +414,7 @@ func (s *Store) ResetConnections(ctx context.Context) error {
 }
 
 const hostSelect = `
-	SELECT id, org_id, name, hostname, os, kernel, arch, docker_version, agent_version,
+	SELECT id, org_id, name, hostname, os, kernel, arch, docker_version, agent_version, COALESCE(agent_mode, ''),
 		cert_serial, cert_expires_at, prev_cert_serial, prev_cert_valid_until,
 			enrolled_at, last_seen_at, connected, revoked_at
 	FROM hosts`
@@ -405,7 +427,7 @@ func scanHost(row scannable) (Host, error) {
 	var h Host
 	err := row.Scan(
 		&h.ID, &h.OrgID, &h.Name,
-		&h.Info.Hostname, &h.Info.OS, &h.Info.Kernel, &h.Info.Arch, &h.Info.DockerVersion, &h.Info.AgentVersion,
+		&h.Info.Hostname, &h.Info.OS, &h.Info.Kernel, &h.Info.Arch, &h.Info.DockerVersion, &h.Info.AgentVersion, &h.Info.Mode,
 		&h.CertSerial, &h.CertExpiresAt, &h.PrevCertSerial, &h.PrevCertValidUntil, &h.EnrolledAt, &h.LastSeenAt, &h.Connected, &h.RevokedAt,
 	)
 	return h, err

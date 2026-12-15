@@ -280,7 +280,7 @@ func TestConnectionLifecycle(t *testing.T) {
 
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	info := store.HostInfo{Hostname: "newhost", OS: "linux", Kernel: "6.8", Arch: "arm64", DockerVersion: "28", AgentVersion: "0.2"}
-	if err := s.MarkConnected(ctx, h.ID, info, at); err != nil {
+	if _, err := s.MarkConnected(ctx, h.ID, info, at); err != nil {
 		t.Fatalf("MarkConnected: %v", err)
 	}
 	got, err := s.GetHost(ctx, h.OrgID, h.ID)
@@ -320,7 +320,7 @@ func TestConnectionLifecycle(t *testing.T) {
 		t.Fatal("expected disconnected")
 	}
 
-	if err := s.MarkConnected(ctx, h.ID, info, at); err != nil {
+	if _, err := s.MarkConnected(ctx, h.ID, info, at); err != nil {
 		t.Fatalf("MarkConnected again: %v", err)
 	}
 	if err := s.ResetConnections(ctx); err != nil {
@@ -332,5 +332,46 @@ func TestConnectionLifecycle(t *testing.T) {
 	}
 	if got.Connected {
 		t.Fatal("expected ResetConnections to clear connected")
+	}
+}
+
+func TestMarkConnectedReportsPreviousMode(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	org, err := s.CreateOrg(ctx, "mode-org")
+	if err != nil {
+		t.Fatalf("CreateOrg: %v", err)
+	}
+	tok, _, err := s.CreateEnrollmentToken(ctx, org.ID, "moded", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateEnrollmentToken: %v", err)
+	}
+	h, err := s.EnrollHost(ctx, tok, store.HostInfo{Hostname: "moded"}, func(uuid.UUID) (string, error) {
+		return "ser-mode", nil
+	})
+	if err != nil {
+		t.Fatalf("EnrollHost: %v", err)
+	}
+	at := time.Now().UTC()
+	steps := []struct{ mode, wantPrev, wantStored string }{
+		{"observe", "", "observe"},
+		{"deploy", "observe", "deploy"},
+		{"", "deploy", ""},
+	}
+	for _, st := range steps {
+		prev, err := s.MarkConnected(ctx, h.ID, store.HostInfo{Hostname: "moded", Mode: st.mode}, at)
+		if err != nil {
+			t.Fatalf("MarkConnected(%q): %v", st.mode, err)
+		}
+		if prev != st.wantPrev {
+			t.Fatalf("previous mode before %q: got %q want %q", st.mode, prev, st.wantPrev)
+		}
+		got, err := s.GetHost(ctx, h.OrgID, h.ID)
+		if err != nil {
+			t.Fatalf("GetHost: %v", err)
+		}
+		if got.Info.Mode != st.wantStored {
+			t.Fatalf("stored mode: got %q want %q", got.Info.Mode, st.wantStored)
+		}
 	}
 }

@@ -133,7 +133,10 @@ func (securityStoreAdapter) ForgetPrevCert(context.Context, uuid.UUID) error { p
 func (securityStoreAdapter) HostForAgent(context.Context, uuid.UUID) (store.Host, error) {
 	panic("unused")
 }
-func (securityStoreAdapter) MarkConnected(context.Context, uuid.UUID, store.HostInfo, time.Time) error {
+func (securityStoreAdapter) MarkConnected(context.Context, uuid.UUID, store.HostInfo, time.Time) (string, error) {
+	panic("unused")
+}
+func (securityStoreAdapter) InsertAuditLog(context.Context, store.AuditLog) (store.AuditLog, error) {
 	panic("unused")
 }
 func (securityStoreAdapter) OrgAutonomy(context.Context, uuid.UUID) (string, error) {
