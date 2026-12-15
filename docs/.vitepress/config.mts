@@ -123,7 +123,8 @@ export default withMermaid(
           text: 'More',
           items: [
             { text: 'What is tested and what is not', link: '/tested' },
-            { text: 'Environment variables', link: '/reference/environment-variables' }
+            { text: 'Environment variables', link: '/reference/environment-variables' },
+            { text: 'Doctor', link: '/reference/doctor' }
           ]
         }
       ],

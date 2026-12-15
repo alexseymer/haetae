@@ -8,5 +8,6 @@ The user documentation is published at <https://alexseymer.github.io/haetae/>. T
 - [Problems and what to do](problems/index.md)
 - [What is tested and what is not](tested.md)
 - [Environment variables](reference/environment-variables.md)
+- [haetae-agent doctor](reference/doctor.md)
 
 Material for people who work on Haetae itself (specification, roadmap, architecture, decisions, design notes, acceptance report) is in [contributors/](contributors/README.md).

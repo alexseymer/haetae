@@ -97,6 +97,10 @@ The build includes the web UI and takes several minutes the first time. The inst
 
 **5. Optional:** connect a chat channel ([Connect a chat channel](docs/getting-started/connect-chat.md)) and the AI operator ([Turn on the AI operator](docs/getting-started/turn-on-the-operator.md)). Once a release exists, the installer's default image (`ghcr.io/alexseymer/haetae-server`, signed with cosign) is pulled automatically and you can skip the `docker build` and the two settings; until then keep them as above.
 
+### Try it without a server
+
+On any Docker host, run `haetae-agent doctor` for a read-only check of disk, memory, containers and reboot state. It needs no account and no network. See [Doctor](docs/reference/doctor.md).
+
 ## What you get
 
 | You get | In plain words | Docs |

@@ -85,6 +85,10 @@ export const pageMeta: Record<string, { title: string; description: string }> = 
   'reference/environment-variables.md': {
     title: 'Environment variables',
     description: 'The settings of the server, the installer and the agent, one sentence each.'
+  },
+  'reference/doctor.md': {
+    title: 'haetae-agent doctor',
+    description: 'A read-only health check of one host with no account and no network: checks, exit codes and the JSON format.'
   }
 }
 
