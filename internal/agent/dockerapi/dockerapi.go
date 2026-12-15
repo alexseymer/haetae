@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alexseymer/haetae/internal/dockerallow"
@@ -77,12 +78,57 @@ func New(socketPath string) *Client {
 			return conn, nil
 		},
 		DisableCompression: true,
+		// Drop idle conns so a restarted proxy is dialled again instead of
+		// a stale connection failing the next POST with an untyped EOF.
+		IdleConnTimeout: 30 * time.Second,
 	}
 	return &Client{
-		http:       &http.Client{Transport: &allowTransport{base: tr}}, // no Timeout: Events is a stream; rely on ctx
+		// socketErrTransport maps a reset on a live conn; allowTransport still
+		// refuses calls outside the allowlist before the dial.
+		// no Timeout: Events is a stream; rely on ctx.
+		http:       &http.Client{Transport: &socketErrTransport{base: &allowTransport{base: tr}, socketPath: socketPath}},
 		base:       "http://docker/" + APIVersion,
 		socketPath: socketPath,
 	}
+}
+
+// socketErrTransport turns a dead socket on an already-dialled connection
+// (the proxy restarted, the peer reset the conn) into SocketUnavailableError.
+// Dial failures are already that type; this covers RoundTrip after the dial.
+type socketErrTransport struct {
+	base       http.RoundTripper
+	socketPath string
+}
+
+func (t *socketErrTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err == nil {
+		return resp, nil
+	}
+	var unavailable *SocketUnavailableError
+	if errors.As(err, &unavailable) {
+		return nil, err
+	}
+	if isSocketDown(err) {
+		return nil, &SocketUnavailableError{Path: t.socketPath, Err: err}
+	}
+	return nil, err
+}
+
+// isSocketDown reports dial and mid-connection failures that mean the
+// configured socket is not usable. It is only called on errors returned by
+// RoundTrip, that is before any response header arrived. An EOF at that point
+// means the peer closed the connection without answering (a unix socket has no
+// RST: a closed or restarted proxy shows up as EOF), so it counts as down. The
+// normal end of an Events or logs stream is an EOF while reading the response
+// body, which never passes through here.
+func isSocketDown(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ENOENT) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // SocketPath returns the Unix socket path this client dials (never a fallback).

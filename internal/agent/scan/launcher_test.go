@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,14 +115,31 @@ func launcherFor(t *testing.T, mode, events, peak string) *Launcher {
 	return l
 }
 
-// placeholderSocket is a path that exists so Run's preflight does not fail
+// listenSocket accepts on a Unix socket so the preflight probe can dial it.
+func listenSocket(t *testing.T, sock string) {
+	t.Helper()
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+}
+
+// placeholderSocket is a live Unix listener so Run's preflight passes
 // when tests use a shim helper instead of a real Docker daemon.
 func placeholderSocket(t *testing.T) string {
 	t.Helper()
 	sock := filepath.Join(t.TempDir(), "docker.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	listenSocket(t, sock)
 	return sock
 }
 
@@ -264,12 +282,108 @@ func TestBuildArgsRejectsRelativeSocket(t *testing.T) {
 	}
 }
 
+func TestBuildArgsSocketAllowlist(t *testing.T) {
+	bad := []string{
+		"/run/a?.sock",
+		"/run/a#.sock",
+		"/run/a%.sock",
+		`/run/a".sock`,
+		`/run/a'.sock`,
+		`/run/a\b.sock`,
+		"/run/a\x00.sock",
+		"/run/a\n.sock",
+		"/run/a b.sock",
+		"relative.sock",
+		"unix:///run/haetae/agent.sock",
+		"/run/../etc/docker.sock",
+		"..",
+		"//run/haetae/agent.sock",
+	}
+	for _, path := range bad {
+		_, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: path})
+		if err == nil {
+			t.Errorf("socket %q accepted", path)
+		}
+	}
+	args, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: "/run/haetae/agent.sock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, "\n"), "--docker-socket\n/run/haetae/agent.sock") {
+		t.Fatalf("args = %v", args)
+	}
+}
+
+func TestLauncherRejectsStaleSocketFile(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "stale.sock")
+	if err := os.WriteFile(sock, []byte("not a socket"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRejectsLeftoverSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "left.sock")
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: sock}); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	if err := syscall.Listen(fd, 1); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	if err := syscall.Close(fd); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(sock) })
+
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRejectsSocketDirectory(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "dir.sock")
+	if err := os.Mkdir(sock, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRegistryIgnoresDeadSocket(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.sock")
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{
+		Registry:     "alpine@sha256:" + strings.Repeat("ab", 32),
+		DockerSocket: missing,
+	})
+	if res.Error == ErrDockerSocketUnavailable {
+		t.Fatal("registry scan must not fail because the docker socket is down")
+	}
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+}
+
 func TestLauncherPassesSocketToHelper(t *testing.T) {
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "inv.sock")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	listenSocket(t, sock)
 	shim := filepath.Join(dir, "haetae-inventory")
 	outFile := filepath.Join(dir, "args.txt")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\necho '{\"toolVersion\":\"t\",\"imageId\":\"sha256:a\",\"packages\":[],\"startedMs\":1,\"finishedMs\":2}'\n", outFile)

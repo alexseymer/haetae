@@ -76,6 +76,43 @@ func TestExecRunnerDockerHostConfigured(t *testing.T) {
 	}
 }
 
+func TestExecRunnerConfiguredHostIgnoresInherited(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "x")
+	t.Setenv("DOCKER_CONFIG", "/tmp/not-the-docker-config")
+	r := ExecRunner{StateDir: t.TempDir(), DockerHost: "unix:///run/haetae/deploy.sock"}
+	var stdout strings.Builder
+	err := r.Run(context.Background(), Cmd{
+		Name: os.Args[0],
+		Args: []string{"-test.run=^TestDockerEnvHelperProcess$", "--"},
+		Env:  []string{"GO_WANT_HELPER_PROCESS=1"},
+		Stdout: func(line string) {
+			stdout.WriteString(line)
+			stdout.WriteByte('\n')
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stdout.String()
+	if !strings.Contains(got, "DOCKER_HOST=unix:///run/haetae/deploy.sock\n") {
+		t.Fatalf("stdout = %q", got)
+	}
+	if strings.Contains(got, "unix:///var/run/docker.sock") || strings.Contains(got, "DOCKER_CONTEXT=x") || strings.Contains(got, "DOCKER_CONFIG=/tmp/not-the-docker-config") {
+		t.Fatalf("child inherited docker env: %q", got)
+	}
+}
+
+func TestDockerEnvHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+	os.Stdout.WriteString("DOCKER_HOST=" + os.Getenv("DOCKER_HOST") + "\n")
+	os.Stdout.WriteString("DOCKER_CONTEXT=" + os.Getenv("DOCKER_CONTEXT") + "\n")
+	os.Stdout.WriteString("DOCKER_CONFIG=" + os.Getenv("DOCKER_CONFIG") + "\n")
+	os.Exit(0)
+}
+
 func TestExecRunnerDockerHostUnset(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "")
 	_ = os.Unsetenv("DOCKER_HOST")

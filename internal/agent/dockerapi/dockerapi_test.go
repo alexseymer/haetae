@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -410,4 +411,51 @@ func TestRestartContainerError(t *testing.T) {
 	if err := c.RestartContainer(context.Background(), "gone-container"); err == nil {
 		t.Fatal("want error on 404")
 	}
+}
+
+// The peer accepts, then resets the connection. That failure happens after
+// dial, so only a RoundTrip mapping (not the dialer) can type it.
+func TestRoundTripResetIsSocketUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "reset.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			buf := make([]byte, 512)
+			_, _ = c.Read(buf)
+			closeRST(c)
+		}
+	}()
+
+	c := New(sock)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = c.RestartContainer(ctx, "0123456789ab")
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("err = %v, want ErrSocketUnavailable", err)
+	}
+	var unavailable *SocketUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Path != sock {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func closeRST(conn net.Conn) {
+	if sc, ok := conn.(syscall.Conn); ok {
+		raw, err := sc.SyscallConn()
+		if err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptLinger(int(fd), syscall.SOL_SOCKET, syscall.SO_LINGER, &syscall.Linger{Onoff: 1, Linger: 0})
+			})
+		}
+	}
+	_ = conn.Close()
 }
