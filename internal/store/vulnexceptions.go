@@ -37,18 +37,35 @@ type ExceptionSet struct {
 // the record or equal to the finding's.
 func (s ExceptionSet) Covers(vulnID, imageID string, hostID uuid.UUID) (uuid.UUID, bool) {
 	for _, e := range s.list {
-		if !strings.EqualFold(e.VulnID, vulnID) {
-			continue
+		if e.Matches(vulnID, imageID, hostID) {
+			return e.ID, true
 		}
-		if e.ImageID != nil && *e.ImageID != imageID {
-			continue
-		}
-		if e.HostID != nil && *e.HostID != hostID {
-			continue
-		}
-		return e.ID, true
 	}
 	return uuid.Nil, false
+}
+
+// Matches reports whether the accepted risk names the vulnerability (case-insensitive)
+// and covers the finding's image and Host, each of which is unset on the record or equal.
+func (e VulnException) Matches(vulnID, imageID string, hostID uuid.UUID) bool {
+	if !strings.EqualFold(e.VulnID, vulnID) {
+		return false
+	}
+	if e.ImageID != nil && *e.ImageID != imageID {
+		return false
+	}
+	if e.HostID != nil && *e.HostID != hostID {
+		return false
+	}
+	return true
+}
+
+// StopsCoveringAt is when the accepted risk stopped covering: its revocation or
+// its expiry, whichever came first.
+func (e VulnException) StopsCoveringAt() time.Time {
+	if e.RevokedAt != nil && e.RevokedAt.Before(e.ExpiresAt) {
+		return *e.RevokedAt
+	}
+	return e.ExpiresAt
 }
 
 const vulnExceptionColumns = `id, org_id, vuln_id, image_id, host_id, reason, created_by, created_at, expires_at, revoked_at`
@@ -144,6 +161,36 @@ func (s *Store) ActiveVulnExceptionsForOrg(ctx context.Context, orgID uuid.UUID,
 		orgID, now,
 	)
 	return collectExceptions(rows, err)
+}
+
+// EndedVulnExceptionsForOrg returns the accepted risks of organisation orgID that
+// stopped covering in (since, now], revoked or expired. It is for background work
+// on the owner pool (the alert evaluator), so the organisation is named in the query.
+func (s *Store) EndedVulnExceptionsForOrg(ctx context.Context, orgID uuid.UUID, since, now time.Time) ([]VulnException, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+vulnExceptionColumns+` FROM vuln_exceptions
+		WHERE org_id = $1
+		  AND LEAST(expires_at, COALESCE(revoked_at, expires_at)) > $2
+		  AND LEAST(expires_at, COALESCE(revoked_at, expires_at)) <= $3
+		ORDER BY created_at, id`,
+		orgID, since, now,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: EndedVulnExceptionsForOrg: %w", err)
+	}
+	defer rows.Close()
+	var out []VulnException
+	for rows.Next() {
+		e, err := scanVulnException(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: EndedVulnExceptionsForOrg: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: EndedVulnExceptionsForOrg: %w", err)
+	}
+	return out, nil
 }
 
 func collectExceptions(rows pgx.Rows, err error) (ExceptionSet, error) {

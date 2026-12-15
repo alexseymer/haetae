@@ -176,3 +176,54 @@ func TestRuleNewCVESecondCVEGetsOwnKey(t *testing.T) {
 		t.Fatalf("fired with no findings: %v", got)
 	}
 }
+
+func TestRuleNewCVEAcceptedRisk(t *testing.T) {
+	host := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-48 * time.Hour)
+	watermark := now.Add(-15 * time.Second)
+	base := alerts.CVEFindingFact{
+		HostID: host, ContainerID: "c1", Name: "web", Image: "img", StartedAt: &started,
+		VulnID: "CVE-R", Package: "p", Severity: store.FindingCritical,
+		FirstSeen: now.Add(-24 * time.Hour),
+	}
+	snap := func(f alerts.CVEFindingFact) alerts.Snapshot {
+		return alerts.Snapshot{Now: now, CVESince: watermark, CVEFindings: []alerts.CVEFindingFact{f}}
+	}
+	at := func(t time.Time) *time.Time { return &t }
+
+	t.Run("covered finding does not alert, even while its alert is firing", func(t *testing.T) {
+		f := base
+		f.Covered, f.Active = true, true
+		if got := newCVECandidates(t, snap(f)); len(got) != 0 {
+			t.Fatalf("covered finding alerted: %v", got)
+		}
+	})
+	t.Run("uncovered old finding does not alert", func(t *testing.T) {
+		if got := newCVECandidates(t, snap(base)); len(got) != 0 {
+			t.Fatalf("backlog finding alerted: %v", got)
+		}
+	})
+	t.Run("record expired or revoked after the watermark alerts", func(t *testing.T) {
+		f := base
+		f.ReleasedAt = at(now.Add(-5 * time.Second))
+		if got := newCVECandidates(t, snap(f)); len(got) != 1 {
+			t.Fatalf("released finding did not alert: %v", got)
+		}
+	})
+	t.Run("record released before the watermark does not alert", func(t *testing.T) {
+		f := base
+		f.ReleasedAt = at(now.Add(-time.Hour))
+		if got := newCVECandidates(t, snap(f)); len(got) != 0 {
+			t.Fatalf("finding released before the watermark alerted: %v", got)
+		}
+	})
+	t.Run("release before the container started does not alert", func(t *testing.T) {
+		f := base
+		f.FirstSeen = started.Add(-2 * time.Minute)
+		f.ReleasedAt = at(started.Add(-time.Minute))
+		if got := newCVECandidates(t, snap(f)); len(got) != 0 {
+			t.Fatalf("finding released before the container started alerted: %v", got)
+		}
+	})
+}

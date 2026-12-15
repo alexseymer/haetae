@@ -632,15 +632,25 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	if err != nil {
 		return Snapshot{}, err
 	}
+	active, ended, err := e.vulnExceptions(ctx, orgID, now)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	cveFacts := make([]CVEFindingFact, 0, len(cveRows))
 	for _, row := range cveRows {
-		cveFacts = append(cveFacts, CVEFindingFact{
+		f := CVEFindingFact{
 			HostID: row.HostID, HostName: row.HostName, ContainerID: row.ContainerID,
 			Name: row.Name, Image: row.Image, ImageID: row.ImageID, StartedAt: row.StartedAt,
 			VulnID: row.Finding.VulnID, Package: row.Finding.Package, Version: row.Finding.Version,
 			FixedVersion: row.Finding.FixedVersion, Severity: row.Finding.Severity,
 			FirstSeen: row.Finding.FirstSeen,
-		})
+		}
+		if _, ok := active.Covers(f.VulnID, f.ImageID, f.HostID); ok {
+			f.Covered = true
+		} else {
+			f.ReleasedAt = releasedAt(ended, f)
+		}
+		cveFacts = append(cveFacts, f)
 	}
 	// Watermark: the previous evaluation (persisted); only findings first seen
 	// after it, and after the container started, alert as new.
@@ -655,6 +665,51 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 		CVEFindings: cveFacts,
 		CVESince:    cveSince,
 	}, nil
+}
+
+// vulnExceptionLookback is how far back accepted risks that stopped covering
+// are looked up for the new_cve rule.
+const vulnExceptionLookback = 7 * 24 * time.Hour
+
+// vulnExceptionStore is implemented by *store.Store. Other readers have no
+// accepted risks, so every finding is uncovered for them.
+type vulnExceptionStore interface {
+	ActiveVulnExceptionsForOrg(ctx context.Context, orgID uuid.UUID, now time.Time) (store.ExceptionSet, error)
+	EndedVulnExceptionsForOrg(ctx context.Context, orgID uuid.UUID, since, now time.Time) ([]store.VulnException, error)
+}
+
+// vulnExceptions loads the accepted risks of an organisation once per evaluation:
+// the active set, and the records that stopped covering in the last 7 days.
+func (e *Evaluator) vulnExceptions(ctx context.Context, orgID uuid.UUID, now time.Time) (store.ExceptionSet, []store.VulnException, error) {
+	vs, ok := e.r.(vulnExceptionStore)
+	if !ok {
+		return store.ExceptionSet{}, nil, nil
+	}
+	active, err := vs.ActiveVulnExceptionsForOrg(ctx, orgID, now)
+	if err != nil {
+		return store.ExceptionSet{}, nil, err
+	}
+	ended, err := vs.EndedVulnExceptionsForOrg(ctx, orgID, now.Add(-vulnExceptionLookback), now)
+	if err != nil {
+		return store.ExceptionSet{}, nil, err
+	}
+	return active, ended, nil
+}
+
+// releasedAt returns when the latest ended accepted risk that matched f stopped
+// covering, or nil when none did.
+func releasedAt(ended []store.VulnException, f CVEFindingFact) *time.Time {
+	var out *time.Time
+	for _, x := range ended {
+		if !x.Matches(f.VulnID, f.ImageID, f.HostID) {
+			continue
+		}
+		t := x.StopsCoveringAt().UTC()
+		if out == nil || t.After(*out) {
+			out = &t
+		}
+	}
+	return out
 }
 
 func (e *Evaluator) seedFromDB(ctx context.Context, orgID uuid.UUID) error {
