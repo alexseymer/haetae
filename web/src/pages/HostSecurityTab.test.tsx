@@ -272,9 +272,35 @@ describe("HostSecurityTab", () => {
     renderTab(admin, stubFetch() as unknown as typeof fetch);
     const show = await screen.findByRole("button", { name: /Show findings/ });
     await user.click(show);
-    const link = screen.getByRole("link", { name: "CVE-2024-1" });
+    const cards = screen.getByRole("list", { name: "Findings" });
+    const link = within(cards).getByRole("link", { name: "CVE-2024-1" });
     expect(link).toHaveAttribute("href", "https://nvd.nist.gov/vuln/detail/CVE-2024-1");
+    expect(within(cards).queryByRole("link", { name: /evil/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /evil/ })).not.toBeInTheDocument();
+  });
+
+  it("shows each finding as a card with id, severity, package, version and fixed-in", async () => {
+    const user = userEvent.setup();
+    renderTab(admin, stubFetch() as unknown as typeof fetch);
+    await user.click(await screen.findByRole("button", { name: /Show findings/ }));
+    const cards = screen.getByRole("list", { name: "Findings" });
+    const card = within(cards).getAllByRole("listitem")[0]!;
+    expect(within(card).getByRole("link", { name: "CVE-2024-1" }).closest(".mono")).not.toBeNull();
+    expect(within(card).getByText("critical")).toBeInTheDocument();
+    expect(within(card).getByText("openssl 1.0")).toBeInTheDocument();
+    expect(within(card).getByText("Fixed in 1.1")).toBeInTheDocument();
+    expect(within(card).queryByText("bad")).not.toBeInTheDocument();
+  });
+
+  it("omits the fixed-in line when the finding has no fixed version", async () => {
+    const user = userEvent.setup();
+    const data = payload();
+    data.vulns.containers[0]!.findings[0]!.fixedVersion = "";
+    renderTab(admin, stubFetch(data) as unknown as typeof fetch);
+    await user.click(await screen.findByRole("button", { name: /Show findings/ }));
+    const cards = screen.getByRole("list", { name: "Findings" });
+    expect(within(cards).queryByText(/Fixed in/)).not.toBeInTheDocument();
+    expect(within(cards).getByText("openssl 1.0")).toBeInTheDocument();
   });
 
   it("shows Scan now for admins and hides it for members", async () => {
