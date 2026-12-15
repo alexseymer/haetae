@@ -49,11 +49,12 @@ type Profile struct {
 	pc *profileCompiled // set once at init; shared across Clone copies
 }
 
-// Names of the three sockets/profiles from ADR 0003.
+// Names of the sockets/profiles from ADR 0003, and observe from #163.
 const (
 	NameAgent     = "agent"
 	NameInventory = "inventory"
 	NameDeploy    = "deploy"
+	NameObserve   = "observe"
 )
 
 // Clone returns a Profile with a deep copy of Rules. The compiled matcher is

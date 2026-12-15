@@ -165,6 +165,9 @@ func TestRefusalMatrix(t *testing.T) {
 		{dockerallow.NameDeploy, http.MethodDelete, "/containers/abcdef123456", http.StatusOK},
 		{dockerallow.NameDeploy, http.MethodDelete, "/containers/abcdef123456?v=0", http.StatusOK},
 		{dockerallow.NameInventory, http.MethodGet, "/images/get", http.StatusOK},
+		{dockerallow.NameObserve, http.MethodPost, "/containers/abcdef123456/restart", http.StatusForbidden},
+		{dockerallow.NameObserve, http.MethodPost, "/images/create?fromImage=alpine&tag=3.20", http.StatusForbidden},
+		{dockerallow.NameObserve, http.MethodGet, "/containers/json", http.StatusOK},
 	}
 
 	before := hits.Load()
@@ -296,7 +299,7 @@ func TestUpgradeRefusedOnNonUpgradePaths(t *testing.T) {
 	})
 	_, runtimeDir := startProxy(t, upstream)
 
-	profiles := []string{dockerallow.NameAgent, dockerallow.NameInventory, dockerallow.NameDeploy}
+	profiles := []string{dockerallow.NameAgent, dockerallow.NameObserve, dockerallow.NameInventory, dockerallow.NameDeploy}
 	for _, profile := range profiles {
 		sock := filepath.Join(runtimeDir, profile+".sock")
 		c, err := net.Dial("unix", sock)
@@ -464,7 +467,7 @@ func TestSocketPermissions(t *testing.T) {
 		t.Errorf("runtime dir mode %o want 0750", fi.Mode().Perm())
 	}
 
-	for _, sockName := range []string{"agent.sock", "inventory.sock", "deploy.sock"} {
+	for _, sockName := range []string{"agent.sock", "observe.sock", "inventory.sock", "deploy.sock"} {
 		path := filepath.Join(runtimeDir, sockName)
 		st, err := os.Lstat(path)
 		if err != nil {
@@ -512,8 +515,8 @@ func TestBindModeNeverWiderThan0660(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if len(modes) != 3 {
-		t.Fatalf("listenHook saw %d sockets, want 3", len(modes))
+	if len(modes) != 4 {
+		t.Fatalf("listenHook saw %d sockets, want 4", len(modes))
 	}
 	for i, m := range modes {
 		// Never wider than 0660: no bits outside owner/group rw.

@@ -33,7 +33,7 @@ func main() {
 	upstream := flag.String("upstream", envOr("HAETAE_DOCKERPROXY_UPSTREAM", "/var/run/docker.sock"),
 		"upstream Docker Engine unix socket")
 	runtimeDir := flag.String("runtime-dir", envOr("HAETAE_DOCKERPROXY_RUNTIME_DIR", "/run/haetae"),
-		"directory for agent.sock, inventory.sock, deploy.sock")
+		"directory for agent.sock, observe.sock, inventory.sock, deploy.sock")
 	group := flag.String("group", envOr("HAETAE_DOCKERPROXY_GROUP", "haetae-agent"),
 		"group owner for the runtime dir and sockets")
 	flag.Parse()

@@ -25,6 +25,7 @@ Created under `--runtime-dir` (mode `0750`), each mode `0660`, group `--group`:
 | `agent.sock` | agent |
 | `inventory.sock` | inventory |
 | `deploy.sock` | deploy |
+| `observe.sock` | observe (the agent profile without any write call, for an agent in mode observe) |
 
 The proxy user must be a member of `--group`. `chown`/`chgrp` of the runtime
 dir and sockets is a hard error if it fails (the installer adds
