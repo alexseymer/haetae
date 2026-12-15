@@ -24,6 +24,7 @@ import (
 const usage = `usage:
   haetae-agent enroll --server URL --ca-pin PIN [--token TOKEN] [--state-dir DIR]
   haetae-agent run [flags]
+  haetae-agent doctor [--json] [--docker-socket PATH] [--proc-root PATH] [--disk-path PATH]
   haetae-agent --version
 
 enroll: --token wins over the HAETAE_ENROLL_TOKEN environment variable when both are set.
@@ -71,6 +72,8 @@ func main() {
 		err = enroll(ctx, args[1:])
 	case "run":
 		err = run(ctx, args[1:], log)
+	case "doctor":
+		os.Exit(doctor(args[1:], os.Stdout, os.Stderr))
 	default:
 		flag.Usage()
 		os.Exit(2)
