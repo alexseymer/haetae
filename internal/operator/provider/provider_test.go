@@ -474,7 +474,7 @@ func TestLocalTruthTable(t *testing.T) {
 		{"local", "https://169.254.1.1/v1", false},
 		{"local", "https://169.254.169.254/v1", false}, // cloud metadata
 		{"local", "https://[fe80::1]/v1", false},
-		{"local", "https://llm.internal.lan/v1", false}, // names are not resolved
+		{"local", "https://llm.internal.lan/v1", false}, // a name that does not resolve to private addresses is refused (lookup is off in these tests)
 		{"local", "https://8.8.8.8/v1", false},
 		{"local", "https://api.example.com/v1", false},
 		{"anthropic", "", false},
