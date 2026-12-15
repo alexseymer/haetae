@@ -73,7 +73,8 @@ async function shot(page, name) {
   await page.getByRole("heading", { name: "Hosts" }).waitFor({ timeout: 15000 });
 
   // 1. Hosts list.
-  await page.getByText("hel1-prod").first().waitFor({ timeout: 15000 });
+  // Below 720 px the table is hidden and the cards show the Host; wait for the visible one.
+  await page.locator("a:visible", { hasText: "hel1-prod" }).first().waitFor({ timeout: 15000 });
   await settle(page, 2500);
   await shot(page, "hosts");
 
