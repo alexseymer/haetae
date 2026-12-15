@@ -27,6 +27,16 @@ If the servers you want to manage cannot reach that address (for example because
 
 If a port is already in use, the installer stops with a message saying so. You can pick other ports with `HAETAE_WEB_PORT` and `HAETAE_GATEWAY_PORT`.
 
+## Try it on this machine
+
+To see results without opening a browser, run the installer with `--enroll-this-host`. It creates the first administrator, enrols the machine it runs on as a Host in mode `observe` (it reads and reports, and never changes anything), and prints the sign-in address and the password:
+
+```sh
+sudo HAETAE_ADMIN_EMAIL=you@example.com HAETAE_ORG_NAME="My servers" sh deploy/install-server.sh --enroll-this-host
+```
+
+`HAETAE_ADMIN_EMAIL` is required; `HAETAE_ORG_NAME` defaults to `My servers`. The password is shown once: keep it. Running the command again changes nothing. If setup was already done, the password is not shown again and the host is enrolled from the web interface with **Add host**. Without the option the installer behaves as described above and you enter the setup code in the browser.
+
 ## Where things live
 
 Everything is under `/opt/haetae`. Your own settings go in `/opt/haetae/haetae.env`, a commented template that the installer creates once and never overwrites. Settings for chat and the AI operator go there, one `KEY=value` per line. After editing it, apply the change by running the installer again, or with `cd /opt/haetae && docker compose up -d`. The other files in the folder are rewritten on every installer run, so do not edit them. The full list of settings is on the [environment variables](../reference/environment-variables) page.
