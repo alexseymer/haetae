@@ -388,6 +388,7 @@ func hostJSON(h store.Host, running, total int) map[string]any {
 		"arch":          h.Info.Arch,
 		"dockerVersion": h.Info.DockerVersion,
 		"agentVersion":  h.Info.AgentVersion,
+		"mode":          h.Info.Mode,
 		"connected":     h.Connected,
 		"lastSeen":      rfc3339Ptr(h.LastSeenAt),
 		"enrolledAt":    rfc3339(h.EnrolledAt),

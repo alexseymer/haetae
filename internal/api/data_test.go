@@ -407,3 +407,24 @@ func TestDataUnauthenticated(t *testing.T) {
 		t.Fatalf("missing CSRF header: got %d want 403", resp.StatusCode)
 	}
 }
+
+func TestDataHostModeInAPI(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	org, c := e.addOrgWithUser("mode-api", "m@mode.test", "admin")
+	h := e.addHost(org.ID, "moded")
+	if _, err := e.st.MarkConnected(ctx, h.ID, store.HostInfo{Hostname: "moded", Mode: "observe"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Host struct {
+			Mode string `json:"mode"`
+		} `json:"host"`
+	}
+	if s := c.get("/api/hosts/"+h.ID.String(), &out); s != http.StatusOK {
+		t.Fatalf("status %d", s)
+	}
+	if out.Host.Mode != "observe" {
+		t.Fatalf("mode = %q, want observe", out.Host.Mode)
+	}
+}

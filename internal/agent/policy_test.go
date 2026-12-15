@@ -352,3 +352,14 @@ func TestDefaultModeKeepsBehaviour(t *testing.T) {
 		t.Fatalf("deploy in default mode refused: %q", got)
 	}
 }
+
+func TestPolicyModeGetter(t *testing.T) {
+	p := NewPolicy("", nil)
+	if got := p.Mode(); got != ModeDeploy {
+		t.Fatalf("default mode = %q, want deploy", got)
+	}
+	p.SetMode(ModeObserve)
+	if got := p.Mode(); got != ModeObserve {
+		t.Fatalf("mode = %q, want observe", got)
+	}
+}

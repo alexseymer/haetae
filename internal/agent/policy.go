@@ -115,6 +115,13 @@ func (p *Policy) SetMode(m Mode) {
 	p.mu.Unlock()
 }
 
+// Mode returns the host mode set with SetMode.
+func (p *Policy) Mode() Mode {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.mode
+}
+
 // SetServerLevel records the level announced by the server.
 func (p *Policy) SetServerLevel(level string) {
 	level = normalizeLevel(level)

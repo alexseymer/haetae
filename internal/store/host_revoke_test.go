@@ -49,7 +49,7 @@ func TestRevokeHostHidesItEverywhereAndFreesTheName(t *testing.T) {
 		t.Fatalf("HostForAgent: %+v %v", ag, err)
 	}
 	// MarkConnected cannot revive it.
-	if err := s.MarkConnected(ctx, h.ID, store.HostInfo{}, time.Now()); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.MarkConnected(ctx, h.ID, store.HostInfo{}, time.Now()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("MarkConnected on revoked: %v", err)
 	}
 

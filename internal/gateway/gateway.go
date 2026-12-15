@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/deploys"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/gen/haetae/agent/v1/agentv1connect"
@@ -40,13 +41,16 @@ type Store interface {
 	// ForgetPrevCert drops the previous certificate serial of a host.
 	ForgetPrevCert(ctx context.Context, id uuid.UUID) error
 	HostForAgent(ctx context.Context, id uuid.UUID) (store.Host, error)
-	MarkConnected(ctx context.Context, id uuid.UUID, info store.HostInfo, at time.Time) error
+	// MarkConnected returns the mode stored before this call; see store.MarkConnected.
+	MarkConnected(ctx context.Context, id uuid.UUID, info store.HostInfo, at time.Time) (string, error)
 	MarkSeen(ctx context.Context, id uuid.UUID, at time.Time) error
 	MarkDisconnected(ctx context.Context, id uuid.UUID) error
 	ApplyDeployEvent(ctx context.Context, orgID, hostID, deployID uuid.UUID, ev store.DeployEvent) error
 	AppendDeployLog(ctx context.Context, orgID, hostID, deployID uuid.UUID, log store.DeployLogChunk) error
 	// OrgAutonomy returns the organisation's operator autonomy level.
 	OrgAutonomy(ctx context.Context, orgID uuid.UUID) (string, error)
+	// InsertAuditLog records host mode changes; see audit.Record.
+	audit.Inserter
 	ingestStore
 	logStore
 	securityStore
@@ -174,6 +178,33 @@ func hostInfo(h *agentv1.HostInfo) store.HostInfo {
 		Arch:          clip(h.GetArch()),
 		DockerVersion: clip(h.GetDockerVersion()),
 		AgentVersion:  clip(h.GetAgentVersion()),
+		Mode:          validMode(h.GetMode()),
+	}
+}
+
+// validMode keeps a host mode the store can hold; any other value is reported
+// as no mode, so a bad agent cannot break the Hello.
+func validMode(m string) string {
+	switch m {
+	case "observe", "restart", "deploy":
+		return m
+	}
+	return ""
+}
+
+// recordModeChange audits a Host whose reported mode differs from the one
+// stored. A first report (no stored mode) and an empty report are not changes.
+func (g *Gateway) recordModeChange(ctx context.Context, host store.Host, from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	if err := audit.Record(ctx, g.store, audit.Entry{
+		OrgID: host.OrgID, At: time.Now(), ActorKind: audit.ActorSystem,
+		Trigger: audit.TriggerAuto, ActionKind: audit.ActionHostModeChange,
+		Target: host.Name, Result: "ok",
+		Detail: map[string]any{"from": from, "to": to},
+	}); err != nil {
+		g.log.Error("audit: host mode change", "host_id", host.ID, "err", err)
 	}
 }
 
@@ -244,10 +275,13 @@ func (g *Gateway) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	g.register(s)
 	defer g.unregister(s)
 
-	if err := g.store.MarkConnected(ctx, hostID, hostInfo(hello.GetHost()), time.Now()); err != nil {
+	info := hostInfo(hello.GetHost())
+	prevMode, err := g.store.MarkConnected(ctx, hostID, info, time.Now())
+	if err != nil {
 		g.log.Error("mark connected", "host_id", hostID, "err", err)
 		return connect.NewError(connect.CodeUnavailable, errors.New("server busy, retry"))
 	}
+	g.recordModeChange(ctx, host, prevMode, info.Mode)
 	g.log.Info("agent connected", "host_id", hostID)
 
 	welcome := &agentv1.ConnectResponse{Msg: &agentv1.ConnectResponse_Welcome{Welcome: &agentv1.Welcome{
