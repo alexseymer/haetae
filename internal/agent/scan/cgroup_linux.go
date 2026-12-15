@@ -24,30 +24,50 @@ func (l *Launcher) cgroupBase() string {
 	return "/sys/fs/cgroup"
 }
 
+// cgroupParent is the directory setupCgroup creates helper leaves in.
+func (l *Launcher) cgroupParent() (string, error) {
+	base := l.cgroupBase()
+	if l.CgroupRoot != "" {
+		// Tests inject a writable fake hierarchy; use it as the parent.
+		if err := os.MkdirAll(base, 0o755); err != nil { //nolint:gosec // G301: cgroup dirs are 0755
+			return "", err
+		}
+		return base, nil
+	}
+	return delegatedParent(base)
+}
+
+// parentHeadroom returns memory.max-memory.current for cgroupParent.
+// ok is false when memory.max is the literal "max" or either file cannot
+// be read or parsed, so the caller does not cap the retry.
+func (l *Launcher) parentHeadroom() (uint64, bool) {
+	parent, err := l.cgroupParent()
+	if err != nil {
+		return 0, false
+	}
+	maxRaw, err := os.ReadFile(filepath.Join(parent, "memory.max")) //nolint:gosec // G304: parent cgroup file
+	if err != nil {
+		return 0, false
+	}
+	curRaw, err := os.ReadFile(filepath.Join(parent, "memory.current")) //nolint:gosec // G304: parent cgroup file
+	if err != nil {
+		return 0, false
+	}
+	return parentUnused(string(maxRaw), string(curRaw))
+}
+
 // setupCgroup creates a leaf under the agent's cgroup. limited=false when
 // falling back to rlimits only.
-func (l *Launcher) setupCgroup() (path string, limited bool, err error) {
-	base := l.cgroupBase()
-	var parent string
-	if l.CgroupRoot != "" {
-		// Tests inject a writable fake hierarchy; use it as the parent leaf.
-		parent = base
-		if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // G301: cgroup dirs are 0755
-			return "", false, err
-		}
-	} else {
-		var err error
-		parent, err = delegatedParent(base)
-		if err != nil {
-			return "", false, err
-		}
+func (l *Launcher) setupCgroup(mem int64) (path string, limited bool, err error) {
+	parent, err := l.cgroupParent()
+	if err != nil {
+		return "", false, err
 	}
 	id := strconv.FormatInt(l.now().UnixNano(), 10)
 	path = filepath.Join(parent, "haetae-inventory-"+id)
 	if err := os.Mkdir(path, 0o755); err != nil { //nolint:gosec // G301: kernel cgroup leaf mode
 		return "", false, err
 	}
-	mem := l.memBytes()
 	writes := []struct {
 		name, val string
 		required  bool
@@ -82,9 +102,13 @@ func pidsMax(l *Launcher) int {
 	return defaultPidsMax
 }
 
-func (l *Launcher) teardownCgroup(path string) {
+// teardownCgroup kills leftover processes and removes the leaf. It reports
+// whether the leaf is really gone: no PIDs remain and the directory was
+// removed. A leaf that still holds PIDs after 5s is left in place so the
+// caller can refuse to start another helper beside it.
+func (l *Launcher) teardownCgroup(path string) bool {
 	if path == "" {
-		return
+		return true
 	}
 	// Kill whatever is left in the leaf. Never migrate it to the parent: that
 	// would let a stray helper process run on outside the memory limit.
@@ -97,7 +121,24 @@ func (l *Launcher) teardownCgroup(path string) {
 	for len(livePids(path)) > 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	_ = os.Remove(path) // fails (and leaks an empty leaf) only if a process survived SIGKILL
+	if len(livePids(path)) > 0 {
+		return false
+	}
+	err := os.Remove(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	// A real cgroup leaf disappears with one rmdir. The test double is an
+	// ordinary directory of plain files, so remove those too. CgroupRoot is
+	// set only by tests; never RemoveAll a real cgroup.
+	if l.CgroupRoot == "" {
+		return false
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return false
+	}
+	_, statErr := os.Stat(path)
+	return errors.Is(statErr, os.ErrNotExist)
 }
 
 func livePids(cgroupPath string) []int {
@@ -119,7 +160,7 @@ func livePids(cgroupPath string) []int {
 	return out
 }
 
-func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string) (*exec.Cmd, error) {
+func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string, mem int64) (*exec.Cmd, error) {
 	cmd := newCmd()
 	if cgroupPath != "" {
 		// Start the helper directly inside the leaf (clone3 CLONE_INTO_CGROUP,
@@ -145,10 +186,10 @@ func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string) (*e
 		// Syft+cgo needs far more VA than peak RSS (1 GiB AS fails on
 		// alpine; 2 GiB works), so allow 8× GOMEMLIMIT while the heap
 		// soft-cap stays at memBytes via GOMEMLIMIT.
-		mem := uint64(l.memBytes()) //nolint:gosec // G115: configured limit
-		as := mem * 8
-		if as < mem {
-			as = mem
+		limit := uint64(mem) //nolint:gosec // G115: configured limit
+		as := limit * 8
+		if as < limit {
+			as = limit
 		}
 		lim := unix.Rlimit{Cur: as, Max: as}
 		if err := unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_AS, &lim, nil); err != nil {

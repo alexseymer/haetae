@@ -1,6 +1,6 @@
 # ADR 0002: Images that exceed the inventory memory cap
 
-Status: Proposed · 2026-12-12
+Status: Accepted · 2026-12-15 (option B)
 
 ## Context
 
@@ -58,4 +58,9 @@ Leave the 256 MiB default; continue reporting a distinct failure (status `oom`, 
 
 ## Decision
 
-_Pending maintainer choice among A–D (or a combination)._
+Option B, chosen by the maintainer (D-53).
+
+- After an `oom` kill the agent runs the inventory helper once more for the same image, with the limit `min(2 × first, 1 GiB, MemAvailable / 2)`. The retry happens only when that value is above the first limit, and only when `MemAvailable` can be read from `/proc/meminfo`.
+- The first limit is the configured cap (256 MiB by default, `HAETAE_INVENTORY_MEM`). There is never more than one retry per image per scan.
+- If the retry succeeds, the result is the normal success. If it fails for any reason, the scan keeps the first failure: `scan failed: oom` with the cap in the reason. A failed scan is never reported as clean.
+- The default cap does not change (option A is not taken), and catalogers (option C) are not changed.
