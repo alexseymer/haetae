@@ -11,7 +11,11 @@ func (l *Launcher) setupCgroup(int64) (string, bool, error) {
 	return "", false, fmt.Errorf("cgroup v2 not available")
 }
 
-func (l *Launcher) teardownCgroup(string) {}
+func (l *Launcher) teardownCgroup(string) bool { return true }
+
+// parentHeadroom reports the parent limit as unknown on systems without
+// cgroup v2, so the oom retry is not capped from a parent memory.max.
+func (l *Launcher) parentHeadroom() (uint64, bool) { return 0, false }
 
 func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, _ string, _ int64) (*exec.Cmd, error) {
 	cmd := newCmd()

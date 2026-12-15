@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,6 +74,53 @@ func TestHelperProcess(t *testing.T) {
 		}
 		_ = os.WriteFile(os.Getenv("HELPER_PIDFILE"), []byte(strconv.Itoa(c.Process.Pid)), 0o644)
 		os.Exit(1)
+	case "sticky": // keep a live PID in the leaf after this process exits
+		c := exec.Command("sleep", "30")
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := c.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		pid := c.Process.Pid
+		if f, err := os.OpenFile(os.Getenv("HELPER_PIDFILE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", pid)
+			_ = f.Close()
+		}
+		if f, err := os.OpenFile(os.Getenv("HELPER_CALLS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			_, _ = f.WriteString("start\n")
+			_ = f.Close()
+		}
+		// startInCgroup writes this process into cgroup.procs after Start
+		// returns. Wait until that write lands, then replace it with the
+		// sleeper so teardown still sees a live PID.
+		root := os.Getenv("HELPER_CGROOT")
+		self := strconv.Itoa(os.Getpid())
+		deadline := time.Now().Add(2 * time.Second)
+		planted := false
+		for time.Now().Before(deadline) && !planted {
+			matches, _ := filepath.Glob(filepath.Join(root, "haetae-inventory-*"))
+			for _, m := range matches {
+				st, err := os.Stat(m)
+				if err != nil || !st.IsDir() {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(m, "cgroup.procs"))
+				if err != nil || strings.TrimSpace(string(raw)) != self {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(m, "cgroup.procs"), []byte(strconv.Itoa(pid)+"\n"), 0o644); err == nil {
+					planted = true
+				}
+			}
+			if !planted {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if !planted {
+			fmt.Fprintln(os.Stderr, "cgroup.procs never listed the helper")
+			os.Exit(1)
+		}
+		os.Exit(0)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown HELPER_MODE")
 		os.Exit(1)
@@ -248,19 +296,183 @@ func TestRetryLimit(t *testing.T) {
 	}{
 		{"doubles 256 MiB", 256 * mi, 4 * gi, 512 * mi, true},
 		{"capped at 1 GiB", 768 * mi, 4 * gi, gi, true},
-		{"already at the ceiling", gi, 4 * gi, 0, false},
-		{"half of MemAvailable is below the first limit", 256 * mi, 400 * mi, 0, false},
+		{"already at the ceiling", gi, 4 * gi, gi, false},
+		{"half of MemAvailable is below the first limit", 256 * mi, 400 * mi, 200 * mi, false},
+		{"half of MemAvailable between the first limit and double", 256 * mi, 600 * mi, 300 * mi, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, ok := retryLimit(tt.first, tt.avail)
-			if ok != tt.wantRetry {
-				t.Fatalf("ok=%v want %v", ok, tt.wantRetry)
-			}
-			if ok && got != tt.wantLimit {
-				t.Fatalf("limit=%d want %d", got, tt.wantLimit)
+			if got != tt.wantLimit || ok != tt.wantRetry {
+				t.Fatalf("limit=%d ok=%v; want limit=%d ok=%v", got, ok, tt.wantLimit, tt.wantRetry)
 			}
 		})
+	}
+}
+
+func TestCapRetryHeadroom(t *testing.T) {
+	const mi = uint64(1 << 20)
+	first := uint64(256 * mi)
+	proposed := uint64(512 * mi)
+	tests := []struct {
+		name               string
+		filesOK            bool
+		maxRaw, currentRaw string
+		want               uint64
+		wantOK             bool
+	}{
+		{"unknown parent", false, "", "", proposed, true},
+		{`parent max "max"`, true, "max\n", "0\n", proposed, true},
+		{
+			"headroom below the first limit",
+			true,
+			strconv.FormatUint(400*mi, 10),
+			strconv.FormatUint(100*mi, 10),
+			200 * mi, // 400-100 unused, minus the 100 MiB reserve
+			false,
+		},
+		{
+			"headroom between first limit and 2x",
+			true,
+			strconv.FormatUint(450*mi, 10) + "\n",
+			"0\n",
+			350 * mi, // 450 unused, minus the 100 MiB reserve
+			true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			unused, known := uint64(0), false
+			if tt.filesOK {
+				unused, known = parentUnused(tt.maxRaw, tt.currentRaw)
+			}
+			got, ok := capRetryHeadroom(first, proposed, unused, known)
+			if got != tt.want || ok != tt.wantOK {
+				t.Fatalf("limit=%d ok=%v; want limit=%d ok=%v (unused=%d known=%v)", got, ok, tt.want, tt.wantOK, unused, known)
+			}
+		})
+	}
+}
+
+func TestParentHeadroom(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("parent cgroup files are read on linux")
+	}
+	root := t.TempDir()
+	l := NewLauncher()
+	l.CgroupRoot = root
+	if _, ok := l.parentHeadroom(); ok {
+		t.Fatal("missing parent files should be unknown")
+	}
+	if err := os.WriteFile(filepath.Join(root, "memory.max"), []byte("max\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "memory.current"), []byte("10\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.parentHeadroom(); ok {
+		t.Fatal(`memory.max "max" should be unknown`)
+	}
+	const maxB, curB = uint64(800 << 20), uint64(150 << 20)
+	if err := os.WriteFile(filepath.Join(root, "memory.max"), []byte(strconv.FormatUint(maxB, 10)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "memory.current"), []byte(strconv.FormatUint(curB, 10)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unused, ok := l.parentHeadroom()
+	if !ok || unused != maxB-curB {
+		t.Fatalf("unused=%d ok=%v; want %d", unused, ok, maxB-curB)
+	}
+}
+
+func TestLauncherNoRetryWhenCgroupSetupFails(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("cgroup setup is implemented on linux")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "cg")
+	calls := filepath.Join(dir, "calls")
+	mustFakeCgroup(t, root, "oom_kill 1\n", "1")
+	shim := filepath.Join(dir, "haetae-inventory")
+	script := fmt.Sprintf("#!/bin/sh\necho start >> %q\nexit 0\n", calls)
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Unix(0, 100)
+	t2 := time.Unix(0, 200)
+	var n int
+	l := NewLauncher()
+	l.HelperPath = shim
+	l.CgroupRoot = root
+	l.Timeout = 5 * time.Second
+	l.MemBytes = 256 << 20
+	l.memAvailable = func() (uint64, error) { return 4 << 30, nil }
+	l.Now = func() time.Time {
+		n++
+		if n == 1 {
+			return t1
+		}
+		return t2
+	}
+	blocker := filepath.Join(root, "haetae-inventory-"+strconv.FormatInt(t2.UnixNano(), 10))
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "node:22-bookworm"})
+	if res.Status != StatusOOM {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if !strings.Contains(res.Error, "256 MiB") {
+		t.Fatalf("oom reason must name the first cap: %q", res.Error)
+	}
+	if got := readCalls(t, calls); len(got) != 1 {
+		t.Fatalf("helper calls = %v; want exactly one", got)
+	}
+}
+
+func TestLauncherNoRetryWhenLeafRemains(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("cgroup teardown is implemented on linux")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "cg")
+	calls := filepath.Join(dir, "calls")
+	pidfile := filepath.Join(dir, "pid")
+	mustFakeCgroup(t, root, "oom_kill 1\n", "1")
+	self, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		self = os.Args[0]
+	}
+	shim := filepath.Join(dir, "haetae-inventory")
+	script := fmt.Sprintf("#!/bin/sh\nexport GO_WANT_HELPER_PROCESS=1\nexport HELPER_MODE=sticky\nexport HELPER_PIDFILE=%q\nexport HELPER_CALLS=%q\nexport HELPER_CGROOT=%q\nexec %q -test.run=^TestHelperProcess$ -- \"$@\"\n", pidfile, calls, root, self)
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		raw, err := os.ReadFile(pidfile)
+		if err != nil {
+			return
+		}
+		for _, field := range strings.Fields(string(raw)) {
+			pid, _ := strconv.Atoi(field)
+			if pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	l := NewLauncher()
+	l.HelperPath = shim
+	l.CgroupRoot = root
+	l.Timeout = 15 * time.Second
+	l.MemBytes = 256 << 20
+	l.memAvailable = func() (uint64, error) { return 4 << 30, nil }
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "node:22-bookworm"})
+	if res.Status != StatusOOM {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if got := readCalls(t, calls); len(got) != 1 {
+		t.Fatalf("helper calls = %v; want exactly one", got)
 	}
 }
 

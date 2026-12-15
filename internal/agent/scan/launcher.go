@@ -128,16 +128,19 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 	}
 
 	mem := l.memBytes()
-	first := l.runOnce(ctx, bin, args, mem)
-	if first.Status != StatusOOM {
+	first, _, leafGone := l.runOnce(ctx, bin, args, mem, false)
+	// A leaf that still holds PIDs is still inside the parent's MemoryMax.
+	// Starting the larger retry beside it can push the unit over the limit.
+	if first.Status != StatusOOM || !leafGone {
 		return first
 	}
 	return l.retryAfterOOM(ctx, req, bin, args, mem, first)
 }
 
-// retryAfterOOM runs the helper once more at the limit from retryLimit. A
-// retry that does not succeed returns the first failure unchanged, so the
-// scan still reports "scan failed: oom" with its reason.
+// retryAfterOOM runs the helper once more at the limit from retryLimit,
+// capped by parent-cgroup headroom. A retry that does not succeed, or that
+// cannot run inside a fresh cgroup leaf, returns the first failure unchanged,
+// so the scan still reports "scan failed: oom" with its reason.
 func (l *Launcher) retryAfterOOM(ctx context.Context, req LaunchRequest, bin string, args []string, mem int64, first LaunchResult) LaunchResult {
 	read := l.memAvailable
 	if read == nil {
@@ -151,7 +154,17 @@ func (l *Launcher) retryAfterOOM(ctx context.Context, req LaunchRequest, bin str
 	if !ok {
 		return first
 	}
-	retry := l.runOnce(ctx, bin, args, int64(limit)) //nolint:gosec // G115: bounded by retryLimit
+	unused, known := l.parentHeadroom()
+	limit, ok = capRetryHeadroom(uint64(mem), limit, unused, known) //nolint:gosec // G115: configured limit
+	if !ok {
+		return first
+	}
+	// The retry must not fall back to RLIMIT_AS: that runs outside the leaf
+	// and still charges the parent's MemoryMax.
+	retry, started, _ := l.runOnce(ctx, bin, args, int64(limit), true) //nolint:gosec // G115: bounded by retryLimit and headroom
+	if !started {
+		return first
+	}
 	ref := req.DockerImage
 	if ref == "" {
 		ref = req.Registry
@@ -164,7 +177,11 @@ func (l *Launcher) retryAfterOOM(ctx context.Context, req LaunchRequest, bin str
 }
 
 // runOnce runs the helper once under the memory limit mem (bytes).
-func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem int64) LaunchResult {
+// requireCgroup refuses the RLIMIT_AS fallback: if the leaf cannot be created
+// or memory.max cannot be written, started is false and no process is executed.
+// The first attempt passes false and keeps today's fallback. leafGone is false
+// when a leaf was left behind (PIDs still present, or the directory remains).
+func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem int64, requireCgroup bool) (res LaunchResult, started, leafGone bool) {
 	timeout := l.timeout()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -200,27 +217,42 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 		return cmd
 	}
 
+	// leafGone is a named result so teardown, which runs as a defer, can
+	// overwrite it after the return values are chosen.
+	leafGone = true
+	finish := func(r LaunchResult) (LaunchResult, bool, bool) {
+		return r, started, leafGone
+	}
+
 	cgroupPath, limited, cgroupErr := l.setupCgroup(mem)
 	if cgroupErr != nil {
+		if requireCgroup {
+			return LaunchResult{}, false, true
+		}
 		cgroupPath = ""
 		limited = false
 	}
 	if cgroupPath != "" {
-		defer l.teardownCgroup(cgroupPath)
+		defer func() {
+			leafGone = l.teardownCgroup(cgroupPath)
+		}()
 	}
 
-	started := l.now()
+	startedAt := l.now()
+	// Reaching startInCgroup means this attempt did exec (or tried to). A
+	// requireCgroup setup failure returned above and never gets here.
+	started = true
 	cmd, err := l.startInCgroup(newCmd, cgroupPath, mem)
 	if err != nil {
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:  StatusFailed,
 			Error:   clipError(fmt.Sprintf("start helper: %v", err)),
 			Limited: limited,
-		}
+		})
 	}
 	waitErr := cmd.Wait()
 	finished := l.now()
-	_ = started
+	_ = startedAt
 	_ = finished
 
 	oom := false
@@ -232,31 +264,31 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 
 	if runCtx.Err() == context.DeadlineExceeded || errors.Is(waitErr, context.DeadlineExceeded) {
 		killProcessGroup(cmd)
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:  StatusTimeout,
 			Error:   "inventory timed out",
 			Limited: limited,
-		}
+		})
 	}
 	if oom {
 		cap := mem
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:     StatusOOM,
 			Error:      clipError(fmt.Sprintf("image over inventory cap (%s)", formatMemCap(cap))),
 			Limited:    limited,
 			PeakMemory: peak,
-		}
+		})
 	}
 
 	out := stdout.Bytes()
 	if len(out) > maxHelperOutput {
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:      StatusFailed,
 			Error:       "inventory output too large",
 			Limited:     limited,
 			RawTooLarge: true,
 			PeakMemory:  peak,
-		}
+		})
 	}
 
 	exitCode := 0
@@ -265,12 +297,12 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 		if errors.As(waitErr, &ee) {
 			exitCode = ee.ExitCode()
 		} else {
-			return LaunchResult{
+			return finish(LaunchResult{
 				Status:     StatusFailed,
 				Error:      clipError(fmt.Sprintf("helper: %v; %s", waitErr, stderr.String())),
 				Limited:    limited,
 				PeakMemory: peak,
-			}
+			})
 		}
 	}
 
@@ -278,12 +310,12 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 	case 0:
 		doc, err := parseHelperJSON(out)
 		if err != nil {
-			return LaunchResult{
+			return finish(LaunchResult{
 				Status:     StatusFailed,
 				Error:      clipError("malformed inventory JSON: " + err.Error()),
 				Limited:    limited,
 				PeakMemory: peak,
-			}
+			})
 		}
 		if !limited {
 			doc.ToolVersion = appendLimitedFalse(doc.ToolVersion)
@@ -291,32 +323,32 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 		if peak == 0 {
 			peak = doc.PeakRSSBytes
 		}
-		return LaunchResult{Status: StatusOK, Doc: doc, Limited: limited, PeakMemory: peak}
+		return finish(LaunchResult{Status: StatusOK, Doc: doc, Limited: limited, PeakMemory: peak})
 	case 2:
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:     StatusUnsupported,
 			Error:      clipError(firstLine(stderr.String(), "unsupported image")),
 			Limited:    limited,
 			PeakMemory: peak,
-		}
+		})
 	case 3:
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:     StatusFailed,
 			Error:      clipError(firstLine(stderr.String(), "too many packages")),
 			Limited:    limited,
 			PeakMemory: peak,
-		}
+		})
 	default:
 		msg := firstLine(stderr.String(), fmt.Sprintf("inventory exit %d", exitCode))
 		if cgroupErr != nil && !limited {
 			msg = msg + " (cgroup: " + cgroupErr.Error() + ")"
 		}
-		return LaunchResult{
+		return finish(LaunchResult{
 			Status:     StatusFailed,
 			Error:      clipError(msg),
 			Limited:    limited,
 			PeakMemory: peak,
-		}
+		})
 	}
 }
 
@@ -449,12 +481,57 @@ func formatMemCap(n int64) string {
 // retryCeiling is the largest limit the oom retry may use.
 const retryCeiling = 1 << 30
 
+// parentRetryReserve is left free under the parent cgroup's memory.max when
+// sizing an oom retry. That limit also covers the agent and the page cache
+// the killed helper left behind; 100 MiB is the agent reserve.
+const parentRetryReserve = 100 << 20
+
 // retryLimit returns the limit for the one retry after an oom kill: twice
 // first, at most retryCeiling and at most half of memAvailable. ok is false
 // when that is not above first.
 func retryLimit(first, memAvailable uint64) (limit uint64, ok bool) {
 	limit = min(2*first, retryCeiling, memAvailable/2)
 	return limit, limit > first
+}
+
+// capRetryHeadroom applies the parent cgroup's unused memory to a proposed
+// retry limit. known is false when that figure is unknown (the parent files
+// could not be read, or memory.max is "max"); the proposal is then unchanged.
+// Otherwise the limit is at most unused-parentRetryReserve. ok is false when
+// the result is not greater than first, and the caller skips the retry.
+func capRetryHeadroom(first, proposed, unused uint64, known bool) (limit uint64, ok bool) {
+	if !known {
+		return proposed, proposed > first
+	}
+	var room uint64
+	if unused > parentRetryReserve {
+		room = unused - parentRetryReserve
+	}
+	limit = min(proposed, room)
+	return limit, limit > first
+}
+
+// parentUnused parses memory.max and memory.current. The literal "max" means
+// the parent has no limit (unknown). A parse failure is unknown too. Otherwise
+// it returns how many bytes are still under the parent limit (zero when
+// current is already at or past max).
+func parentUnused(maxRaw, currentRaw string) (unused uint64, known bool) {
+	maxText := strings.TrimSpace(maxRaw)
+	if maxText == "" || maxText == "max" {
+		return 0, false
+	}
+	parentMax, err := strconv.ParseUint(maxText, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	current, err := strconv.ParseUint(strings.TrimSpace(currentRaw), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	if current >= parentMax {
+		return 0, true
+	}
+	return parentMax - current, true
 }
 
 // readMemAvailable returns MemAvailable from /proc/meminfo in bytes.
