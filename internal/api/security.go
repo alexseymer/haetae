@@ -325,6 +325,7 @@ func (a *API) handleHostImageUpdates(w http.ResponseWriter, r *http.Request) {
 			"decision":         u.Decision,
 			"reason":           u.Reason,
 			"decidedAt":        rfc3339(u.DecidedAt),
+			"drift":            u.Drift,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"updates": out})

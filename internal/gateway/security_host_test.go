@@ -180,3 +180,29 @@ func (securityStoreAdapter) DemoteGreen(context.Context, uuid.UUID, uuid.UUID, [
 func (securityStoreAdapter) GreenTemplateIDs(context.Context, uuid.UUID, uuid.UUID, int) ([]string, error) {
 	panic("unused")
 }
+
+func TestImageDrift(t *testing.T) {
+	cand := func(status, running, candidate string) *agentv1.ImageCandidate {
+		return &agentv1.ImageCandidate{Status: status, RunningDigest: running, CandidateDigest: candidate}
+	}
+	tests := []struct {
+		name string
+		in   *agentv1.ImageCandidate
+		want string
+	}{
+		{"ok and the same digest is same", cand("ok", "sha256:a", "sha256:a"), store.DriftSame},
+		{"ok and another digest is changed", cand("ok", "sha256:a", "sha256:b"), store.DriftChanged},
+		{"tag_gone is tag_gone", cand("tag_gone", "sha256:a", ""), store.DriftTagGone},
+		{"error with equal digests is never same", cand("error", "sha256:a", "sha256:a"), store.DriftUnknown},
+		{"unknown status is unknown", cand("unknown", "sha256:a", "sha256:a"), store.DriftUnknown},
+		{"ok without a running digest is unknown", cand("ok", "", "sha256:b"), store.DriftUnknown},
+		{"ok without a candidate digest is unknown", cand("ok", "sha256:a", ""), store.DriftUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := imageDrift(tt.in); got != tt.want {
+				t.Fatalf("imageDrift() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

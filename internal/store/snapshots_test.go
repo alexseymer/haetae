@@ -210,3 +210,29 @@ func TestHostSnapshotsAreTenantScoped(t *testing.T) {
 		t.Fatalf("organisation B reads organisation A's snapshot: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestBuildHostSnapshotCarriesDrift(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	org, host := seedBriefingOrg(t, s, "snapdrift")
+	seedSnapshotHost(t, s, org, host, now)
+	if err := s.UpsertImageUpdate(ctx, store.ImageUpdate{
+		OrgID: org.ID, HostID: host.ID, ContainerID: "c1", Image: "nginx:1.27",
+		Decision: "current", Reason: "same digest", Drift: store.DriftChanged,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.BuildHostSnapshot(ctx, org.ID, host.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drift := map[string]string{}
+	for _, c := range got.Containers {
+		drift[c.Name] = c.Drift
+	}
+	if drift["web"] != store.DriftChanged || drift["db"] != "" {
+		t.Fatalf("drift = %v, want web=changed and db empty", drift)
+	}
+}

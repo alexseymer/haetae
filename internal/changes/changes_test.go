@@ -235,3 +235,70 @@ func TestTextGolden(t *testing.T) {
 		t.Fatalf("Text(nil) = %q, want empty", got)
 	}
 }
+
+func withDrift(c Container, drift string) Container {
+	c.Drift = drift
+	return c
+}
+
+func TestTagChanged(t *testing.T) {
+	web := func(image, drift string) Container {
+		c := cont("web", "shop", image, "sha256:a", "running")
+		return withDrift(c, drift)
+	}
+	tests := []struct {
+		name string
+		prev Container
+		cur  Container
+		want []Change
+	}{
+		{
+			name: "same to changed gives one tag_changed",
+			prev: web("nginx:1.27", "same"),
+			cur:  web("nginx:1.27", "changed"),
+			want: []Change{{Kind: KindTagChanged, Stack: "shop", Container: "web",
+				Detail: "tag nginx:1.27 now points to another image"}},
+		},
+		{
+			name: "changed to changed gives none",
+			prev: web("nginx:1.27", "changed"),
+			cur:  web("nginx:1.27", "changed"),
+		},
+		{
+			name: "same to tag_gone says the tag no longer exists",
+			prev: web("nginx:1.27", "same"),
+			cur:  web("nginx:1.27", "tag_gone"),
+			want: []Change{{Kind: KindTagChanged, Stack: "shop", Container: "web",
+				Detail: "tag nginx:1.27 no longer exists"}},
+		},
+		{
+			name: "unknown to same gives none",
+			prev: web("nginx:1.27", "unknown"),
+			cur:  web("nginx:1.27", "same"),
+		},
+		{
+			name: "pinned semver tag gets the pinned suffix",
+			prev: web("app:1.2.3", "same"),
+			cur:  web("app:1.2.3", "changed"),
+			want: []Change{{Kind: KindTagChanged, Stack: "shop", Container: "web",
+				Detail: "tag app:1.2.3 now points to another image (pinned version)"}},
+		},
+		{
+			name: "latest gets no pinned suffix",
+			prev: web("app:latest", "same"),
+			cur:  web("app:latest", "changed"),
+			want: []Change{{Kind: KindTagChanged, Stack: "shop", Container: "web",
+				Detail: "tag app:latest now points to another image"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := snap(t0, -1, nil, tt.prev)
+			cur := snap(t1, -1, nil, tt.cur)
+			got := Compute(prev, cur, nil)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Compute() =\n%#v\nwant\n%#v", got, tt.want)
+			}
+		})
+	}
+}
