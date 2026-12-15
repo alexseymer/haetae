@@ -77,6 +77,8 @@ func seedTwoOrgs(t *testing.T) twoOrgs {
 	seedM7TenantRows(t, s, o.orgB, o.hostB, "b")
 	seedM8TenantRows(t, s, o.orgA, o.hostA, "a")
 	seedM8TenantRows(t, s, o.orgB, o.hostB, "b")
+	seedA05TenantRows(t, s, o.orgA, o.hostA)
+	seedA05TenantRows(t, s, o.orgB, o.hostB)
 	return o
 }
 
@@ -199,6 +201,8 @@ var tenantTables = []string{
 	"ai_evidence", "ai_usage", "ai_actions",
 	// H3 append-only audit log.
 	"audit_log",
+	// Change report snapshots (0019).
+	"host_snapshots",
 }
 
 // A query with no WHERE clause at all, run as the scoped role, returns only
