@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // Port is a published container port binding.
@@ -52,6 +53,7 @@ func (s *Store) ReplaceContainers(ctx context.Context, orgID, hostID uuid.UUID, 
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	ids := make([]string, 0, len(cs))
+	batch := &pgx.Batch{}
 	for _, c := range cs {
 		ports, err := json.Marshal(c.Ports)
 		if err != nil {
@@ -60,7 +62,7 @@ func (s *Store) ReplaceContainers(ctx context.Context, orgID, hostID uuid.UUID, 
 		if ports == nil {
 			ports = []byte("[]")
 		}
-		_, err = tx.Exec(ctx, `
+		batch.Queue(`
 			INSERT INTO containers (
 				org_id, host_id, container_id, name, stack, service, image, image_version,
 				state, status, health, restart_count, oom_killed, exit_code, ports,
@@ -92,10 +94,20 @@ func (s *Store) ReplaceContainers(ctx context.Context, orgID, hostID uuid.UUID, 
 			c.State, c.Status, c.Health, c.RestartCount, c.OOMKilled, c.ExitCode, ports,
 			c.CreatedAt, c.StartedAt,
 		)
-		if err != nil {
+		ids = append(ids, c.ContainerID)
+	}
+
+	if len(cs) > 0 {
+		br := tx.SendBatch(ctx, batch)
+		for range cs {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return fmt.Errorf("store: ReplaceContainers: %w", err)
+			}
+		}
+		if err := br.Close(); err != nil {
 			return fmt.Errorf("store: ReplaceContainers: %w", err)
 		}
-		ids = append(ids, c.ContainerID)
 	}
 
 	switch {
