@@ -83,7 +83,7 @@ func scanImageUpdate(row pgx.Row) (ImageUpdate, error) {
 
 const (
 	maxOutboundRowsPerHost = 5000
-	outboundRetentionDays  = 30
+	OutboundRetentionDays  = 30
 )
 
 // ReplaceMisconfigs upserts the current findings (preserving first_seen) and
@@ -215,7 +215,7 @@ func (s *Store) UpsertOutbound(ctx context.Context, orgID, hostID uuid.UUID, con
 	_, err = tx.Exec(ctx, `
 		DELETE FROM outbound_conns
 		WHERE host_id = $1 AND last_seen < now() - make_interval(days => $2)`,
-		hostID, outboundRetentionDays)
+		hostID, OutboundRetentionDays)
 	if err != nil {
 		return fmt.Errorf("store: UpsertOutbound: %w", err)
 	}
@@ -229,7 +229,7 @@ func (s *Store) UpsertOutbound(ctx context.Context, orgID, hostID uuid.UUID, con
 // across all hosts (maintenance).
 func (s *Store) PurgeOutboundOlderThan(ctx context.Context, days int) (int64, error) {
 	if days <= 0 {
-		days = outboundRetentionDays
+		days = OutboundRetentionDays
 	}
 	tag, err := s.pool.Exec(ctx, `
 		DELETE FROM outbound_conns WHERE last_seen < now() - make_interval(days => $1)`, days)

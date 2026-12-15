@@ -39,6 +39,7 @@ type MetricsMaintainer interface {
 	PruneSessions(ctx context.Context, now time.Time) error
 	ExpireStaleDeploys(ctx context.Context, now time.Time, olderThan time.Duration) (int, error)
 	PruneDeploys(ctx context.Context) error
+	PurgeOutboundOlderThan(ctx context.Context, days int) (int64, error)
 }
 
 // MaintainMetrics runs partition management, rollups and retention once, then
@@ -74,6 +75,9 @@ func maintainOnce(ctx context.Context, m MetricsMaintainer, log *slog.Logger) {
 	}
 	if err := m.PruneLogs(ctx, now, LogEventRetention, LogTemplateRetention); err != nil {
 		log.Error("prune logs", "err", err)
+	}
+	if _, err := m.PurgeOutboundOlderThan(ctx, store.OutboundRetentionDays); err != nil {
+		log.Error("purge outbound connections", "err", err)
 	}
 	if err := m.PruneSessions(ctx, now); err != nil {
 		log.Error("prune sessions", "err", err)
