@@ -36,6 +36,9 @@ run Docker sockets (flag wins over env over default):
       passed to haetae-inventory (default: agent's socket)
   --deploy-docker-host / HAETAE_AGENT_DEPLOY_DOCKER_HOST
       DOCKER_HOST for deploy/ingress CLI (unix:///absolute/path; default: unset)
+run host mode (flag wins over env; default deploy):
+  --mode observe|restart|deploy / HAETAE_AGENT_MODE
+      local ceiling set on the host; observe refuses every change, restart refuses deploys
 `
 
 const defaultStateDir = "/var/lib/haetae-agent"
@@ -142,6 +145,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	hostMode, err := agent.ParseMode(ra.Mode)
+	if err != nil {
+		return err
+	}
+	policy := agent.NewPolicy(autonomyCap, log.With("component", "policy"))
+	policy.SetMode(hostMode)
+	log.Info("host mode", "mode", hostMode)
 	id, err := agent.LoadIdentity(ra.StateDir)
 	if err != nil {
 		return err
@@ -255,7 +265,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		Watcher:       watcher,
 		StateDir:      ra.StateDir,
 
-		Policy:           agent.NewPolicy(autonomyCap, log.With("component", "policy")),
+		Policy:           policy,
 		RestartContainer: guard.restart,
 	})
 }

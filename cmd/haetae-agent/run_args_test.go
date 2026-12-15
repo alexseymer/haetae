@@ -288,3 +288,45 @@ func TestWarnUnsetProxySockets(t *testing.T) {
 		t.Fatalf("want only the deploy setting named, got %q", got)
 	}
 }
+
+func TestParseRunArgsModeDefaultsEmpty(t *testing.T) {
+	got, err := parseRunArgs(nil, lookupUnset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "" {
+		t.Fatalf("mode = %q, want empty (deploy by default)", got.Mode)
+	}
+}
+
+func TestParseRunArgsModeFlagWinsOverEnv(t *testing.T) {
+	env := map[string]string{envAgentMode: "deploy"}
+	got, err := parseRunArgs([]string{"--mode", "observe"}, lookupEnv(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "observe" {
+		t.Fatalf("mode = %q, want observe", got.Mode)
+	}
+}
+
+func TestParseRunArgsModeFromEnv(t *testing.T) {
+	env := map[string]string{envAgentMode: "restart"}
+	got, err := parseRunArgs(nil, lookupEnv(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "restart" {
+		t.Fatalf("mode = %q, want restart", got.Mode)
+	}
+}
+
+func TestParseRunArgsModeEmptyIsError(t *testing.T) {
+	if _, err := parseRunArgs([]string{"--mode", ""}, lookupUnset); err == nil {
+		t.Fatal("empty --mode: want error")
+	}
+	env := map[string]string{envAgentMode: ""}
+	if _, err := parseRunArgs(nil, lookupEnv(env)); err == nil {
+		t.Fatal("empty HAETAE_AGENT_MODE: want error")
+	}
+}

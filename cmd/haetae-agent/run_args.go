@@ -17,6 +17,7 @@ const (
 	envAgentDockerSocket     = "HAETAE_AGENT_DOCKER_SOCKET"
 	envInventoryDockerSocket = "HAETAE_AGENT_INVENTORY_DOCKER_SOCKET"
 	envDeployDockerHost      = "HAETAE_AGENT_DEPLOY_DOCKER_HOST"
+	envAgentMode             = "HAETAE_AGENT_MODE"
 	defaultDockerSocket      = "/var/run/docker.sock"
 )
 
@@ -38,6 +39,9 @@ type runArgs struct {
 	HTTPPort       int
 	HTTPSPort      int
 	MaxAutonomy    string
+	// Mode is the raw --mode value (flag, else env, else empty). The caller
+	// validates it with agent.ParseMode; empty means deploy.
+	Mode string
 }
 
 // socketPathPattern is the allowlist for a Docker socket path: absolute,
@@ -63,6 +67,7 @@ func parseRunArgs(args []string, lookup func(string) (string, bool)) (runArgs, e
 	httpPort := fs.Int("ingress-http-port", 80, "host port published for HTTP ingress")
 	httpsPort := fs.Int("ingress-https-port", 443, "host port published for HTTPS ingress")
 	maxAutonomy := fs.String("max-autonomy", agent.LevelAct, "highest operator autonomy this agent accepts: report, suggest or act")
+	hostMode := fs.String("mode", "", "host mode: observe, restart or deploy (env "+envAgentMode+"; default deploy)")
 	if err := fs.Parse(args); err != nil {
 		return runArgs{}, err
 	}
@@ -86,6 +91,12 @@ func parseRunArgs(args []string, lookup func(string) (string, bool)) (runArgs, e
 		return runArgs{}, err
 	}
 
+	modeEnv, modeEnvSet := lookup(envAgentMode)
+	mode, err := resolveMode(*hostMode, set["mode"], modeEnv, modeEnvSet)
+	if err != nil {
+		return runArgs{}, err
+	}
+
 	return runArgs{
 		StateDir:              *stateDir,
 		DockerSocket:          sock,
@@ -99,7 +110,26 @@ func parseRunArgs(args []string, lookup func(string) (string, bool)) (runArgs, e
 		HTTPPort:              *httpPort,
 		HTTPSPort:             *httpsPort,
 		MaxAutonomy:           *maxAutonomy,
+		Mode:                  mode,
 	}, nil
+}
+
+// resolveMode applies flag over env. A flag or variable that is set but
+// empty is an error, like the other settings in this file.
+func resolveMode(flagVal string, flagSet bool, envVal string, envSet bool) (string, error) {
+	switch {
+	case flagSet:
+		if flagVal == "" {
+			return "", errors.New("--mode is set but empty")
+		}
+		return flagVal, nil
+	case envSet:
+		if envVal == "" {
+			return "", fmt.Errorf("%s is set but empty", envAgentMode)
+		}
+		return envVal, nil
+	}
+	return "", nil
 }
 
 func resolveSocketPath(flagName, envName, flagVal string, flagSet bool, envVal string, envSet bool, defaultVal string) (string, bool, error) {

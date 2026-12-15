@@ -45,6 +45,37 @@ func normalizeLevel(l string) string {
 	}
 }
 
+// Mode is the host mode: a local ceiling on what the agent does to its
+// Host. The server cannot raise it. observe refuses every command that
+// changes the host; restart refuses deploys.
+type Mode string
+
+const (
+	ModeObserve Mode = "observe"
+	ModeRestart Mode = "restart"
+	ModeDeploy  Mode = "deploy"
+)
+
+// ParseMode validates the --mode flag value. The empty string is deploy, so
+// an upgraded agent without the flag keeps today's behaviour.
+func ParseMode(s string) (Mode, error) {
+	switch Mode(s) {
+	case "":
+		return ModeDeploy, nil
+	case ModeObserve, ModeRestart, ModeDeploy:
+		return Mode(s), nil
+	}
+	return "", fmt.Errorf("invalid --mode %q: want observe, restart or deploy", s)
+}
+
+// modeAllows lists the command kinds each mode allows. Kinds not listed are
+// refused. A nil map allows every kind the policy knows.
+var modeAllows = map[Mode]map[string]bool{
+	ModeObserve: {"ping": true, "query_logs": true, "scan_container": true, "scan_image": true},
+	ModeRestart: {"ping": true, "query_logs": true, "scan_container": true, "scan_image": true, "restart_container": true, "pull_image": true},
+	ModeDeploy:  nil,
+}
+
 // ParseMaxAutonomy validates the --max-autonomy flag value.
 func ParseMaxAutonomy(s string) (string, error) {
 	switch s {
@@ -60,6 +91,7 @@ type Policy struct {
 	mu     sync.Mutex
 	server string
 	cap    string
+	mode   Mode
 	log    *slog.Logger
 }
 
@@ -72,7 +104,15 @@ func NewPolicy(localCap string, log *slog.Logger) *Policy {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Policy{server: LevelReport, cap: normalizeLevel(localCap), log: log}
+	return &Policy{server: LevelReport, cap: normalizeLevel(localCap), mode: ModeDeploy, log: log}
+}
+
+// SetMode sets the host mode. Call it once at start, before the policy is
+// used by a session.
+func (p *Policy) SetMode(m Mode) {
+	p.mu.Lock()
+	p.mode = m
+	p.mu.Unlock()
 }
 
 // SetServerLevel records the level announced by the server.
@@ -128,6 +168,12 @@ func commandKind(cmd *agentv1.Command) string {
 // Check returns "" if cmd is allowed at the current effective level, else
 // the refusal text. Unknown kinds return "unsupported command".
 func (p *Policy) Check(cmd *agentv1.Command) string {
+	p.mu.Lock()
+	mode := p.mode
+	p.mu.Unlock()
+	if allowed := modeAllows[mode]; allowed != nil && !allowed[commandKind(cmd)] {
+		return fmt.Sprintf("refused: host mode is %s", mode)
+	}
 	return checkAllowed(p.Effective(), cmd)
 }
 

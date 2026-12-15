@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,3 +280,75 @@ func TestDispatchRestartWithoutHandlerIsUnsupported(t *testing.T) {
 }
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestParseMode(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Mode
+		err  bool
+	}{
+		{"", ModeDeploy, false},
+		{"observe", ModeObserve, false},
+		{"restart", ModeRestart, false},
+		{"deploy", ModeDeploy, false},
+		{"Observe", "", true},
+		{"x", "", true},
+	} {
+		got, err := ParseMode(tc.in)
+		if (err != nil) != tc.err {
+			t.Fatalf("ParseMode(%q) error = %v, want error %v", tc.in, err, tc.err)
+		}
+		if got != tc.want {
+			t.Fatalf("ParseMode(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestModeRefusesWrites(t *testing.T) {
+	// The refusals are written out here, not read from modeAllows, so that
+	// a change to the table cannot also change the expectation.
+	refused := map[Mode][]string{
+		ModeObserve: {"restart_container", "pull_image", "deploy", "remove_project"},
+		ModeRestart: {"deploy", "remove_project"},
+		ModeDeploy:  nil,
+	}
+	for _, mode := range []Mode{ModeObserve, ModeRestart, ModeDeploy} {
+		withMode := NewPolicy(LevelAct, nil)
+		withMode.SetServerLevel(LevelAct)
+		withMode.SetMode(mode)
+		plain := NewPolicy(LevelAct, nil)
+		plain.SetServerLevel(LevelAct)
+		for kind := range commandClasses {
+			cmd := kindCommand(kind, agentv1.Authorization_AUTHORIZATION_AUTO)
+			got := withMode.Check(cmd)
+			if slices.Contains(refused[mode], kind) {
+				want := "refused: host mode is " + string(mode)
+				if got != want {
+					t.Errorf("mode %s, %s: got %q, want %q", mode, kind, got, want)
+				}
+				continue
+			}
+			if want := plain.Check(cmd); got != want {
+				t.Errorf("mode %s, %s: got %q, want the unmoded result %q", mode, kind, got, want)
+			}
+		}
+	}
+}
+
+func TestModeRefusalOverridesAutonomy(t *testing.T) {
+	p := NewPolicy(LevelAct, nil)
+	p.SetServerLevel(LevelAct)
+	p.SetMode(ModeObserve)
+	got := p.Check(kindCommand("restart_container", agentv1.Authorization_AUTHORIZATION_AUTO))
+	if !strings.Contains(got, "host mode is observe") {
+		t.Fatalf("got %q, want the host mode refusal", got)
+	}
+}
+
+func TestDefaultModeKeepsBehaviour(t *testing.T) {
+	p := NewPolicy(LevelAct, nil)
+	p.SetServerLevel(LevelAct)
+	if got := p.Check(kindCommand("deploy", agentv1.Authorization_AUTHORIZATION_UNSPECIFIED)); got != "" {
+		t.Fatalf("deploy in default mode refused: %q", got)
+	}
+}
