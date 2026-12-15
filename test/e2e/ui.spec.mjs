@@ -527,7 +527,8 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       const text = await row.innerText();
       assert.match(text, /Online/);
       assert.match(text, /\d+\/\d+/); // running/total
-      assert.match(text, /linux/i);
+      // The OS is the distribution name ("Debian GNU/Linux 13", "Ubuntu 24.04"), not always "Linux".
+      assert.match(text, /linux|ubuntu|debian|alpine|fedora|rocky|alma|red hat|suse|arch/i);
       const href = await row.getByRole("link", { name: "e2e-host", exact: true }).getAttribute("href");
       assert.ok(href && href.startsWith("/hosts/"));
       hostId = href.replace("/hosts/", "");
