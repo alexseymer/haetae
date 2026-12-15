@@ -2,8 +2,10 @@ package imagecheck
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +18,12 @@ type Emitter interface {
 	PutImageCandidates(*agentv1.ImageCandidates)
 }
 
+// maxLookupsPerRound caps the registry lookups of one Check.
+const maxLookupsPerRound = 200
+
+// envImageCheck turns every registry request off when set to "off".
+const envImageCheck = "HAETAE_AGENT_IMAGECHECK"
+
 // Checker looks up registry digests for running containers.
 type Checker struct {
 	Docker   *dockerapi.Client
@@ -27,6 +35,14 @@ type Checker struct {
 	Jitter   time.Duration // default 1h
 	// FirstDelay is the settle time before the first Check (default 30s).
 	FirstDelay time.Duration
+	// Disabled makes Run and Check make no registry request.
+	Disabled bool
+}
+
+// roundState is what one Check shares between its images.
+type roundState struct {
+	lookups int  // registry lookups started in this round
+	limited bool // a 429 ended the round; the rest make no request
 }
 
 // New returns a Checker.
@@ -42,11 +58,16 @@ func New(docker *dockerapi.Client, emit Emitter, log *slog.Logger) *Checker {
 		Now:      time.Now,
 		Interval: 24 * time.Hour,
 		Jitter:   time.Hour,
+		Disabled: os.Getenv(envImageCheck) == "off",
 	}
 }
 
 // Run emits candidates daily (with jitter) until ctx ends.
 func (c *Checker) Run(ctx context.Context) {
+	if c.Disabled {
+		c.Log.Info("image check disabled")
+		return
+	}
 	first := c.FirstDelay
 	if first <= 0 {
 		first = 30 * time.Second
@@ -73,7 +94,7 @@ func (c *Checker) Run(ctx context.Context) {
 
 // Check looks up every running container image and emits ImageCandidates.
 func (c *Checker) Check(ctx context.Context) {
-	if c.Docker == nil {
+	if c.Disabled || c.Docker == nil {
 		return
 	}
 	list, err := c.Docker.ListContainers(ctx, false)
@@ -81,19 +102,25 @@ func (c *Checker) Check(ctx context.Context) {
 		c.Log.Debug("imagecheck list", "err", err)
 		return
 	}
-	out := &agentv1.ImageCandidates{}
-	for _, ctr := range list {
-		cand := c.one(ctx, ctr)
-		if cand != nil {
-			out.Candidates = append(out.Candidates, cand)
-		}
-	}
+	out := &agentv1.ImageCandidates{Candidates: c.round(ctx, list)}
 	if c.Emit != nil && len(out.Candidates) > 0 {
 		c.Emit.PutImageCandidates(out)
 	}
 }
 
-func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary) *agentv1.ImageCandidate {
+// round checks each container's image in order, under maxLookupsPerRound.
+func (c *Checker) round(ctx context.Context, list []dockerapi.ContainerSummary) []*agentv1.ImageCandidate {
+	var out []*agentv1.ImageCandidate
+	st := &roundState{}
+	for _, ctr := range list {
+		if cand := c.one(ctx, ctr, st); cand != nil {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *roundState) *agentv1.ImageCandidate {
 	ref := ctr.Image
 	cand := &agentv1.ImageCandidate{
 		ContainerId: ctr.ID,
@@ -111,22 +138,45 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary) *agen
 		return cand
 	}
 
-	img, err := c.Docker.InspectImage(ctx, ref)
-	if err == nil {
-		cand.RunningDigest = repoDigest(img.RepoDigests, ref)
+	if c.Docker != nil {
+		img, err := c.Docker.InspectImage(ctx, ref)
+		if err == nil {
+			cand.RunningDigest = repoDigest(img.RepoDigests, ref)
+		}
 	}
 
+	if st.limited {
+		return unknownCandidate(cand, "registry rate limit")
+	}
+	if st.lookups >= maxLookupsPerRound {
+		return unknownCandidate(cand, "daily lookup limit reached")
+	}
+	st.lookups++
 	info, err := c.Registry.Lookup(ctx, ref)
-	if err != nil {
-		cand.Status = "unknown"
-		cand.Error = clip(err.Error(), 200)
+	switch {
+	case errors.Is(err, ErrTagNotFound):
+		cand.Status = "tag_gone"
 		return cand
+	case errors.Is(err, ErrRateLimited):
+		st.limited = true
+		c.Log.Warn("registry rate limit, the rest of this check is not looked up")
+		return unknownCandidate(cand, "registry rate limit")
+	case errors.Is(err, ErrUnauthorized):
+		return unknownCandidate(cand, "registry needs credentials")
+	case err != nil:
+		return unknownCandidate(cand, clip("registry unreachable: "+err.Error(), 200))
 	}
 	cand.CandidateDigest = info.Digest
 	if !info.CreatedAt.IsZero() {
 		cand.CandidateCreatedUnixMs = info.CreatedAt.UnixMilli()
 	}
 	cand.Status = "ok"
+	return cand
+}
+
+func unknownCandidate(cand *agentv1.ImageCandidate, reason string) *agentv1.ImageCandidate {
+	cand.Status = "unknown"
+	cand.Error = reason
 	return cand
 }
 

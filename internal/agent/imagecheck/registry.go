@@ -11,9 +11,40 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
+
+var (
+	// ErrTagNotFound: the registry answered 404 for the manifest of the tag.
+	ErrTagNotFound = errors.New("registry: tag not found")
+	// ErrRateLimited: the registry answered 429. Use errors.As with *RateLimitError for RetryAfter.
+	ErrRateLimited = errors.New("registry: rate limited")
+	// ErrUnauthorized: the registry needs credentials this agent does not have.
+	ErrUnauthorized = errors.New("registry: needs credentials")
+)
+
+// RateLimitError is a 429 from the registry. RetryAfter is the Retry-After
+// value in seconds, zero when the header is absent or not a number.
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	return ErrRateLimited.Error() + " (retry after " + e.RetryAfter.String() + ")"
+}
+
+// Is makes errors.Is(err, ErrRateLimited) match a *RateLimitError.
+func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+
+func retryAfter(h string) time.Duration {
+	secs, err := strconv.Atoi(strings.TrimSpace(h))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return time.Duration(secs) * time.Second
+}
 
 const (
 	maxManifestBytes = 4 << 20
@@ -107,6 +138,9 @@ func (c *RegistryClient) Lookup(ctx context.Context, ref string) (ManifestInfo, 
 		digest = "sha256:" + hex.EncodeToString(sum[:])
 	}
 	created, err := configCreated(ctx, c, scheme, host, repo, body)
+	if errors.Is(err, ErrRateLimited) {
+		return ManifestInfo{}, err
+	}
 	if err != nil {
 		return ManifestInfo{Digest: digest}, nil // digest still useful
 	}
@@ -146,7 +180,15 @@ func (c *RegistryClient) getManifest(ctx context.Context, rawURL, host, repo str
 		return nil, "", "", err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return nil, "", "", fmt.Errorf("%w: manifest %s", ErrTagNotFound, rawURL)
+	case http.StatusUnauthorized:
+		return nil, "", "", fmt.Errorf("%w: manifest %s", ErrUnauthorized, rawURL)
+	case http.StatusTooManyRequests:
+		return nil, "", "", &RateLimitError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	default:
 		limited, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, "", "", fmt.Errorf("registry: manifest %s: status %d: %s", rawURL, resp.StatusCode, clip(string(limited), 200))
 	}
@@ -183,14 +225,14 @@ func (c *RegistryClient) doAuth(ctx context.Context, req *http.Request, host, re
 func (c *RegistryClient) bearerToken(ctx context.Context, challenge, repo string) (string, error) {
 	realm, service, scope := parseWWWAuth(challenge)
 	if realm == "" {
-		return "", errors.New("registry: no bearer realm in WWW-Authenticate")
+		return "", fmt.Errorf("%w: no bearer realm in WWW-Authenticate", ErrUnauthorized)
 	}
 	u, err := url.Parse(realm)
 	if err != nil {
 		return "", err
 	}
 	if u.Scheme != "https" {
-		return "", errors.New("registry: token realm must be HTTPS")
+		return "", fmt.Errorf("%w: token realm must be HTTPS", ErrUnauthorized)
 	}
 	q := u.Query()
 	if service != "" {
@@ -215,7 +257,13 @@ func (c *RegistryClient) bearerToken(ctx context.Context, challenge, repo string
 	if err != nil {
 		return "", err
 	}
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", fmt.Errorf("%w: token status %d", ErrUnauthorized, resp.StatusCode)
+	case http.StatusTooManyRequests:
+		return "", &RateLimitError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	default:
 		return "", fmt.Errorf("registry: token status %d", resp.StatusCode)
 	}
 	var tok struct {
@@ -231,7 +279,7 @@ func (c *RegistryClient) bearerToken(ctx context.Context, challenge, repo string
 	if tok.AccessToken != "" {
 		return tok.AccessToken, nil
 	}
-	return "", errors.New("registry: empty token")
+	return "", fmt.Errorf("%w: empty token", ErrUnauthorized)
 }
 
 func parseWWWAuth(h string) (realm, service, scope string) {
@@ -389,6 +437,9 @@ func configCreated(ctx context.Context, c *RegistryClient, scheme, host, repo st
 		return time.Time{}, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return time.Time{}, &RateLimitError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return time.Time{}, fmt.Errorf("registry: config blob status %d", resp.StatusCode)
 	}
