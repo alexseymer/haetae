@@ -11,6 +11,12 @@ const HOST_ID = process.env.SHOT_HOST_ID;
 const OUT = process.env.SHOT_OUT_DIR;
 const CHROMIUM = process.env.SHOT_CHROMIUM || "/usr/bin/chromium";
 
+// SHOT_VIEWPORT is WIDTHxHEIGHT, e.g. 390x844 for a phone.
+const [VIEW_W, VIEW_H] = (process.env.SHOT_VIEWPORT || "1440x900")
+  .split("x")
+  .map((n) => parseInt(n, 10));
+const MOBILE = VIEW_W < 600;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function settle(page, ms = 1200) {
@@ -35,7 +41,7 @@ async function waitForCharts(page) {
 }
 
 async function shot(page, name) {
-  await page.mouse.move(1430, 890); // park the pointer away from tooltips
+  await page.mouse.move(VIEW_W - 10, VIEW_H - 10); // park the pointer away from tooltips
   await page.screenshot({ path: path.join(OUT, name + ".png") });
   console.log("wrote " + name + ".png");
 }
@@ -44,7 +50,9 @@ async function shot(page, name) {
   const browser = await chromium.launch({ executablePath: CHROMIUM });
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
-    viewport: { width: 1440, height: 900 },
+    viewport: { width: VIEW_W, height: VIEW_H },
+    isMobile: MOBILE,
+    hasTouch: MOBILE,
     deviceScaleFactor: 1,
     colorScheme: "light",
     locale: "en-US",

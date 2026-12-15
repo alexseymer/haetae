@@ -24,6 +24,7 @@ Thumbs.db
 tmp/
 test/e2e/out/
 test/e2e/node_modules/
+test/screenshots/out-phone/
 
 # Go
 /bin/
