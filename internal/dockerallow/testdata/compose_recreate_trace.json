@@ -1,0 +1,86 @@
+[
+  {
+    "method": "HEAD",
+    "path": "/_ping"
+  },
+  {
+    "method": "GET",
+    "path": "/info"
+  },
+  {
+    "method": "GET",
+    "path": "/containers/json"
+  },
+  {
+    "method": "GET",
+    "path": "/volumes"
+  },
+  {
+    "method": "GET",
+    "path": "/networks"
+  },
+  {
+    "method": "GET",
+    "path": "/images/busybox:1.37/json"
+  },
+  {
+    "method": "GET",
+    "path": "/networks/dpt-recreate_default"
+  },
+  {
+    "method": "POST",
+    "path": "/networks/create"
+  },
+  {
+    "method": "GET",
+    "path": "/version"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/create"
+  },
+  {
+    "method": "GET",
+    "path": "/containers/4f060eea97fe00a8f0922f0ecb3a8880ca43bf0df3752c19ea6e5aaf7be075fa/json"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/4f060eea97fe00a8f0922f0ecb3a8880ca43bf0df3752c19ea6e5aaf7be075fa/start"
+  },
+  {
+    "method": "GET",
+    "path": "/containers/1f32a0c09221536193cd8b8959747fd85db683c402a21fa91fd1cce8705e3933/json"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/4f060eea97fe00a8f0922f0ecb3a8880ca43bf0df3752c19ea6e5aaf7be075fa/stop"
+  },
+  {
+    "method": "DELETE",
+    "path": "/containers/4f060eea97fe00a8f0922f0ecb3a8880ca43bf0df3752c19ea6e5aaf7be075fa"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/1f32a0c09221536193cd8b8959747fd85db683c402a21fa91fd1cce8705e3933/rename"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/1f32a0c09221536193cd8b8959747fd85db683c402a21fa91fd1cce8705e3933/start"
+  },
+  {
+    "method": "POST",
+    "path": "/containers/1f32a0c09221536193cd8b8959747fd85db683c402a21fa91fd1cce8705e3933/stop"
+  },
+  {
+    "method": "DELETE",
+    "path": "/containers/1f32a0c09221536193cd8b8959747fd85db683c402a21fa91fd1cce8705e3933"
+  },
+  {
+    "method": "GET",
+    "path": "/networks/48d90829f7121af103d239347792ed8a5c813f2fe1837b8c387c98293a544b63"
+  },
+  {
+    "method": "DELETE",
+    "path": "/networks/48d90829f7121af103d239347792ed8a5c813f2fe1837b8c387c98293a544b63"
+  }
+]

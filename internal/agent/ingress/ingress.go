@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexseymer/haetae/internal/agent/deploy"
 	"github.com/alexseymer/haetae/internal/deployspec"
 )
 
@@ -493,16 +494,26 @@ func (i *Ingress) reload(ctx context.Context) error {
 }
 
 // ExecRunner runs commands with os/exec (no shell). Used when Config.Runner is nil.
-type ExecRunner struct{}
+// DockerHost, when set, is the child's only DOCKER_HOST, in the same fixed
+// environment deploy.DockerCLIEnv builds (PATH, HOME, that host). The agent
+// environment is not forwarded, so DOCKER_CONTEXT and DOCKER_CONFIG cannot
+// redirect the CLI. When DockerHost is empty the child inherits the agent
+// environment, as before.
+type ExecRunner struct {
+	DockerHost string
+}
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, name string, args []string, onLine func(string)) error {
+func (r ExecRunner) Run(ctx context.Context, name string, args []string, onLine func(string)) error {
 	if name == "" {
 		return errors.New("ingress: empty command name")
 	}
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: Runner executes only binaries chosen by the code with validated arguments
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdin = nil
+	if r.DockerHost != "" {
+		cmd.Env = deploy.DockerCLIEnv(os.Getenv("HOME"), r.DockerHost, nil)
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

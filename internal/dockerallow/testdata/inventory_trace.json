@@ -1,0 +1,14 @@
+[
+  {
+    "method": "HEAD",
+    "path": "/_ping"
+  },
+  {
+    "method": "GET",
+    "path": "/images/alpine:3.20/json"
+  },
+  {
+    "method": "GET",
+    "path": "/images/get"
+  }
+]

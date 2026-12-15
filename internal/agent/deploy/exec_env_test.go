@@ -62,3 +62,88 @@ func TestExecRunnerMinimalEnv(t *testing.T) {
 		t.Fatalf("home mode = %o, want 0700", fi.Mode().Perm())
 	}
 }
+
+func TestExecRunnerDockerHostConfigured(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	r := ExecRunner{StateDir: t.TempDir(), DockerHost: "unix:///run/haetae/deploy.sock"}
+	env, err := r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := envValue(env, "DOCKER_HOST")
+	if got != "unix:///run/haetae/deploy.sock" {
+		t.Fatalf("DOCKER_HOST = %q, want configured proxy", got)
+	}
+}
+
+func TestExecRunnerConfiguredHostIgnoresInherited(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+	t.Setenv("DOCKER_CONTEXT", "x")
+	t.Setenv("DOCKER_CONFIG", "/tmp/not-the-docker-config")
+	r := ExecRunner{StateDir: t.TempDir(), DockerHost: "unix:///run/haetae/deploy.sock"}
+	var stdout strings.Builder
+	err := r.Run(context.Background(), Cmd{
+		Name: os.Args[0],
+		Args: []string{"-test.run=^TestDockerEnvHelperProcess$", "--"},
+		Env:  []string{"GO_WANT_HELPER_PROCESS=1"},
+		Stdout: func(line string) {
+			stdout.WriteString(line)
+			stdout.WriteByte('\n')
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stdout.String()
+	if !strings.Contains(got, "DOCKER_HOST=unix:///run/haetae/deploy.sock\n") {
+		t.Fatalf("stdout = %q", got)
+	}
+	if strings.Contains(got, "unix:///var/run/docker.sock") || strings.Contains(got, "DOCKER_CONTEXT=x") || strings.Contains(got, "DOCKER_CONFIG=/tmp/not-the-docker-config") {
+		t.Fatalf("child inherited docker env: %q", got)
+	}
+}
+
+func TestDockerEnvHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+	os.Stdout.WriteString("DOCKER_HOST=" + os.Getenv("DOCKER_HOST") + "\n")
+	os.Stdout.WriteString("DOCKER_CONTEXT=" + os.Getenv("DOCKER_CONTEXT") + "\n")
+	os.Stdout.WriteString("DOCKER_CONFIG=" + os.Getenv("DOCKER_CONFIG") + "\n")
+	os.Exit(0)
+}
+
+func TestExecRunnerDockerHostUnset(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "")
+	_ = os.Unsetenv("DOCKER_HOST")
+	r := ExecRunner{StateDir: t.TempDir()}
+	env, err := r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(env, "DOCKER_HOST"); got != "" {
+		t.Fatalf("DOCKER_HOST = %q, want unset when not configured", got)
+	}
+
+	// Set but empty: LookupEnv reports the key, and the child must not receive it.
+	t.Setenv("DOCKER_HOST", "")
+	env, err = r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range env {
+		if e == "DOCKER_HOST" || strings.HasPrefix(e, "DOCKER_HOST=") {
+			t.Fatalf("DOCKER_HOST is in the child environment: %q", e)
+		}
+	}
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return strings.TrimPrefix(e, prefix)
+		}
+	}
+	return ""
+}

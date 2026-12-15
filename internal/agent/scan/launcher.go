@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,11 +113,25 @@ func (l *Launcher) helper() (string, error) {
 	return "", fmt.Errorf("haetae-inventory binary not found")
 }
 
+// ErrDockerSocketUnavailable is the scan failure reason when the inventory
+// helper's Docker socket is missing. Never report an empty successful scan.
+const ErrDockerSocketUnavailable = "scan failed: docker socket unavailable"
+
 // Run starts the helper, classifies the outcome, and returns at most one parsed document.
 func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 	args, err := buildArgs(req)
 	if err != nil {
 		return LaunchResult{Status: StatusFailed, Error: clipError(err.Error()), Limited: true}
+	}
+	// Registry scans never dial Docker. A down socket must not fail them.
+	if req.DockerImage != "" {
+		sock := req.DockerSocket
+		if sock == "" {
+			sock = "/var/run/docker.sock"
+		}
+		if err := probeDockerSocket(ctx, sock); err != nil {
+			return LaunchResult{Status: StatusFailed, Error: ErrDockerSocketUnavailable, Limited: true}
+		}
 	}
 	bin, err := l.helper()
 	if err != nil {
@@ -304,11 +320,44 @@ func buildArgs(req LaunchRequest) ([]string, error) {
 	if sock == "" {
 		sock = "/var/run/docker.sock"
 	}
-	if strings.ContainsAny(sock, " \t\n\r;&|$`") {
-		return nil, fmt.Errorf("invalid docker socket path")
+	if err := validateDockerSocketPath(sock); err != nil {
+		return nil, err
 	}
 	args = append(args, "--docker-socket", sock, "--out", "-")
 	return args, nil
+}
+
+// socketPathPattern matches the agent flag allowlist: a clean absolute path
+// of letters, digits, and . _ / - only.
+// \z, not $: Go's $ also matches before a trailing newline.
+var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+\z`)
+
+const dockerSocketProbeTimeout = 2 * time.Second
+
+// probeDockerSocket accepts only a live Unix socket. A regular file, a
+// directory, or a leftover socket node whose listener is gone all fail with
+// the typed scan status (the caller maps any error to that status).
+func probeDockerSocket(ctx context.Context, sock string) error {
+	fi, err := os.Stat(sock)
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return errors.New("docker socket unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerSocketProbeTimeout)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", sock)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
+func validateDockerSocketPath(sock string) error {
+	if sock == "" || !socketPathPattern.MatchString(sock) || !filepath.IsAbs(sock) || filepath.Clean(sock) != sock {
+		return fmt.Errorf("invalid docker socket path")
+	}
+	return nil
 }
 
 func firstLine(s, fallback string) string {

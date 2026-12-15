@@ -1,0 +1,10 @@
+[
+  {
+    "method": "HEAD",
+    "path": "/_ping"
+  },
+  {
+    "method": "POST",
+    "path": "/images/create"
+  }
+]
