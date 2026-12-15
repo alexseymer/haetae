@@ -427,13 +427,13 @@ func TestInstallScriptSystemdProxyUnits(t *testing.T) {
 	script := command +
 		` && test -f /etc/systemd/system/haetae-agent.service` +
 		` && test -f /etc/systemd/system/haetae-dockerproxy.service` +
-		` && grep -F "ExecStart='/usr/local/bin/haetae-agent' run --state-dir '/var/lib/haetae-agent'" /etc/systemd/system/haetae-agent.service` +
+		` && grep -F "ExecStart='/usr/local/bin/haetae-agent' run --state-dir '/var/lib/haetae-agent' --mode observe" /etc/systemd/system/haetae-agent.service` +
 		` && grep -F "ReadWritePaths='/var/lib/haetae-agent'" /etc/systemd/system/haetae-agent.service` +
 		` && grep -F 'Requires=haetae-dockerproxy.service' /etc/systemd/system/haetae-agent.service` +
 		` && grep -F 'After=network-online.target haetae-dockerproxy.service' /etc/systemd/system/haetae-agent.service` +
-		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/observe.sock' /etc/systemd/system/haetae-agent.service` +
 		` && grep -F 'Environment=HAETAE_AGENT_INVENTORY_DOCKER_SOCKET=/run/haetae/inventory.sock' /etc/systemd/system/haetae-agent.service` +
-		` && grep -F 'Environment=HAETAE_AGENT_DEPLOY_DOCKER_HOST=unix:///run/haetae/deploy.sock' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q HAETAE_AGENT_DEPLOY_DOCKER_HOST /etc/systemd/system/haetae-agent.service` +
 		` && grep -F 'After=docker.service' /etc/systemd/system/haetae-dockerproxy.service` +
 		` && ! grep -q network-online /etc/systemd/system/haetae-dockerproxy.service` +
 		` && grep -F 'NoNewPrivileges=yes' /etc/systemd/system/haetae-dockerproxy.service` +
@@ -464,6 +464,104 @@ func TestInstallScriptSystemdProxyUnits(t *testing.T) {
 	}
 	if strings.Contains(out, "docker group grants root-equivalent") {
 		t.Fatalf("new install must not warn about adding agent to docker:\n%s", out)
+	}
+}
+
+// A new install observes: the unit has --mode observe, the agent reads the
+// observe socket, and the deploy socket is not wired.
+func TestInstallScriptDefaultModeObserveOnFreshInstall(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "observe-default-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := command +
+		` && grep -F 'ExecStart=' /etc/systemd/system/haetae-agent.service | grep -F -- '--mode observe'` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/observe.sock' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q HAETAE_AGENT_DEPLOY_DOCKER_HOST /etc/systemd/system/haetae-agent.service` +
+		` && echo OBSERVE_DEFAULT_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("observe default install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "OBSERVE_DEFAULT_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "Host mode: observe") {
+		t.Fatalf("expected the host mode in the progress output:\n%s", out)
+	}
+}
+
+// An upgrade whose unit has no --mode is today's deploy behaviour.
+func TestInstallScriptUpgradeKeepsDeployMode(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "upgrade-deploy-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent run' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && ` + command +
+		` && grep -F 'ExecStart=' /etc/systemd/system/haetae-agent.service | grep -F -- '--mode deploy'` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_DEPLOY_DOCKER_HOST=unix:///run/haetae/deploy.sock' /etc/systemd/system/haetae-agent.service` +
+		` && echo UPGRADE_DEPLOY_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("upgrade install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "UPGRADE_DEPLOY_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+// --mode restart reads the agent socket and does not wire the deploy socket.
+func TestInstallScriptModeFlagRestart(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "restart-mode-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := command + " --mode restart" +
+		` && grep -F 'ExecStart=' /etc/systemd/system/haetae-agent.service | grep -F -- '--mode restart'` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && ! grep -q HAETAE_AGENT_DEPLOY_DOCKER_HOST /etc/systemd/system/haetae-agent.service` +
+		` && echo MODE_RESTART_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("restart mode install failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "MODE_RESTART_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+}
+
+// A value outside observe, restart and deploy stops the install before any
+// unit is written.
+func TestInstallScriptRejectsBadMode(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "bad-mode-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := `set +e; ` + command + ` --mode root; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && test ! -f /etc/systemd/system/haetae-agent.service` +
+		` && test ! -f /etc/systemd/system/haetae-dockerproxy.service` +
+		` && echo BAD_MODE_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "BAD_MODE_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "--mode must be observe, restart or deploy") {
+		t.Fatalf("expected the mode error:\n%s", out)
 	}
 }
 
@@ -649,7 +747,7 @@ func TestInstallScriptSystemdIdempotent(t *testing.T) {
 		` && rm -f /tmp/calls.log /tmp/systemctl.log` +
 		` && ` + command +
 		` && ! grep -q 'gpasswd' /tmp/calls.log` +
-		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock' /etc/systemd/system/haetae-agent.service` +
+		` && grep -F 'Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/observe.sock' /etc/systemd/system/haetae-agent.service` +
 		` && test -f /etc/systemd/system/haetae-dockerproxy.service` +
 		` && echo IDEMPOTENT_SYSTEMD_OK`
 	out, err := dockerInstallWithShims(t, shimDir, false, script)
@@ -1179,6 +1277,7 @@ restart|start)
       : >/run/haetae/agent.sock
       : >/run/haetae/inventory.sock
       : >/run/haetae/deploy.sock
+      : >/run/haetae/observe.sock
     fi
     if [ "$a" = "haetae-agent" ] && [ -f /tmp/fail-agent-restart ]; then
       exit 1

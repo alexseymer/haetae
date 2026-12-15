@@ -30,6 +30,8 @@ The agent does **not** join the `docker` group. Only the proxy process has `dock
 
 If the host cannot run the proxy (no systemd, rootless Docker, or similar), append `--legacy-docker-group` to the install command. That keeps the old behaviour: the agent is added to the `docker` group (with a warning — Docker access is practically root on that machine) and no proxy unit is installed.
 
+The host mode decides what the agent may do at the socket. A new install uses `--mode observe`: the agent reads Docker through a read-only socket (GET and HEAD calls only), so it cannot change containers, images or networks through Docker. Upgrades keep the mode of the existing agent unit (a unit without a mode is `deploy`, as before). Pass `--mode restart` or `--mode deploy` to choose another mode; any other value is refused before anything is changed.
+
 If you re-run the command later, an already enrolled host is not enrolled again; only the programs and units are updated.
 
 The proxy and the agent are tied together by design: restarting `haetae-dockerproxy` (for example when you re-run the installer) restarts the agent, which reconnects on its own. The host needs a `docker` group (the installer checks this before it changes anything). SELinux and AppArmor profiles were not tested with the proxy; if your host enforces one and the check below fails, use `--legacy-docker-group` and report it.

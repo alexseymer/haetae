@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs haetae-agent from the control plane's /download/ tree, enrolls it,
 # and optionally installs a systemd unit. Invoked as:
-#   sh -s -- --server URL --token TOKEN --ca-pin PIN --web URL [--web-pin PIN] [--legacy-docker-group]
+#   sh -s -- --server URL --token TOKEN --ca-pin PIN --web URL [--web-pin PIN] [--legacy-docker-group] [--mode observe|restart|deploy]
 set -eu
 umask 022
 
@@ -11,9 +11,12 @@ CA_PIN=
 WEB=
 WEB_PIN=
 LEGACY_DOCKER_GROUP=0
+# Empty: keep the mode of an existing agent unit, else deploy for an upgrade
+# and observe for a new install (resolved once the unit path is known).
+MODE=
 
 usage() {
-	echo "usage: sh -s -- --server URL --token TOKEN --ca-pin PIN --web URL [--web-pin PIN] [--legacy-docker-group]" >&2
+	echo "usage: sh -s -- --server URL --token TOKEN --ca-pin PIN --web URL [--web-pin PIN] [--legacy-docker-group] [--mode observe|restart|deploy]" >&2
 }
 
 die() {
@@ -51,6 +54,14 @@ while [ $# -gt 0 ]; do
 	--legacy-docker-group)
 		LEGACY_DOCKER_GROUP=1
 		shift
+		;;
+	--mode)
+		[ $# -ge 2 ] || die "missing value for --mode"
+		case "$2" in
+		observe | restart | deploy) MODE=$2 ;;
+		*) die "--mode must be observe, restart or deploy" ;;
+		esac
+		shift 2
 		;;
 	-h | --help)
 		usage
@@ -287,6 +298,30 @@ BIN_Q=$(unit_quote "$BIN")
 STATE_Q=$(unit_quote "$STATE_DIR")
 PROXY_BIN_Q=$(unit_quote "$PROXY_BIN")
 
+# Host mode. An existing agent unit keeps its mode (a unit without --mode is
+# today's deploy behaviour); a new install observes.
+if [ -z "$MODE" ]; then
+	if [ -f "$AGENT_UNIT" ]; then
+		MODE=$(sed -n 's/^ExecStart=.* --mode \([^ ]*\).*$/\1/p' "$AGENT_UNIT" | head -n 1)
+		[ -n "$MODE" ] || MODE=deploy
+	else
+		MODE=observe
+	fi
+fi
+case "$MODE" in
+observe | restart | deploy) ;;
+*) die "the existing $AGENT_UNIT has an unknown --mode ($MODE); pass --mode observe, restart or deploy" ;;
+esac
+case "$MODE" in
+observe) AGENT_SOCKET=/run/haetae/observe.sock ;;
+*) AGENT_SOCKET=/run/haetae/agent.sock ;;
+esac
+DEPLOY_ENV=
+if [ "$MODE" = deploy ]; then
+	DEPLOY_ENV="Environment=HAETAE_AGENT_DEPLOY_DOCKER_HOST=unix:///run/haetae/deploy.sock"
+fi
+progress "Host mode: $MODE"
+
 write_agent_unit_legacy() {
 	cat >"$AGENT_UNIT" <<EOF || return 1
 [Unit]
@@ -297,7 +332,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=haetae-agent
-ExecStart=$BIN_Q run --state-dir $STATE_Q
+ExecStart=$BIN_Q run --state-dir $STATE_Q --mode $MODE
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -336,10 +371,10 @@ Requires=haetae-dockerproxy.service
 [Service]
 Type=simple
 User=haetae-agent
-ExecStart=$BIN_Q run --state-dir $STATE_Q
-Environment=HAETAE_AGENT_DOCKER_SOCKET=/run/haetae/agent.sock
+ExecStart=$BIN_Q run --state-dir $STATE_Q --mode $MODE
+Environment=HAETAE_AGENT_DOCKER_SOCKET=$AGENT_SOCKET
 Environment=HAETAE_AGENT_INVENTORY_DOCKER_SOCKET=/run/haetae/inventory.sock
-Environment=HAETAE_AGENT_DEPLOY_DOCKER_HOST=unix:///run/haetae/deploy.sock
+$DEPLOY_ENV
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -484,12 +519,12 @@ wait_agent_proxy_ok() {
 	return "$_ec"
 }
 
-# Wait until the three proxy sockets exist and --check passes (Type=simple
-# does not wait for the sockets itself).
+# Wait until the four proxy sockets exist and --check passes (Type=simple
+# does not wait for the sockets itself). --check dials every profile socket.
 wait_proxy_sockets() {
 	_elapsed=0
 	while [ "$_elapsed" -lt 30 ]; do
-		if [ -e /run/haetae/agent.sock ] && [ -e /run/haetae/inventory.sock ] && [ -e /run/haetae/deploy.sock ]; then
+		if [ -e /run/haetae/agent.sock ] && [ -e /run/haetae/inventory.sock ] && [ -e /run/haetae/deploy.sock ] && [ -e /run/haetae/observe.sock ]; then
 			if run_proxy_check; then
 				return 0
 			fi
@@ -714,6 +749,7 @@ if [ "$LEGACY_DOCKER_GROUP" -eq 1 ]; then
 	if ! command -v docker >/dev/null 2>&1; then
 		echo "warning: Docker is not installed; the agent needs the Docker Engine API socket" >&2
 	fi
+	echo "warning: With --legacy-docker-group the mode is enforced by the agent only, not at the socket." >&2
 	progress "Writing $AGENT_UNIT (--legacy-docker-group)"
 	write_agent_unit_legacy || legacy_fail "failed to write haetae-agent.service for --legacy-docker-group"
 	progress "Enabling and starting haetae-agent"
