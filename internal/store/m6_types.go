@@ -37,6 +37,9 @@ const (
 	ChannelSlack    = "slack"
 	ChannelEmail    = "email"
 	ChannelSignal   = "signal"
+	// Organisation-level destinations: no linked account (see 0025).
+	ChannelWebhook = "webhook"
+	ChannelNtfy    = "ntfy"
 
 	KindIncident = "incident"
 	KindBriefing = "briefing"
