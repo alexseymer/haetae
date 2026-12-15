@@ -16,14 +16,14 @@ import (
 )
 
 func (a *API) registerChat(mux *http.ServeMux) {
-	mux.Handle("GET /api/chat/channels", a.authenticate(http.HandlerFunc(a.handleChatChannels)))
-	mux.Handle("GET /api/chat/messages", a.authenticate(http.HandlerFunc(a.handleListChatMessages)))
-	mux.Handle("POST /api/chat/messages", a.authenticate(http.HandlerFunc(a.handlePostChatMessage)))
-	mux.Handle("POST /api/chat/actions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleChatAction))))
-	mux.Handle("GET /api/chat/accounts", a.authenticate(http.HandlerFunc(a.handleListChatAccounts)))
-	mux.Handle("DELETE /api/chat/accounts/{id}", a.authenticate(http.HandlerFunc(a.handleDeleteChatAccount)))
-	mux.Handle("POST /api/chat/link", a.authenticate(http.HandlerFunc(a.handleChatLink)))
-	mux.Handle("POST /api/chat/link/confirm", a.authenticate(http.HandlerFunc(a.handleChatLinkConfirm)))
+	a.route(mux, "GET /api/chat/channels", a.authenticate(http.HandlerFunc(a.handleChatChannels)))
+	a.route(mux, "GET /api/chat/messages", a.authenticate(http.HandlerFunc(a.handleListChatMessages)))
+	a.route(mux, "POST /api/chat/messages", a.authenticate(http.HandlerFunc(a.handlePostChatMessage)))
+	a.route(mux, "POST /api/chat/actions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleChatAction))))
+	a.route(mux, "GET /api/chat/accounts", a.authenticate(http.HandlerFunc(a.handleListChatAccounts)))
+	a.route(mux, "DELETE /api/chat/accounts/{id}", a.authenticate(http.HandlerFunc(a.handleDeleteChatAccount)))
+	a.route(mux, "POST /api/chat/link", a.authenticate(http.HandlerFunc(a.handleChatLink)))
+	a.route(mux, "POST /api/chat/link/confirm", a.authenticate(http.HandlerFunc(a.handleChatLinkConfirm)))
 }
 
 func (a *API) handleChatChannels(w http.ResponseWriter, r *http.Request) {

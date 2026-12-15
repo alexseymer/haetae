@@ -13,14 +13,14 @@ import (
 )
 
 func (a *API) registerAlerts(mux *http.ServeMux) {
-	mux.Handle("GET /api/incidents", a.authenticate(http.HandlerFunc(a.handleListIncidents)))
-	mux.Handle("GET /api/incidents/{id}", a.authenticate(http.HandlerFunc(a.handleGetIncident)))
-	mux.Handle("GET /api/alerts", a.authenticate(http.HandlerFunc(a.handleListAlerts)))
-	mux.Handle("GET /api/settings/alerts", a.authenticate(http.HandlerFunc(a.handleGetAlertSettings)))
-	mux.Handle("PUT /api/settings/alerts", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutAlertSettings))))
-	mux.Handle("GET /api/mutes", a.authenticate(http.HandlerFunc(a.handleListMutes)))
-	mux.Handle("POST /api/mutes", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateMute))))
-	mux.Handle("DELETE /api/mutes/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleDeleteMute))))
+	a.route(mux, "GET /api/incidents", a.authenticate(http.HandlerFunc(a.handleListIncidents)))
+	a.route(mux, "GET /api/incidents/{id}", a.authenticate(http.HandlerFunc(a.handleGetIncident)))
+	a.route(mux, "GET /api/alerts", a.authenticate(http.HandlerFunc(a.handleListAlerts)))
+	a.route(mux, "GET /api/settings/alerts", a.authenticate(http.HandlerFunc(a.handleGetAlertSettings)))
+	a.route(mux, "PUT /api/settings/alerts", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutAlertSettings))))
+	a.route(mux, "GET /api/mutes", a.authenticate(http.HandlerFunc(a.handleListMutes)))
+	a.route(mux, "POST /api/mutes", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateMute))))
+	a.route(mux, "DELETE /api/mutes/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleDeleteMute))))
 }
 
 func (a *API) handleListIncidents(w http.ResponseWriter, r *http.Request) {

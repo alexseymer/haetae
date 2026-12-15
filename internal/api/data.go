@@ -28,14 +28,14 @@ var levelNames = []string{"unknown", "trace", "debug", "info", "warn", "error", 
 // registerData adds the read-only data endpoints (hosts, containers, metrics,
 // logs, enrollment tokens).
 func (a *API) registerData(mux *http.ServeMux) {
-	mux.Handle("GET /api/hosts", a.authenticate(http.HandlerFunc(a.handleHosts)))
-	mux.Handle("GET /api/hosts/{id}/containers/{cid}/metrics", a.authenticate(http.HandlerFunc(a.handleContainerMetrics)))
-	mux.Handle("GET /api/hosts/{id}/containers", a.authenticate(http.HandlerFunc(a.handleContainers)))
-	mux.Handle("GET /api/hosts/{id}/metrics", a.authenticate(http.HandlerFunc(a.handleHostMetrics)))
-	mux.Handle("GET /api/hosts/{id}/logs", a.authenticate(http.HandlerFunc(a.handleHostLogs)))
-	mux.Handle("GET /api/hosts/{id}", a.authenticate(http.HandlerFunc(a.handleHost)))
-	mux.Handle("DELETE /api/hosts/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleRemoveHost))))
-	mux.Handle("POST /api/hosts/enrollment", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleEnrollment))))
+	a.route(mux, "GET /api/hosts", a.authenticate(http.HandlerFunc(a.handleHosts)))
+	a.route(mux, "GET /api/hosts/{id}/containers/{cid}/metrics", a.authenticate(http.HandlerFunc(a.handleContainerMetrics)))
+	a.route(mux, "GET /api/hosts/{id}/containers", a.authenticate(http.HandlerFunc(a.handleContainers)))
+	a.route(mux, "GET /api/hosts/{id}/metrics", a.authenticate(http.HandlerFunc(a.handleHostMetrics)))
+	a.route(mux, "GET /api/hosts/{id}/logs", a.authenticate(http.HandlerFunc(a.handleHostLogs)))
+	a.route(mux, "GET /api/hosts/{id}", a.authenticate(http.HandlerFunc(a.handleHost)))
+	a.route(mux, "DELETE /api/hosts/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleRemoveHost))))
+	a.route(mux, "POST /api/hosts/enrollment", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleEnrollment))))
 }
 
 func (a *API) handleHosts(w http.ResponseWriter, r *http.Request) {

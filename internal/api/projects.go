@@ -18,16 +18,16 @@ import (
 )
 
 func (a *API) registerProjects(mux *http.ServeMux) {
-	mux.Handle("POST /api/hosts/{id}/projects", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateProject))))
-	mux.Handle("GET /api/projects", a.authenticate(http.HandlerFunc(a.handleListProjects)))
-	mux.Handle("GET /api/projects/{pid}", a.authenticate(http.HandlerFunc(a.handleGetProject)))
-	mux.Handle("PATCH /api/projects/{pid}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePatchProject))))
-	mux.Handle("DELETE /api/projects/{pid}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleDeleteProject))))
-	mux.Handle("POST /api/projects/{pid}/deploy", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleStartDeploy))))
-	mux.Handle("GET /api/projects/{pid}/deploys", a.authenticate(http.HandlerFunc(a.handleListDeploys)))
-	mux.Handle("GET /api/deploys/{did}", a.authenticate(http.HandlerFunc(a.handleGetDeploy)))
-	mux.Handle("GET /api/deploys/{did}/logs", a.authenticate(http.HandlerFunc(a.handleDeployLogs)))
-	mux.Handle("POST /api/deploys/{did}/rollback", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleRollback))))
+	a.route(mux, "POST /api/hosts/{id}/projects", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateProject))))
+	a.route(mux, "GET /api/projects", a.authenticate(http.HandlerFunc(a.handleListProjects)))
+	a.route(mux, "GET /api/projects/{pid}", a.authenticate(http.HandlerFunc(a.handleGetProject)))
+	a.route(mux, "PATCH /api/projects/{pid}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePatchProject))))
+	a.route(mux, "DELETE /api/projects/{pid}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleDeleteProject))))
+	a.route(mux, "POST /api/projects/{pid}/deploy", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleStartDeploy))))
+	a.route(mux, "GET /api/projects/{pid}/deploys", a.authenticate(http.HandlerFunc(a.handleListDeploys)))
+	a.route(mux, "GET /api/deploys/{did}", a.authenticate(http.HandlerFunc(a.handleGetDeploy)))
+	a.route(mux, "GET /api/deploys/{did}/logs", a.authenticate(http.HandlerFunc(a.handleDeployLogs)))
+	a.route(mux, "POST /api/deploys/{did}/rollback", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleRollback))))
 }
 
 type projectSourceJSON struct {
