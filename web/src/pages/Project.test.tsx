@@ -134,8 +134,9 @@ describe("ProjectPage", () => {
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Rollback" })).toBeInTheDocument();
-    expect(screen.getByRole("log")).toBeInTheDocument();
-    expect(screen.getByLabelText("Deploy phases")).toBeInTheDocument();
+    // The log region and the phases render after the deploys have loaded.
+    expect(await screen.findByRole("log")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Deploy phases")).toBeInTheDocument();
   });
 
   it("hides write buttons for members", async () => {
