@@ -48,6 +48,7 @@ type Server struct {
 	upstream string
 
 	Agent     Counters
+	Observe   Counters
 	Inventory Counters
 	Deploy    Counters
 
@@ -95,6 +96,8 @@ func (s *Server) CountersFor(name string) *Counters {
 	switch name {
 	case dockerallow.NameAgent:
 		return &s.Agent
+	case dockerallow.NameObserve:
+		return &s.Observe
 	case dockerallow.NameInventory:
 		return &s.Inventory
 	case dockerallow.NameDeploy:

@@ -27,6 +27,22 @@ var Agent = Profile{
 	},
 }
 
+// Observe is the agent profile without any write call (#163). An agent in
+// mode observe dials observe.sock, so a compromised agent cannot change the
+// host. Derived in code, so the two lists cannot drift.
+var Observe = readOnly(Agent, NameObserve)
+
+// readOnly returns a copy of p named name that keeps only the GET and HEAD rules.
+func readOnly(p Profile, name string) Profile {
+	out := Profile{Name: name, ExactAPIVersion: p.ExactAPIVersion}
+	for _, r := range p.Rules {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	return out
+}
+
 // Inventory is the read-only profile for haetae-inventory (Syft). Derived by
 // tracing a scan of alpine:3.20 against a recording proxy (see
 // testdata/inventory_trace.json), plus GET /version so --check can probe every
@@ -105,6 +121,7 @@ var Deploy = Profile{
 
 func init() {
 	mustCompileProfile(&Agent)
+	mustCompileProfile(&Observe)
 	mustCompileProfile(&Inventory)
 	mustCompileProfile(&Deploy)
 }
@@ -114,6 +131,8 @@ func ByName(name string) (Profile, bool) {
 	switch name {
 	case NameAgent:
 		return Agent.Clone(), true
+	case NameObserve:
+		return Observe.Clone(), true
 	case NameInventory:
 		return Inventory.Clone(), true
 	case NameDeploy:
@@ -123,7 +142,7 @@ func ByName(name string) (Profile, bool) {
 	}
 }
 
-// All returns clones of the three ADR profiles in socket order.
+// All returns clones of the served profiles in socket order.
 func All() []Profile {
-	return []Profile{Agent.Clone(), Inventory.Clone(), Deploy.Clone()}
+	return []Profile{Agent.Clone(), Observe.Clone(), Inventory.Clone(), Deploy.Clone()}
 }

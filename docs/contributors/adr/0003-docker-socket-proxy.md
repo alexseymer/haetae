@@ -21,6 +21,7 @@ Add a small proxy process, `haetae-dockerproxy` (one static Go binary in this mo
 - Binary and flags: `haetae-dockerproxy --upstream /var/run/docker.sock --runtime-dir /run/haetae --group haetae-agent`. Environment `HAETAE_DOCKERPROXY_UPSTREAM`, `_RUNTIME_DIR`, `_GROUP` are the text equivalents. Unix sockets only: the proxy opens **no TCP port** and no other listener.
 - Sockets, created in the runtime dir (mode `0750`, owned by the proxy user, group `haetae-agent`), each mode `0660`, same owner and group:
   - `agent.sock`: the profile `agent` (see below), for the agent's own client;
+  - `observe.sock`: the profile `observe` (the `agent` profile without any write call, GET and HEAD only), for an agent in mode `observe` (#163);
   - `inventory.sock`: the profile `inventory`, for `haetae-inventory`;
   - `deploy.sock`: the profile `deploy`, for the Docker CLI that deploy and ingress run.
 - The proxy process must have the target group (`haetae-agent`) as its primary or a supplementary group: `chown`/`chgrp` of the runtime dir and sockets is a hard error if it fails. The unit runs the proxy with `Group=haetae-agent` (so the runtime directory is already owned by that group) and `docker` as a supplementary group. Bind uses umask `0117` so the socket is never created wider than `0660` between `Listen` and `chmod`.
