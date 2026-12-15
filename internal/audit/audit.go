@@ -53,6 +53,8 @@ const (
 	ActionHostRevoke      = "host_revoke"
 	ActionHostModeChange  = "host_mode_change"
 	ActionEnrollmentToken = "enrollment_token"
+	ActionRiskAccept      = "risk_accept"
+	ActionRiskRevoke      = "risk_revoke"
 
 	redactionFailed = "[redaction failed]"
 )

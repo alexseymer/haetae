@@ -49,6 +49,35 @@ export interface VulnFinding {
   severity: string;
   description: string;
   urls: string[];
+  /** An accepted risk covers this finding (#65). */
+  accepted: boolean;
+  exceptionId: string | null;
+  acceptedUntil: string | null;
+}
+
+export type RiskScope = "everywhere" | "host" | "image" | "image_host";
+
+/** An accepted risk (#65): one vulnerability accepted for an image, a Host or everywhere. */
+export interface VulnException {
+  id: string;
+  vulnId: string;
+  imageId: string | null;
+  hostId: string | null;
+  scope: RiskScope;
+  reason: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  active: boolean;
+}
+
+export interface CreateVulnExceptionRequest {
+  vulnId: string;
+  imageId?: string;
+  hostId?: string;
+  reason: string;
+  expiresInDays: number;
 }
 
 export interface ContainerVuln {
