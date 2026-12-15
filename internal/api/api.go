@@ -127,6 +127,7 @@ type API struct {
 	opTestLast map[uuid.UUID]time.Time // org -> last connection test
 	scanMu     sync.Mutex
 	scanLast   map[string]time.Time // host|container → last forced scan
+	restartMu  sync.Mutex           // count and ai_actions insert for one restart
 }
 
 // New returns an API.
@@ -204,6 +205,7 @@ func (a *API) Handler() http.Handler {
 	a.registerAlerts(mux)
 	a.registerChat(mux)
 	a.registerSecurity(mux)
+	a.registerRestart(mux)
 	a.registerChanges(mux)
 	a.registerOperator(mux)
 	a.registerDigest(mux)
@@ -432,36 +434,37 @@ const (
 // routes (setup, login) do not pass through authenticate; they are listed
 // as member only so that every pattern has a class.
 var writeClasses = map[string]writeClass{
-	"POST /api/setup":                            classMember,
-	"POST /api/login":                            classMember,
-	"POST /api/logout":                           classSessionOnly,
-	"POST /api/password":                         classSessionOnly,
-	"POST /api/tokens":                           classSessionAdmin, // administrator session only (I-03)
-	"DELETE /api/tokens/{id}":                    classSessionAdmin, // administrator session only (I-03)
-	"POST /api/users":                            classAdmin,
-	"PUT /api/settings/alerts":                   classAdmin,
-	"POST /api/mutes":                            classAdmin,
-	"DELETE /api/mutes/{id}":                     classAdmin,
-	"POST /api/chat/messages":                    classMember,
-	"POST /api/chat/actions":                     classAdmin,
-	"DELETE /api/chat/accounts/{id}":             classViewerOK,
-	"POST /api/chat/link":                        classMember,
-	"POST /api/chat/link/confirm":                classMember,
-	"DELETE /api/hosts/{id}":                     classAdmin,
-	"POST /api/hosts/enrollment":                 classAdmin,
-	"POST /api/hosts/{id}/logs/summary":          classMember,
-	"POST /api/security/digest":                  classMember,
-	"PUT /api/settings/operator":                 classAdmin,
-	"POST /api/settings/operator/test":           classAdmin,
-	"POST /api/hosts/{id}/projects":              classAdmin,
-	"PATCH /api/projects/{pid}":                  classAdmin,
-	"DELETE /api/projects/{pid}":                 classAdmin,
-	"POST /api/projects/{pid}/deploy":            classAdmin,
-	"POST /api/deploys/{did}/rollback":           classAdmin,
-	"POST /api/vuln-exceptions":                  classAdmin,
-	"DELETE /api/vuln-exceptions/{id}":           classAdmin,
-	"POST /api/hosts/{id}/containers/{cid}/scan": classAdmin,
-	"PUT /api/settings/updates":                  classAdmin,
+	"POST /api/setup":                               classMember,
+	"POST /api/login":                               classMember,
+	"POST /api/logout":                              classSessionOnly,
+	"POST /api/password":                            classSessionOnly,
+	"POST /api/tokens":                              classSessionAdmin, // administrator session only (I-03)
+	"DELETE /api/tokens/{id}":                       classSessionAdmin, // administrator session only (I-03)
+	"POST /api/users":                               classAdmin,
+	"PUT /api/settings/alerts":                      classAdmin,
+	"POST /api/mutes":                               classAdmin,
+	"DELETE /api/mutes/{id}":                        classAdmin,
+	"POST /api/chat/messages":                       classMember,
+	"POST /api/chat/actions":                        classAdmin,
+	"DELETE /api/chat/accounts/{id}":                classViewerOK,
+	"POST /api/chat/link":                           classMember,
+	"POST /api/chat/link/confirm":                   classMember,
+	"DELETE /api/hosts/{id}":                        classAdmin,
+	"POST /api/hosts/enrollment":                    classAdmin,
+	"POST /api/hosts/{id}/logs/summary":             classMember,
+	"POST /api/security/digest":                     classMember,
+	"PUT /api/settings/operator":                    classAdmin,
+	"POST /api/settings/operator/test":              classAdmin,
+	"POST /api/hosts/{id}/projects":                 classAdmin,
+	"PATCH /api/projects/{pid}":                     classAdmin,
+	"DELETE /api/projects/{pid}":                    classAdmin,
+	"POST /api/projects/{pid}/deploy":               classAdmin,
+	"POST /api/deploys/{did}/rollback":              classAdmin,
+	"POST /api/vuln-exceptions":                     classAdmin,
+	"DELETE /api/vuln-exceptions/{id}":              classAdmin,
+	"POST /api/hosts/{id}/containers/{cid}/scan":    classAdmin,
+	"POST /api/hosts/{id}/containers/{cid}/restart": classRestart,
+	"PUT /api/settings/updates":                     classAdmin,
 }
 
 // writeAllowed reports whether a principal may make a request with this

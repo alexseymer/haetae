@@ -200,6 +200,8 @@ const (
 	ActionOriginProposed = "proposed"
 	ActionOriginApproved = "approved"
 	ActionOriginAuto     = "auto"
+	// ActionOriginAPI is a restart a person asked for through the API.
+	ActionOriginAPI = "api"
 )
 
 // AIAction is the audit row of one proposed or executed operator action.
@@ -216,8 +218,9 @@ type AIAction struct {
 	EvidenceIDs []uuid.UUID
 	Detail      string
 	CreatedAt   time.Time
-	// ApprovedBy / ApprovedAt are set when a verified account claims the
-	// proposal; they stay nil for auto actions and for rows from before 0016.
+	// ApprovedBy / ApprovedAt record the person: the account that claimed a
+	// proposal, or the user who restarted a container through the API.
+	// They stay nil for auto actions and for rows from before 0016.
 	ApprovedBy *uuid.UUID
 	ApprovedAt *time.Time
 }
@@ -240,10 +243,13 @@ func (s *Store) InsertAction(ctx context.Context, a AIAction) (AIAction, error) 
 		a.Kind = "restart_container"
 	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO ai_actions (org_id, host_id, container_id, kind, level, origin, outcome, reason, evidence_ids, detail)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		INSERT INTO ai_actions (
+			org_id, host_id, container_id, kind, level, origin, outcome, reason,
+			evidence_ids, detail, approved_by, approved_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		RETURNING id, created_at`,
-		a.OrgID, a.HostID, a.ContainerID, a.Kind, a.Level, a.Origin, a.Outcome, a.Reason, a.EvidenceIDs, a.Detail,
+		a.OrgID, a.HostID, a.ContainerID, a.Kind, a.Level, a.Origin, a.Outcome, a.Reason,
+		a.EvidenceIDs, a.Detail, a.ApprovedBy, a.ApprovedAt,
 	).Scan(&a.ID, &a.CreatedAt)
 	if err != nil {
 		return AIAction{}, fmt.Errorf("store: InsertAction: %w", err)

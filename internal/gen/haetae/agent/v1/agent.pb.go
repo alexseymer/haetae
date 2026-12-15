@@ -36,6 +36,7 @@ const (
 	Authorization_AUTHORIZATION_UNSPECIFIED Authorization = 0
 	Authorization_AUTHORIZATION_APPROVED    Authorization = 1 // after a verified account pressed an approval button
 	Authorization_AUTHORIZATION_AUTO        Authorization = 2 // the operator acted on its own at level act
+	Authorization_AUTHORIZATION_USER        Authorization = 3 // a person restarted a container through the API
 )
 
 // Enum value maps for Authorization.
@@ -44,11 +45,13 @@ var (
 		0: "AUTHORIZATION_UNSPECIFIED",
 		1: "AUTHORIZATION_APPROVED",
 		2: "AUTHORIZATION_AUTO",
+		3: "AUTHORIZATION_USER",
 	}
 	Authorization_value = map[string]int32{
 		"AUTHORIZATION_UNSPECIFIED": 0,
 		"AUTHORIZATION_APPROVED":    1,
 		"AUTHORIZATION_AUTO":        2,
+		"AUTHORIZATION_USER":        3,
 	}
 )
 
@@ -1166,6 +1169,7 @@ type Command struct {
 	Kind isCommand_Kind `protobuf_oneof:"kind"`
 	// How the command was authorised. UNSPECIFIED is a user-initiated command
 	// (deploy API, settings); operator commands are APPROVED or AUTO.
+	// USER is a restart a person asked for through the API.
 	Authorization Authorization `protobuf:"varint,9,opt,name=authorization,proto3,enum=haetae.agent.v1.Authorization" json:"authorization,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1346,8 +1350,9 @@ func (*Command_PullImage) isCommand_Kind() {}
 
 func (*Command_RestartContainer) isCommand_Kind() {}
 
-// RestartContainer restarts one container. It is the only operator action
-// in v1; it never removes a container, an image or a volume.
+// RestartContainer restarts one container. The operator sends it as APPROVED
+// or AUTO; the API sends it as USER. It never removes a container, an image
+// or a volume.
 type RestartContainer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ContainerId   string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
@@ -4584,11 +4589,12 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fImageCandidates\x12?\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\v2\x1f.haetae.agent.v1.ImageCandidateR\n" +
-	"candidates*b\n" +
+	"candidates*z\n" +
 	"\rAuthorization\x12\x1d\n" +
 	"\x19AUTHORIZATION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTHORIZATION_APPROVED\x10\x01\x12\x16\n" +
-	"\x12AUTHORIZATION_AUTO\x10\x02*\xa1\x01\n" +
+	"\x12AUTHORIZATION_AUTO\x10\x02\x12\x16\n" +
+	"\x12AUTHORIZATION_USER\x10\x03*\xa1\x01\n" +
 	"\bLogLevel\x12\x19\n" +
 	"\x15LOG_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fLOG_LEVEL_TRACE\x10\x01\x12\x13\n" +

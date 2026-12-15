@@ -17,9 +17,10 @@ const (
 
 // Command classes. "user" commands are allowed at every level: user- or
 // setting-initiated ones (deploy, remove_project, scans, pull_image, ping) and
-// the read-only diagnostics the operator may issue (query_logs). Only
-// restart_container is operator-gated: "operator" commands need an autonomy
-// level and an authorization.
+// the read-only diagnostics the operator may issue (query_logs).
+// restart_container stays operator-gated, except a restart whose authorization
+// is exactly AUTHORIZATION_USER: a person asked, so that one command is class
+// user. AUTHORIZATION_UNSPECIFIED stays refused, and no other kind changes class.
 const (
 	ClassUser     = "user"
 	ClassOperator = "operator"
@@ -189,6 +190,12 @@ func checkAllowed(level string, cmd *agentv1.Command) string {
 	class, ok := commandClasses[kind]
 	if !ok {
 		return "unsupported command"
+	}
+	// Exactly AUTHORIZATION_USER on restart_container is a user action.
+	// The host mode check in Check still runs first. Any other authorization,
+	// including UNSPECIFIED, stays on the operator path below.
+	if kind == "restart_container" && cmd.GetAuthorization() == agentv1.Authorization_AUTHORIZATION_USER {
+		class = ClassUser
 	}
 	if class == ClassUser {
 		return ""
