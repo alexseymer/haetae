@@ -3,12 +3,14 @@ package dockerapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -346,9 +348,25 @@ func TestNewUsesSocket(t *testing.T) {
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "missing.sock")
 	c := New(sock)
+	if c.SocketPath() != sock {
+		t.Fatalf("SocketPath = %q, want %q", c.SocketPath(), sock)
+	}
 	_, err := c.Version(context.Background())
 	if err == nil {
 		t.Fatal("expected dial error")
+	}
+	var unavailable *SocketUnavailableError
+	if !errors.As(err, &unavailable) {
+		t.Fatalf("err type %T (%v), want *SocketUnavailableError", err, err)
+	}
+	if unavailable.Path != sock {
+		t.Fatalf("unavailable path = %q, want %q", unavailable.Path, sock)
+	}
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("errors.Is ErrSocketUnavailable = false for %v", err)
+	}
+	if strings.Contains(err.Error(), "/var/run/docker.sock") {
+		t.Fatalf("error must not fall back to default socket: %v", err)
 	}
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		// socket may not exist; that's fine
@@ -393,4 +411,83 @@ func TestRestartContainerError(t *testing.T) {
 	if err := c.RestartContainer(context.Background(), "gone-container"); err == nil {
 		t.Fatal("want error on 404")
 	}
+}
+
+// The peer accepts, then resets the connection. That failure happens after
+// dial, so only a RoundTrip mapping (not the dialer) can type it.
+func TestRoundTripResetIsSocketUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "reset.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			buf := make([]byte, 512)
+			_, _ = c.Read(buf)
+			closeRST(c)
+		}
+	}()
+
+	c := New(sock)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = c.RestartContainer(ctx, "0123456789ab")
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("err = %v, want ErrSocketUnavailable", err)
+	}
+	var unavailable *SocketUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Path != sock {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The peer accepts, reads the request, then closes without SO_LINGER 0.
+// A unix socket has no RST in that case: RoundTrip sees EOF, which
+// isSocketDown must map to ErrSocketUnavailable.
+func TestRoundTripPlainCloseIsSocketUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "eof.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			buf := make([]byte, 512)
+			_, _ = c.Read(buf)
+			_ = c.Close()
+		}
+	}()
+
+	c := New(sock)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = c.RestartContainer(ctx, "0123456789ab")
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("err = %v, want ErrSocketUnavailable", err)
+	}
+}
+
+func closeRST(conn net.Conn) {
+	if sc, ok := conn.(syscall.Conn); ok {
+		raw, err := sc.SyscallConn()
+		if err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				_ = syscall.SetsockoptLinger(int(fd), syscall.SOL_SOCKET, syscall.SO_LINGER, &syscall.Linger{Onoff: 1, Linger: 0})
+			})
+		}
+	}
+	_ = conn.Close()
 }

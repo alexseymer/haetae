@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,8 +164,41 @@ func launcherFor(t *testing.T, mode, events, peak string) *Launcher {
 	return l
 }
 
+// listenSocket accepts on a Unix socket so the preflight probe can dial it.
+func listenSocket(t *testing.T, sock string) {
+	t.Helper()
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+}
+
+// placeholderSocket is a live Unix listener so Run's preflight passes
+// when tests use a shim helper instead of a real Docker daemon.
+func placeholderSocket(t *testing.T) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	listenSocket(t, sock)
+	return sock
+}
+
+func imageReq(t *testing.T, image string) LaunchRequest {
+	t.Helper()
+	return LaunchRequest{DockerImage: image, DockerSocket: placeholderSocket(t)}
+}
+
 func TestLauncherOK(t *testing.T) {
-	res := launcherFor(t, "ok", "oom_kill 0\n", "999").Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := launcherFor(t, "ok", "oom_kill 0\n", "999").Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusOK {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
@@ -177,14 +211,14 @@ func TestLauncherOK(t *testing.T) {
 }
 
 func TestLauncherFailed(t *testing.T) {
-	res := launcherFor(t, "fail", "oom_kill 0\n", "1").Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := launcherFor(t, "fail", "oom_kill 0\n", "1").Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusFailed {
 		t.Fatalf("status=%s", res.Status)
 	}
 }
 
 func TestLauncherUnsupported(t *testing.T) {
-	res := launcherFor(t, "unsupported", "oom_kill 0\n", "1").Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := launcherFor(t, "unsupported", "oom_kill 0\n", "1").Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusUnsupported {
 		t.Fatalf("status=%s", res.Status)
 	}
@@ -194,7 +228,7 @@ func TestLauncherTimeout(t *testing.T) {
 	l := launcherFor(t, "timeout", "oom_kill 0\n", "1")
 	l.Timeout = 200 * time.Millisecond
 	start := time.Now()
-	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusTimeout {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
@@ -212,7 +246,7 @@ func TestLauncherTimeout(t *testing.T) {
 func TestLauncherOOM(t *testing.T) {
 	l := launcherFor(t, "ok", "oom_kill 1\n", "5000")
 	l.MemBytes = 64 << 20
-	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusOOM {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
@@ -225,7 +259,7 @@ func TestLauncherOOM(t *testing.T) {
 }
 
 func TestLauncherMalformedJSON(t *testing.T) {
-	res := launcherFor(t, "malformed", "oom_kill 0\n", "1").Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := launcherFor(t, "malformed", "oom_kill 0\n", "1").Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusFailed || !strings.Contains(res.Error, "malformed") {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
@@ -234,7 +268,7 @@ func TestLauncherMalformedJSON(t *testing.T) {
 func TestLauncherTooLargeOutput(t *testing.T) {
 	l := launcherFor(t, "toolarge", "oom_kill 0\n", "1")
 	l.Timeout = 15 * time.Second
-	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20"})
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
 	if res.Status != StatusFailed || !res.RawTooLarge {
 		t.Fatalf("status=%s rawTooLarge=%v err=%s", res.Status, res.RawTooLarge, res.Error)
 	}
@@ -249,6 +283,181 @@ func TestValidateRejectsShellMeta(t *testing.T) {
 	}
 	if err := validateRegistryArg("alpine:3.20"); err == nil {
 		t.Fatal("expected digest required")
+	}
+}
+
+func TestLauncherMissingDockerSocket(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.sock")
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{
+		DockerImage:  "alpine:3.20",
+		DockerSocket: missing,
+	})
+	if res.Status != StatusFailed {
+		t.Fatalf("status=%s", res.Status)
+	}
+	if res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("error = %q, want %q", res.Error, ErrDockerSocketUnavailable)
+	}
+	if res.Doc != nil {
+		t.Fatal("must not return an empty/partial document for a missing socket")
+	}
+}
+
+func TestBuildArgsPassesConfiguredSocket(t *testing.T) {
+	args, err := buildArgs(LaunchRequest{
+		DockerImage:  "alpine:3.20",
+		DockerSocket: "/run/haetae/inventory.sock",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--docker-socket" && args[i+1] == "/run/haetae/inventory.sock" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("args = %v, want --docker-socket /run/haetae/inventory.sock", args)
+	}
+}
+
+func TestBuildArgsRejectsRelativeSocket(t *testing.T) {
+	_, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: "relative.sock"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestBuildArgsSocketAllowlist(t *testing.T) {
+	bad := []string{
+		"/run/a?.sock",
+		"/run/a#.sock",
+		"/run/a%.sock",
+		`/run/a".sock`,
+		`/run/a'.sock`,
+		`/run/a\b.sock`,
+		"/run/a\x00.sock",
+		"/run/a\n.sock",
+		"/run/a b.sock",
+		"relative.sock",
+		"unix:///run/haetae/agent.sock",
+		"/run/../etc/docker.sock",
+		"..",
+		"//run/haetae/agent.sock",
+		"/run/haetae/agent.sock\n",
+	}
+	for _, path := range bad {
+		_, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: path})
+		if err == nil {
+			t.Errorf("socket %q accepted", path)
+		}
+	}
+	args, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: "/run/haetae/agent.sock"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, "\n"), "--docker-socket\n/run/haetae/agent.sock") {
+		t.Fatalf("args = %v", args)
+	}
+}
+
+func TestLauncherRejectsStaleSocketFile(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "stale.sock")
+	if err := os.WriteFile(sock, []byte("not a socket"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRejectsLeftoverSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "left.sock")
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: sock}); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	if err := syscall.Listen(fd, 1); err != nil {
+		_ = syscall.Close(fd)
+		t.Fatal(err)
+	}
+	if err := syscall.Close(fd); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(sock) })
+
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRejectsSocketDirectory(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "dir.sock")
+	if err := os.Mkdir(sock, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: sock})
+	if res.Status != StatusFailed || res.Error != ErrDockerSocketUnavailable {
+		t.Fatalf("status=%s err=%q", res.Status, res.Error)
+	}
+}
+
+func TestLauncherRegistryIgnoresDeadSocket(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone.sock")
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{
+		Registry:     "alpine@sha256:" + strings.Repeat("ab", 32),
+		DockerSocket: missing,
+	})
+	if res.Error == ErrDockerSocketUnavailable {
+		t.Fatal("registry scan must not fail because the docker socket is down")
+	}
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+}
+
+func TestLauncherPassesSocketToHelper(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "inv.sock")
+	listenSocket(t, sock)
+	shim := filepath.Join(dir, "haetae-inventory")
+	outFile := filepath.Join(dir, "args.txt")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\necho '{\"toolVersion\":\"t\",\"imageId\":\"sha256:a\",\"packages\":[],\"startedMs\":1,\"finishedMs\":2}'\n", outFile)
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := NewLauncher()
+	l.HelperPath = shim
+	l.Timeout = 5 * time.Second
+	l.CgroupRoot = filepath.Join(dir, "cg")
+	mustFakeCgroup(t, l.CgroupRoot, "oom_kill 0\n", "1")
+	res := l.Run(context.Background(), LaunchRequest{
+		DockerImage:  "alpine:3.20",
+		DockerSocket: sock,
+	})
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "--docker-socket\n"+sock+"\n") {
+		t.Fatalf("helper args = %q, want --docker-socket %s", raw, sock)
 	}
 }
 
@@ -277,7 +486,7 @@ func TestLauncherTimeoutKillsChildren(t *testing.T) {
 	l.CgroupRoot = filepath.Join(dir, "cg")
 	mustFakeCgroup(t, l.CgroupRoot, "oom_kill 0\n", "1")
 	start := time.Now()
-	res := l.Run(context.Background(), LaunchRequest{DockerImage: "sha256:" + strings.Repeat("c", 64)})
+	res := l.Run(context.Background(), imageReq(t, "sha256:"+strings.Repeat("c", 64)))
 	if res.Status != StatusTimeout {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}

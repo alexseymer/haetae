@@ -17,13 +17,13 @@ import (
 const scanRateLimit = time.Minute
 
 func (a *API) registerSecurity(mux *http.ServeMux) {
-	mux.Handle("GET /api/hosts/{id}/security", a.authenticate(http.HandlerFunc(a.handleHostSecurity)))
-	mux.Handle("GET /api/hosts/{id}/vulnerabilities", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilities)))
-	mux.Handle("POST /api/hosts/{id}/containers/{cid}/scan", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleForceScan))))
-	mux.Handle("GET /api/hosts/{id}/outbound", a.authenticate(http.HandlerFunc(a.handleHostOutbound)))
-	mux.Handle("GET /api/hosts/{id}/image-updates", a.authenticate(http.HandlerFunc(a.handleHostImageUpdates)))
-	mux.Handle("GET /api/settings/updates", a.authenticate(http.HandlerFunc(a.handleGetUpdateSettings)))
-	mux.Handle("PUT /api/settings/updates", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutUpdateSettings))))
+	a.route(mux, "GET /api/hosts/{id}/security", a.authenticate(http.HandlerFunc(a.handleHostSecurity)))
+	a.route(mux, "GET /api/hosts/{id}/vulnerabilities", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilities)))
+	a.route(mux, "POST /api/hosts/{id}/containers/{cid}/scan", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleForceScan))))
+	a.route(mux, "GET /api/hosts/{id}/outbound", a.authenticate(http.HandlerFunc(a.handleHostOutbound)))
+	a.route(mux, "GET /api/hosts/{id}/image-updates", a.authenticate(http.HandlerFunc(a.handleHostImageUpdates)))
+	a.route(mux, "GET /api/settings/updates", a.authenticate(http.HandlerFunc(a.handleGetUpdateSettings)))
+	a.route(mux, "PUT /api/settings/updates", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutUpdateSettings))))
 }
 
 func (a *API) handleHostSecurity(w http.ResponseWriter, r *http.Request) {

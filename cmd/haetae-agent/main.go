@@ -23,10 +23,22 @@ import (
 
 const usage = `usage:
   haetae-agent enroll --server URL --ca-pin PIN [--token TOKEN] [--state-dir DIR]
-  haetae-agent run [--state-dir DIR]
+  haetae-agent run [flags]
+  haetae-agent doctor [--json] [--docker-socket PATH] [--proc-root PATH] [--disk-path PATH]
   haetae-agent --version
 
 enroll: --token wins over the HAETAE_ENROLL_TOKEN environment variable when both are set.
+
+run Docker sockets (flag wins over env over default):
+  --docker-socket / HAETAE_AGENT_DOCKER_SOCKET
+      agent Engine API client (default /var/run/docker.sock)
+  --inventory-docker-socket / HAETAE_AGENT_INVENTORY_DOCKER_SOCKET
+      passed to haetae-inventory (default: agent's socket)
+  --deploy-docker-host / HAETAE_AGENT_DEPLOY_DOCKER_HOST
+      DOCKER_HOST for deploy/ingress CLI (unix:///absolute/path; default: unset)
+run host mode (flag wins over env; default deploy):
+  --mode observe|restart|deploy / HAETAE_AGENT_MODE
+      local ceiling set on the host; observe refuses every change, restart refuses deploys
 `
 
 const defaultStateDir = "/var/lib/haetae-agent"
@@ -63,6 +75,8 @@ func main() {
 		err = enroll(ctx, args[1:])
 	case "run":
 		err = run(ctx, args[1:], log)
+	case "doctor":
+		os.Exit(doctor(args[1:], os.Stdout, os.Stderr))
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -123,28 +137,37 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := dropAmbientCaps(); err != nil {
 		return fmt.Errorf("drop ambient capabilities: %w", err)
 	}
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	stateDir := fs.String("state-dir", defaultStateDir, "where the agent keeps its identity")
-	dockerSocket := fs.String("docker-socket", "/var/run/docker.sock", "Docker Engine API socket")
-	procRoot := fs.String("proc-root", "/proc", "proc filesystem to read host metrics from")
-	diskPath := fs.String("disk-path", "/", "filesystem whose usage is reported")
-	interval := fs.Duration("interval", 10*time.Second, "metrics sampling interval")
-	httpPort := fs.Int("ingress-http-port", 80, "host port published for HTTP ingress")
-	httpsPort := fs.Int("ingress-https-port", 443, "host port published for HTTPS ingress")
-	maxAutonomy := fs.String("max-autonomy", agent.LevelAct, "highest operator autonomy this agent accepts: report, suggest or act")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	autonomyCap, err := agent.ParseMaxAutonomy(*maxAutonomy)
+	ra, err := parseRunArgs(args, os.LookupEnv)
 	if err != nil {
 		return err
 	}
-	id, err := agent.LoadIdentity(*stateDir)
+	autonomyCap, err := agent.ParseMaxAutonomy(ra.MaxAutonomy)
+	if err != nil {
+		return err
+	}
+	hostMode, err := agent.ParseMode(ra.Mode)
+	if err != nil {
+		return err
+	}
+	policy := agent.NewPolicy(autonomyCap, log.With("component", "policy"))
+	policy.SetMode(hostMode)
+	log.Info("host mode", "mode", hostMode)
+	id, err := agent.LoadIdentity(ra.StateDir)
 	if err != nil {
 		return err
 	}
 	log = log.With("host_id", id.HostID)
 	log.Info("agent starting", "server", id.ServerURL, "version", version.Version)
+	deployHostLog := ra.DeployDockerHost
+	if deployHostLog == "" {
+		deployHostLog = "(unset)"
+	}
+	log.Info("docker sockets",
+		"agent", ra.DockerSocket,
+		"inventory", ra.InventoryDockerSocket,
+		"deploy_docker_host", deployHostLog,
+	)
+	warnUnsetProxySockets(log, ra)
 
 	allowLocalGit := os.Getenv("HAETAE_AGENT_ALLOW_LOCAL_GIT") == "1"
 	tlsInternal := os.Getenv("HAETAE_AGENT_CADDY_TLS") == "internal"
@@ -158,13 +181,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	// the control plane is unreachable.
 	out := agent.NewOutbox(30)
 	mon := agent.NewMonitor(agent.MonitorConfig{
-		DockerSocket: *dockerSocket,
-		ProcRoot:     *procRoot,
-		DiskPath:     *diskPath,
-		Interval:     *interval,
+		DockerSocket: ra.DockerSocket,
+		ProcRoot:     ra.ProcRoot,
+		DiskPath:     ra.DiskPath,
+		Interval:     ra.Interval,
 	}, out, log.With("component", "monitor"))
 	logs := agent.NewLogManager(agent.LogConfig{}, mon.Docker(), out, log.With("component", "logs"))
-	scanCfg := scan.Config{DockerSocket: *dockerSocket}
+	scanCfg := scan.Config{DockerSocket: ra.InventoryDockerSocket}
 	// HAETAE_SCAN_DAILY_EVERY is test-only; ignored unless HAETAE_TEST_HOOKS=1.
 	if os.Getenv("HAETAE_TEST_HOOKS") == "1" {
 		if d := parseEnvDuration("HAETAE_SCAN_DAILY_EVERY"); d > 0 {
@@ -177,18 +200,18 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if caddyContainer == "" {
 		caddyContainer = ingress.DefaultContainerName
 	}
-	sec := startSecurity(ctx, mon.Docker(), out, *stateDir, caddyContainer, *httpPort, *httpsPort, log)
+	sec := startSecurity(ctx, mon.Docker(), out, ra.StateDir, caddyContainer, ra.HTTPPort, ra.HTTPSPort, log)
 	mon.OnRunning = func(running map[string]string) {
 		logs.Sync(ctx, running)
 		scanner.OnRunning(running)
 		sec.TriggerScan()
 	}
 
-	runner := deploy.ExecRunner{StateDir: *stateDir}
+	runner := deploy.ExecRunner{StateDir: ra.StateDir, DockerHost: ra.DeployDockerHost}
 	ing, err := newIngress(ingressConfig{
-		StateDir:      *stateDir,
-		HTTPPort:      *httpPort,
-		HTTPSPort:     *httpsPort,
+		StateDir:      ra.StateDir,
+		HTTPPort:      ra.HTTPPort,
+		HTTPSPort:     ra.HTTPSPort,
 		Runner:        runner,
 		TLSInternal:   tlsInternal,
 		ContainerName: caddyName,
@@ -200,7 +223,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	redactor := redact.New()
 	emit := &deployEmitHook{inner: out, onHealthy: scanner.OnDeployHealthy}
 	deploys := deploy.New(deploy.Config{
-		StateDir:      *stateDir,
+		StateDir:      ra.StateDir,
 		AllowLocalGit: allowLocalGit,
 		Runner:        runner,
 		Ingress:       ing,
@@ -240,9 +263,9 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		Handler:       handler.Handle,
 		Deploys:       deploys,
 		Watcher:       watcher,
-		StateDir:      *stateDir,
+		StateDir:      ra.StateDir,
 
-		Policy:           agent.NewPolicy(autonomyCap, log.With("component", "policy")),
+		Policy:           policy,
 		RestartContainer: guard.restart,
 	})
 }

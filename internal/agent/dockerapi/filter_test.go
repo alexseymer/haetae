@@ -314,7 +314,6 @@ func TestRefusalLoggingRateLimitAndPathTruncation(t *testing.T) {
 }
 
 func TestRefuseLogKeyBounded(t *testing.T) {
-	ensureCompiled()
 	keys := map[string]struct{}{}
 	for _, c := range AllowedCalls {
 		keys[refuseLogKey(c.Method, c.Path)] = struct{}{}

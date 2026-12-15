@@ -22,6 +22,7 @@ import (
 	"github.com/alexseymer/haetae/internal/chat"
 	"github.com/alexseymer/haetae/internal/deploys"
 	"github.com/alexseymer/haetae/internal/gateway"
+	"github.com/alexseymer/haetae/internal/hostnames"
 	"github.com/alexseymer/haetae/internal/installer"
 	"github.com/alexseymer/haetae/internal/pki"
 	"github.com/alexseymer/haetae/internal/secrets"
@@ -169,10 +170,24 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		var ce cliError
+		if errors.As(err, &ce) {
+			fmt.Fprintln(os.Stderr, ce.msg)
+			os.Exit(ce.code)
+		}
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
+
+// cliError is a refusal the operator fixes on the command line. main prints
+// its message as it is, without the log prefix, and exits with its code.
+type cliError struct {
+	code int
+	msg  string
+}
+
+func (e cliError) Error() string { return e.msg }
 
 // printSetupCode writes DATA_DIR/setup-code to stdout. The file is only present
 // while first-run setup is still required.
@@ -380,6 +395,9 @@ func tokenCreate(ctx context.Context, args []string) error {
 	if *name == "" {
 		return errors.New("--name is required")
 	}
+	if !hostnames.Valid(*name) {
+		return cliError{code: 2, msg: `invalid host name: use letters, digits, ".", "_" or "-" (max 63)`}
+	}
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -397,6 +415,15 @@ func tokenCreate(ctx context.Context, args []string) error {
 	org, err := st.DefaultOrg(ctx)
 	if err != nil {
 		return err
+	}
+	hosts, err := st.ListHosts(ctx, org.ID)
+	if err != nil {
+		return err
+	}
+	for _, h := range hosts {
+		if h.Name == *name {
+			return cliError{code: 1, msg: fmt.Sprintf("a host named %s already exists", *name)}
+		}
 	}
 	token, _, err := st.CreateEnrollmentToken(ctx, org.ID, *name, *ttl)
 	if err != nil {

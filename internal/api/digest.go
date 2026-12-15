@@ -20,8 +20,8 @@ type Digester interface {
 }
 
 func (a *API) registerDigest(mux *http.ServeMux) {
-	mux.Handle("POST /api/hosts/{id}/logs/summary", a.authenticate(http.HandlerFunc(a.handleLogSummary)))
-	mux.Handle("POST /api/security/digest", a.authenticate(http.HandlerFunc(a.handleSecurityDigest)))
+	a.route(mux, "POST /api/hosts/{id}/logs/summary", a.authenticate(http.HandlerFunc(a.handleLogSummary)))
+	a.route(mux, "POST /api/security/digest", a.authenticate(http.HandlerFunc(a.handleSecurityDigest)))
 }
 
 // digestBody reads an optional JSON object body. An empty body is a zero value.
