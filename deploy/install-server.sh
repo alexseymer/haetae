@@ -12,6 +12,10 @@ HAETAE_WEB_PORT=${HAETAE_WEB_PORT:-8080}
 HAETAE_GATEWAY_PORT=${HAETAE_GATEWAY_PORT:-8443}
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-haetae}
 HAETAE_NO_PULL=${HAETAE_NO_PULL:-}
+# Used by --enroll-this-host only.
+HAETAE_ADMIN_EMAIL=${HAETAE_ADMIN_EMAIL:-}
+HAETAE_ORG_NAME=${HAETAE_ORG_NAME:-My servers}
+AGENT_IDENTITY=/var/lib/haetae-agent/identity.json
 
 if [ -z "${HAETAE_HOST:-}" ]; then
 	HAETAE_HOST=$(hostname -I 2>/dev/null | awk '{print $1}')
@@ -112,6 +116,121 @@ valid_project() {
 	esac
 	return 0
 }
+
+valid_email() {
+	# One "@" with text on both sides, and no whitespace, quotes or backslashes:
+	# the address goes into a JSON body unescaped.
+	case "$1" in
+	'' | *[[:space:]]* | *\"* | *\'* | *\\*) return 1 ;;
+	@* | *@ | *@*@*) return 1 ;;
+	*@*) return 0 ;;
+	esac
+	return 1
+}
+
+valid_host_name() {
+	# The rule of internal/hostnames: letters, digits, "." "_" "-"; first a letter or digit; at most 63.
+	case "$1" in
+	'' | [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 63 ]
+}
+
+# The enrolment response is one line of JSON: {"command":"…","host":…,…}.
+# Prints the command with its JSON escapes undone. Encoding a command writes
+# only \" and \\ (plus \u0026, \u003c, \u003e for & < > if they ever occur).
+enrol_command_from_json() {
+	printf '%s' "$1" |
+		sed -n 's/.*"command":"\([^"\\]*\(\\.[^"\\]*\)*\)".*/\1/p' |
+		sed -e 's/\\u0026/\&/g' -e 's/\\u003c/</g' -e 's/\\u003e/>/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g'
+}
+
+# Sends the user to the way out when a step fails after the server is up.
+enrol_step_failed() {
+	die "haetae: step '$1' failed. The server is running; enrol this host later with the command from \"Add host\"."
+}
+
+# Signs in to the server on this machine and enrols this host, the same way
+# the "Add host" button does. Uses $password, $host_name and $API. The token
+# lives only in shell variables: it is never printed and never in a file.
+enrol_host() {
+	umask 077
+	jar_dir=$(mktemp -d) || enrol_step_failed "create a temporary directory"
+	trap 'rm -rf "$jar_dir"' EXIT
+	printf '{"email":"%s","password":"%s"}' "$HAETAE_ADMIN_EMAIL" "$password" |
+		curl -fsS -k -c "$jar_dir/cookies" -H 'Content-Type: application/json' -H 'X-Haetae-Request: 1' \
+			--data-binary @- -o /dev/null "$API/api/login" || enrol_step_failed "sign in"
+	body=$(printf '{"name":"%s","ttlHours":1}' "$host_name" |
+		curl -fsS -k -b "$jar_dir/cookies" -c "$jar_dir/cookies" -H 'Content-Type: application/json' -H 'X-Haetae-Request: 1' \
+			--data-binary @- "$API/api/hosts/enrollment") || enrol_step_failed "create the enrolment token"
+	enrol_cmd=$(enrol_command_from_json "$body")
+	case "$enrol_cmd" in
+	'curl '*) ;;
+	*) enrol_step_failed "read the enrolment command" ;;
+	esac
+	sh -c "$enrol_cmd --mode observe" || enrol_step_failed "enrol this host"
+}
+
+# --enroll-this-host: first administrator, then this host, in mode observe.
+enroll_this_host() {
+	setup_rc=0
+	setup_out=$(compose exec -T server /usr/local/bin/haetae-server setup --org "$HAETAE_ORG_NAME" --email "$HAETAE_ADMIN_EMAIL") || setup_rc=$?
+	setup_done=
+	case "$setup_rc" in
+	0) ;;
+	3) setup_done=1 ;;
+	*) enrol_step_failed "haetae-server setup" ;;
+	esac
+	password=
+	if [ "$setup_rc" = 0 ]; then
+		password=$(printf '%s\n' "$setup_out" | sed -n 's/^Password (shown once): //p')
+		case "$password" in
+		'' | *[!A-Za-z0-9_-]*) enrol_step_failed "haetae-server setup (unexpected output)" ;;
+		esac
+	fi
+
+	host_name=$(hostname -s 2>/dev/null || true)
+	valid_host_name "$host_name" || host_name=this-host
+	API="https://127.0.0.1:$HAETAE_WEB_PORT"
+
+	# 1 when the host was asked to be enrolled and was not (exit status for scripts).
+	enrol_rc=0
+	if [ -e "$AGENT_IDENTITY" ]; then
+		echo "This host is already enrolled; nothing to do."
+	elif [ -n "$setup_done" ]; then
+		echo "Setup was already done, so this host cannot be enrolled without the administrator's password."
+		echo "Sign in and use Add host to enrol it."
+		enrol_rc=1
+	else
+		enrol_host
+	fi
+
+	if [ -n "$password" ]; then
+		pw_line="Password (shown once): $password"
+	else
+		pw_line="Setup was already done; your existing password is unchanged."
+	fi
+	printf 'Open %s and sign in as %s.\n%s\nNext: open Hosts → %s → Security to see the first results.\n' \
+		"$URL" "$HAETAE_ADMIN_EMAIL" "$pw_line" "$host_name"
+	return "$enrol_rc"
+}
+
+# Source-only seam for tests of the helpers above.
+if [ "${HAETAE_INSTALL_SERVER_SOURCE_ONLY-}" = 1 ]; then
+	# shellcheck disable=SC2317
+	return 0 2>/dev/null || exit 0
+fi
+
+ENROLL_THIS_HOST=
+for arg in "$@"; do
+	case "$arg" in
+	--enroll-this-host) ENROLL_THIS_HOST=1 ;;
+	*) die "haetae: unknown option: $arg (the only option is --enroll-this-host)" ;;
+	esac
+done
+if [ -n "$ENROLL_THIS_HOST" ] && ! valid_email "$HAETAE_ADMIN_EMAIL"; then
+	die "haetae: --enroll-this-host needs HAETAE_ADMIN_EMAIL set to one email address (one @, no spaces, quotes or backslashes)"
+fi
 
 need_cmd docker
 docker compose version >/dev/null 2>&1 || die "haetae: 'docker compose' (Compose v2) is required"
@@ -350,6 +469,10 @@ if [ "$i" -ge 180 ]; then
 fi
 
 URL="https://${HAETAE_HOST}:${HAETAE_WEB_PORT}"
+if [ -n "$ENROLL_THIS_HOST" ]; then
+	enroll_this_host
+	exit 0
+fi
 SETUP_CODE=""
 if code=$(compose exec -T server /usr/local/bin/haetae-server setup-code 2>/dev/null); then
 	SETUP_CODE=$(printf '%s' "$code" | tr -d '\r\n')

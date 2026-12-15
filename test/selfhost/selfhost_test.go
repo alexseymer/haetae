@@ -110,6 +110,118 @@ func TestInstallScriptShellcheck(t *testing.T) {
 	}
 }
 
+// sourceInstallFunc runs one helper of deploy/install-server.sh. The script is
+// sourced in source-only mode, so only its functions are defined.
+func sourceInstallFunc(t *testing.T, fn string, arg string) (string, error) {
+	t.Helper()
+	script := filepath.Join(repoRoot(t), "deploy", "install-server.sh")
+	cmd := exec.Command("sh", "-c", `. "$1" && `+fn+` "$2"`, "sh", script, arg)
+	cmd.Env = append(os.Environ(), "HAETAE_INSTALL_SERVER_SOURCE_ONLY=1")
+	out, err := cmd.Output()
+	return strings.TrimSuffix(string(out), "\n"), err
+}
+
+// TestEnrollCommandFromJSON feeds the extraction of the enrolment command the
+// JSON that the server writes (encoding/json, as in writeJSON) for command
+// lines shaped like internal/api/install.go builds them.
+func TestEnrollCommandFromJSON(t *testing.T) {
+	cases := map[string]string{
+		"plain": "curl -fsS 'https://10.0.0.5:8080/install.sh' | sh -s -- --server 'https://10.0.0.5:8443' " +
+			"--token 'hae_AbC-123_x' --ca-pin 'sha256:Ab+/=' --web 'https://10.0.0.5:8080' --web-pin 'sha256/Xy+/=='",
+		"pinned": "curl -fsS -k --pinnedpubkey 'sha256/Xy+/==' 'https://haetae.example.com:8080/install.sh' | sh -s -- " +
+			"--server 'https://haetae.example.com:8443' --token 'tok' --ca-pin 'sha256:ca' " +
+			"--web 'https://haetae.example.com:8080' --web-pin 'sha256/Xy+/=='",
+		"quote in a value":     `curl -fsS 'https://h:8080/install.sh' | sh -s -- --token 'it'"'"'s' --web 'https://h:8080'`,
+		"html characters":      "curl -fsS 'https://h:8080/install.sh' | sh -s -- --web 'https://h:8080/?a=1&b=<2>' --token 'x'",
+		"backslash in a value": `curl -fsS 'https://h:8080/install.sh' | sh -s -- --token 'a\b' --web 'https://h:8080'`,
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			body := map[string]any{"token": "hae_x", "expiresAt": "2026-12-15T10:00:00Z", "command": want, "host": "h"}
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				t.Fatal(err)
+			}
+			got, err := sourceInstallFunc(t, "enrol_command_from_json", strings.TrimSpace(buf.String()))
+			if err != nil {
+				t.Fatalf("extraction: %v", err)
+			}
+			if got != want {
+				t.Fatalf("command = %q\nwant      %q", got, want)
+			}
+		})
+	}
+	t.Run("no command field", func(t *testing.T) {
+		got, err := sourceInstallFunc(t, "enrol_command_from_json", `{"token":"x","host":"h"}`)
+		if err != nil {
+			t.Fatalf("extraction: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("command = %q, want empty", got)
+		}
+	})
+}
+
+func TestEnrollInputRules(t *testing.T) {
+	hosts := map[string]bool{
+		"web-01": true, "a": true, "db.lan_1": true, strings.Repeat("a", 63): true,
+		"-x": false, "_x": false, "a b": false, "a'b": false, "": false, strings.Repeat("a", 64): false,
+	}
+	for name, ok := range hosts {
+		_, err := sourceInstallFunc(t, "valid_host_name", name)
+		if (err == nil) != ok {
+			t.Errorf("valid_host_name(%q) = %v, want %v", name, err == nil, ok)
+		}
+	}
+	emails := map[string]bool{
+		"ops@example.com": true, "a b@c": false, `a"b@c`: false, `a\b@c`: false, "a'b@c": false,
+		"a@b@c": false, "@c": false, "a@": false, "": false,
+	}
+	for addr, ok := range emails {
+		_, err := sourceInstallFunc(t, "valid_email", addr)
+		if (err == nil) != ok {
+			t.Errorf("valid_email(%q) = %v, want %v", addr, err == nil, ok)
+		}
+	}
+}
+
+// TestInstallServerRefusesEnrollMisuse checks that bad arguments and a bad
+// administrator address stop the installer before it writes anything.
+func TestInstallServerRefusesEnrollMisuse(t *testing.T) {
+	script := filepath.Join(repoRoot(t), "deploy", "install-server.sh")
+	cases := []struct {
+		name  string
+		args  []string
+		email string
+		want  string
+	}{
+		{"unknown option", []string{"--bogus"}, "ops@example.com", "unknown option"},
+		{"no email", []string{"--enroll-this-host"}, "", "HAETAE_ADMIN_EMAIL"},
+		{"space in email", []string{"--enroll-this-host"}, "a b@c", "HAETAE_ADMIN_EMAIL"},
+		{"quote in email", []string{"--enroll-this-host"}, `a"b@c`, "HAETAE_ADMIN_EMAIL"},
+		{"two at signs", []string{"--enroll-this-host"}, "a@b@c", "HAETAE_ADMIN_EMAIL"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := exec.Command("sh", append([]string{script}, tc.args...)...)
+			cmd.Env = append(os.Environ(), "HAETAE_DIR="+dir, "HAETAE_ADMIN_EMAIL="+tc.email)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected refusal; out:\n%s", out)
+			}
+			if !strings.Contains(string(out), tc.want) {
+				t.Fatalf("message lacks %q; out:\n%s", tc.want, out)
+			}
+			for _, f := range []string{".env", "compose.yaml", "haetae.env"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+					t.Fatalf("%s was written despite the refusal; out:\n%s", f, out)
+				}
+			}
+		})
+	}
+}
+
 func TestSelfHostedInstall(t *testing.T) {
 	skipWithoutDocker(t)
 	root := repoRoot(t)
