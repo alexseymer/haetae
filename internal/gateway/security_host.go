@@ -36,7 +36,28 @@ var conntrackStates = map[string]bool{
 }
 
 var imageStatuses = map[string]bool{
-	"ok": true, "unknown": true, "error": true,
+	"ok": true, "tag_gone": true, "unknown": true, "error": true,
+}
+
+// imageDrift maps an agent's ImageCandidate to a store drift value: "ok" with
+// equal digests is same and with other digests changed; tag_gone is tag_gone.
+// Everything else, including a missing digest, is unknown.
+func imageDrift(c *agentv1.ImageCandidate) string {
+	switch c.GetStatus() {
+	case "tag_gone":
+		return store.DriftTagGone
+	case "ok":
+		run, cand := c.GetRunningDigest(), c.GetCandidateDigest()
+		switch {
+		case run == "" || cand == "":
+			return store.DriftUnknown
+		case run == cand:
+			return store.DriftSame
+		default:
+			return store.DriftChanged
+		}
+	}
+	return store.DriftUnknown
 }
 
 // securityStore is the persistence used by host security handlers.
@@ -225,6 +246,7 @@ func (g *Gateway) handleImageCandidates(ctx context.Context, s *session, c *agen
 			}
 		}
 		u := updates.ApplyCandidate(s.orgID, s.hostID, cand, g.findings, now, findingsImageID, prev)
+		u.Drift = imageDrift(cand)
 		if err := st.UpsertImageUpdate(ctx, u); err != nil {
 			g.log.Error("store image update", "host_id", s.hostID, "err", err)
 		}

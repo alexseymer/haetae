@@ -225,3 +225,41 @@ func TestCVEWatermarkPersistsAndNeverMovesBack(t *testing.T) {
 		t.Fatalf("got=%v ok=%v err=%v want %v", got, ok, err, t1)
 	}
 }
+
+func TestImageUpdateDriftRoundTrip(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	org, h := seedScannedContainer(t, s, "drift1")
+	u := store.ImageUpdate{
+		OrgID: org.ID, HostID: h.ID, ContainerID: "c1", Image: "nginx:1.27",
+		RunningDigest: "sha256:run", CandidateDigest: "sha256:run", Decision: "current", Reason: "same digest",
+		Drift: store.DriftSame,
+	}
+	if err := s.UpsertImageUpdate(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetImageUpdate(ctx, org.ID, h.ID, "c1")
+	if err != nil || got.Drift != store.DriftSame {
+		t.Fatalf("drift = %q, err=%v; want %q", got.Drift, err, store.DriftSame)
+	}
+	u.Drift = store.DriftTagGone
+	if err := s.UpsertImageUpdate(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetImageUpdate(ctx, org.ID, h.ID, "c1")
+	if got.Drift != store.DriftTagGone {
+		t.Fatalf("drift after update = %q, want %q", got.Drift, store.DriftTagGone)
+	}
+	u.Drift = ""
+	if err := s.UpsertImageUpdate(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetImageUpdate(ctx, org.ID, h.ID, "c1")
+	if got.Drift != store.DriftUnknown {
+		t.Fatalf("empty drift stored as %q, want %q", got.Drift, store.DriftUnknown)
+	}
+	list, err := s.ListImageUpdates(ctx, org.ID, h.ID)
+	if err != nil || len(list) != 1 || list[0].Drift != store.DriftUnknown {
+		t.Fatalf("list = %+v, err=%v", list, err)
+	}
+}

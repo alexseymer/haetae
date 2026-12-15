@@ -47,6 +47,15 @@ type OutboundConn struct {
 	Count       int64
 }
 
+// Drift values of ImageUpdate: whether the running tag still points at the
+// running digest. Unknown is never same.
+const (
+	DriftSame    = "same"
+	DriftChanged = "changed"
+	DriftTagGone = "tag_gone"
+	DriftUnknown = "unknown"
+)
+
 // ImageUpdate is the server's decision for one container's image.
 type ImageUpdate struct {
 	OrgID            uuid.UUID
@@ -56,6 +65,8 @@ type ImageUpdate struct {
 	RunningDigest    string
 	CandidateDigest  string
 	CandidateCreated *time.Time
+	// Drift is one of the Drift values; "" is stored as DriftUnknown.
+	Drift string
 	// CandidateFirstSeen is when the server first saw CandidateDigest; set by
 	// UpsertImageUpdate (kept while the digest is unchanged, reset on change).
 	CandidateFirstSeen *time.Time
@@ -71,13 +82,13 @@ type ImageUpdate struct {
 
 const imageUpdateCols = `org_id, host_id, container_id, image, running_digest, candidate_digest,
 	candidate_created, candidate_first_seen, decision, reason, decided_at,
-	pulled_digest, pulled_at, pull_attempt_digest, pull_attempted_at`
+	pulled_digest, pulled_at, pull_attempt_digest, pull_attempted_at, drift`
 
 func scanImageUpdate(row pgx.Row) (ImageUpdate, error) {
 	var u ImageUpdate
 	err := row.Scan(&u.OrgID, &u.HostID, &u.ContainerID, &u.Image, &u.RunningDigest, &u.CandidateDigest,
 		&u.CandidateCreated, &u.CandidateFirstSeen, &u.Decision, &u.Reason, &u.DecidedAt,
-		&u.PulledDigest, &u.PulledAt, &u.PullAttemptDigest, &u.PullAttemptedAt)
+		&u.PulledDigest, &u.PulledAt, &u.PullAttemptDigest, &u.PullAttemptedAt, &u.Drift)
 	return u, err
 }
 
@@ -243,11 +254,15 @@ func (s *Store) PurgeOutboundOlderThan(ctx context.Context, days int) (int64, er
 // is kept while candidate_digest is unchanged and reset to now() when it
 // changes; pull bookkeeping is never touched here.
 func (s *Store) UpsertImageUpdate(ctx context.Context, u ImageUpdate) error {
+	drift := u.Drift
+	if drift == "" {
+		drift = DriftUnknown
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO image_updates (
 			org_id, host_id, container_id, image, running_digest, candidate_digest,
-			candidate_created, candidate_first_seen, decision, reason, decided_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $6 = '' THEN NULL ELSE now() END, $8,$9,now())
+			candidate_created, candidate_first_seen, decision, reason, decided_at, drift
+		) VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $6 = '' THEN NULL ELSE now() END, $8,$9,now(),$10)
 		ON CONFLICT (host_id, container_id) DO UPDATE SET
 			org_id = EXCLUDED.org_id,
 			image = EXCLUDED.image,
@@ -262,9 +277,10 @@ func (s *Store) UpsertImageUpdate(ctx context.Context, u ImageUpdate) error {
 			candidate_created = EXCLUDED.candidate_created,
 			decision = EXCLUDED.decision,
 			reason = EXCLUDED.reason,
-			decided_at = now()`,
+			decided_at = now(),
+			drift = EXCLUDED.drift`,
 		u.OrgID, u.HostID, u.ContainerID, u.Image, u.RunningDigest, u.CandidateDigest,
-		u.CandidateCreated, u.Decision, u.Reason,
+		u.CandidateCreated, u.Decision, u.Reason, drift,
 	)
 	if err != nil {
 		return fmt.Errorf("store: UpsertImageUpdate: %w", err)

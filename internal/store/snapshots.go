@@ -72,7 +72,11 @@ func (s *Store) BuildHostSnapshot(ctx context.Context, orgID, hostID uuid.UUID, 
 				SELECT 1 FROM misconfigs m
 				WHERE m.org_id = c.org_id AND m.host_id = c.host_id AND m.container_id = c.container_id
 				  AND m.kind = 'docker_socket' AND m.resolved_at IS NULL
-			)
+			),
+			COALESCE((
+				SELECT iu.drift FROM image_updates iu
+				WHERE iu.org_id = c.org_id AND iu.host_id = c.host_id AND iu.container_id = c.container_id
+			), '')
 		FROM containers c
 		WHERE c.org_id = $1 AND c.host_id = $2 AND c.removed_at IS NULL`,
 		orgID, hostID,
@@ -84,7 +88,7 @@ func (s *Store) BuildHostSnapshot(ctx context.Context, orgID, hostID uuid.UUID, 
 	for rows.Next() {
 		var c changes.Container
 		var ports []byte
-		if err := rows.Scan(&c.Name, &c.Stack, &c.Image, &c.State, &ports, &c.ImageID, &c.Privileged, &c.DockerSocket); err != nil {
+		if err := rows.Scan(&c.Name, &c.Stack, &c.Image, &c.State, &ports, &c.ImageID, &c.Privileged, &c.DockerSocket, &c.Drift); err != nil {
 			return changes.Snapshot{}, fmt.Errorf("store: BuildHostSnapshot containers: %w", err)
 		}
 		var ps []Port

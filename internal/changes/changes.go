@@ -5,6 +5,7 @@ package changes
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ type Container struct {
 	Ports        []Port `json:"ports"`
 	Privileged   bool   `json:"privileged"`
 	DockerSocket bool   `json:"docker_socket"`
+	// Drift says whether the running tag still points at the running digest:
+	// same, changed, tag_gone or unknown; "" when no check was stored.
+	Drift string `json:"drift,omitempty"`
 }
 
 // Snapshot is the state of one Host at one time.
@@ -68,7 +72,17 @@ const (
 	KindFindingFixed      = "finding_fixed"
 	KindPrivilegedAdded   = "privileged_added"
 	KindDockerSocketAdded = "docker_socket_added"
+	KindTagChanged        = "tag_changed"
 )
+
+// Drift values of Container.Drift that KindTagChanged reports.
+const (
+	driftChanged = "changed"
+	driftTagGone = "tag_gone"
+)
+
+// pinnedTag matches a semver tag: the image tag then names one release.
+var pinnedTag = regexp.MustCompile(`^v?\d+\.\d+\.\d+`)
 
 var stableStates = map[string]bool{
 	"running": true,
@@ -198,7 +212,34 @@ func compareContainer(p, c Container) []Change {
 	if !p.DockerSocket && c.DockerSocket {
 		add(KindDockerSocketAdded, "docker socket mounted")
 	}
+	if c.Drift != p.Drift && (c.Drift == driftChanged || c.Drift == driftTagGone) {
+		add(KindTagChanged, tagDetail(c))
+	}
 	return out
+}
+
+// tagDetail says what happened to the tag of a container's image.
+func tagDetail(c Container) string {
+	detail := "tag " + c.Image + " now points to another image"
+	if c.Drift == driftTagGone {
+		detail = "tag " + c.Image + " no longer exists"
+	}
+	if pinnedTag.MatchString(imageTag(c.Image)) {
+		detail += " (pinned version)"
+	}
+	return detail
+}
+
+// imageTag returns the tag of an image reference, "" when it has none.
+func imageTag(ref string) string {
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		ref = ref[:i]
+	}
+	colon := strings.LastIndexByte(ref, ':')
+	if colon < 0 || colon < strings.LastIndexByte(ref, '/') {
+		return ""
+	}
+	return ref[colon+1:]
 }
 
 // normalState maps restarting to running: restart flaps are already Alerts.

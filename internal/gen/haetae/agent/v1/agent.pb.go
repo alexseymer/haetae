@@ -4126,7 +4126,7 @@ type ImageCandidate struct {
 	RunningDigest          string                 `protobuf:"bytes,3,opt,name=running_digest,json=runningDigest,proto3" json:"running_digest,omitempty"`
 	CandidateDigest        string                 `protobuf:"bytes,4,opt,name=candidate_digest,json=candidateDigest,proto3" json:"candidate_digest,omitempty"`
 	CandidateCreatedUnixMs int64                  `protobuf:"varint,5,opt,name=candidate_created_unix_ms,json=candidateCreatedUnixMs,proto3" json:"candidate_created_unix_ms,omitempty"`
-	Status                 string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"` // ok, unknown (private registry), error
+	Status                 string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"` // ok, tag_gone, unknown, error
 	Error                  string                 `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
