@@ -24,6 +24,12 @@ Per-organisation AI settings (enable, Autonomy level, daily token cap, and wheth
 
 `HAETAE_VULN_DB_URL` is where the server looks for the vulnerability database; the installed stack points it at the public list, and `off` stops all downloads. `HAETAE_VULN_DB_DIR` is the folder where it is stored.
 
+## Retention
+
+These variables set how many days the server keeps the telemetry it collected. Each takes a whole number of days from 1 to 3650; an invalid value stops the server from starting. `HAETAE_RETENTION_LOGS_DAYS` keeps stored log events (default 30). `HAETAE_RETENTION_LOG_TEMPLATES_DAYS` keeps the log templates that the operator relies on until they have not been seen for that many days (default 90). `HAETAE_RETENTION_METRICS_1M_DAYS` keeps the one-minute metric rollups (default 30), and `HAETAE_RETENTION_METRICS_1H_DAYS` the one-hour rollups (default 395); the one-hour value may not be shorter than the one-minute value. `HAETAE_RETENTION_OUTBOUND_DAYS` keeps the recorded outbound connections (default 30). Raw metrics are kept for 48 hours in every case, because the rollups depend on them.
+
+Retention never deletes the audit log, never touches a Host's volumes or containers, and is not an operator action.
+
 ## On a host (the agent)
 
 `HAETAE_AGENT_DOCKER_SOCKET` is the Unix socket path for the agent's own Docker Engine client (`--docker-socket`). The default is `/var/run/docker.sock` so a host without the socket proxy keeps working; the installer sets it to `/run/haetae/agent.sock` when the proxy is installed. The path must be absolute and clean, and it may contain only letters, digits, `.`, `_`, `/` and `-`. `HAETAE_AGENT_INVENTORY_DOCKER_SOCKET` is passed to `haetae-inventory` as `--docker-socket` (`--inventory-docker-socket`); it defaults to the agent's socket. `HAETAE_AGENT_DEPLOY_DOCKER_HOST` is set as `DOCKER_HOST` for the `docker` / `docker compose` commands used by deploy and ingress (`--deploy-docker-host`). It must be `unix://` plus a socket path of that same shape (for example `unix:///run/haetae/deploy.sock`); when unset, the CLI behaves as today. Flags win over these environment variables; the environment wins over the defaults. A variable or flag that is set but empty is an error at start: the agent does not treat it as unset and does not fall back to the default.

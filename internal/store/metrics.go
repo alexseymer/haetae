@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -105,10 +106,25 @@ const (
 	Rollup1hRetention = 395 * 24 * time.Hour
 )
 
+// rollup1mKeep is how long the 1 minute rollups are kept. The server sets it
+// at start from its retention settings; reads must not pick a table that the
+// maintenance loop has already emptied.
+var rollup1mKeep atomic.Int64
+
+func init() { rollup1mKeep.Store(int64(Rollup1mRetention)) }
+
+// SetRollup1mRetention tells ResolutionFor how long the 1 minute rollups are kept.
+func SetRollup1mRetention(d time.Duration) {
+	if d > 0 {
+		rollup1mKeep.Store(int64(d))
+	}
+}
+
 // ResolutionFor picks raw for spans <= 6h, 1m for <= 7 days, 1h otherwise,
 // falling back to a coarser table when the window starts before the finer
 // one's retention.
 func ResolutionFor(now, from, to time.Time) Resolution {
+	keep1m := time.Duration(rollup1mKeep.Load())
 	span := to.Sub(from)
 	if span < 0 {
 		span = -span
@@ -119,7 +135,7 @@ func ResolutionFor(now, from, to time.Time) Resolution {
 	switch {
 	case span <= 6*time.Hour && from.After(now.Add(-RawRetention)):
 		return ResolutionRaw
-	case span <= 7*24*time.Hour && from.After(now.Add(-Rollup1mRetention)):
+	case span <= 7*24*time.Hour && from.After(now.Add(-keep1m)):
 		return Resolution1m
 	default:
 		return Resolution1h
@@ -607,9 +623,15 @@ func (s *Store) rollupContainer1h(ctx context.Context, now time.Time) error {
 
 // PruneRollups deletes 1m rows older than now-30d and 1h rows older than now-395d.
 func (s *Store) PruneRollups(ctx context.Context, now time.Time) error {
+	return s.PruneRollupsWithin(ctx, now, Rollup1mRetention, Rollup1hRetention)
+}
+
+// PruneRollupsWithin deletes 1m rows older than now-keep1m and 1h rows older
+// than now-keep1h.
+func (s *Store) PruneRollupsWithin(ctx context.Context, now time.Time, keep1m, keep1h time.Duration) error {
 	now = now.UTC()
-	cutoff1m := now.Add(-Rollup1mRetention)
-	cutoff1h := now.Add(-Rollup1hRetention)
+	cutoff1m := now.Add(-keep1m)
+	cutoff1h := now.Add(-keep1h)
 	stmts := []struct {
 		q   string
 		arg time.Time
