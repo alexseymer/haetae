@@ -335,3 +335,42 @@ func TestForceScanAgentError(t *testing.T) {
 		t.Fatalf("missing container: %d", s)
 	}
 }
+
+func TestVulnerabilityHistoryRangeValidationAndScope(t *testing.T) {
+	f := newSecurityFixture(t, true)
+	ctx := context.Background()
+	base := "/api/hosts/" + f.host.ID.String() + "/vulnerabilities/history"
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	if err := f.e.st.ForOrg(f.org.ID).RecordFindingCounts(ctx, f.org.ID, f.host.ID, today, store.FindingCounts{Critical: 2, Accepted: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.st.ForOrg(f.org.ID).RecordFindingCounts(ctx, f.org.ID, f.host.ID, today.AddDate(0, 0, -40), store.FindingCounts{High: 5}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, q := range []string{"?days=0", "?days=401", "?days=abc"} {
+		if s := f.admin.get(base+q, nil); s != http.StatusBadRequest {
+			t.Fatalf("%s: status %d, want 400", q, s)
+		}
+	}
+
+	var def []map[string]any
+	if s := f.admin.get(base, &def); s != http.StatusOK {
+		t.Fatalf("default range: status %d", s)
+	}
+	if len(def) != 1 || def[0]["day"] != today.Format("2006-01-02") || def[0]["critical"] != float64(2) || def[0]["accepted"] != float64(1) {
+		t.Fatalf("default range (30 days) = %+v", def)
+	}
+
+	var long []map[string]any
+	if s := f.admin.get(base+"?days=400", &long); s != http.StatusOK || len(long) != 2 {
+		t.Fatalf("400 days: status %d rows %+v", s, long)
+	}
+	if long[0]["high"] != float64(5) {
+		t.Fatalf("rows not oldest first: %+v", long)
+	}
+
+	if s := f.other.get(base, nil); s != http.StatusNotFound {
+		t.Fatalf("other organisation: status %d, want 404", s)
+	}
+}
