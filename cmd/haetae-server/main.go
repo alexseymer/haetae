@@ -36,6 +36,7 @@ import (
 const usage = `usage:
   haetae-server serve                     run the control plane
   haetae-server setup-code                print the first-run setup code
+  haetae-server setup --org NAME --email ADDR  create the first administrator (prints a one-time password)
   haetae-server token create --name NAME  create a single-use enrollment token
   haetae-server --version
 
@@ -163,6 +164,8 @@ func main() {
 		err = printSetupCode()
 	case len(args) == 1 && args[0] == "healthcheck":
 		err = healthcheck()
+	case len(args) >= 1 && args[0] == "setup":
+		os.Exit(setup(ctx, args[1:], os.Stdout, os.Stderr))
 	case len(args) >= 2 && args[0] == "token" && args[1] == "create":
 		err = tokenCreate(ctx, args[2:])
 	default:

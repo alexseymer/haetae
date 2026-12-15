@@ -3,13 +3,13 @@ package api
 import (
 	"errors"
 	"net/http"
-	"net/mail"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/auth"
+	"github.com/alexseymer/haetae/internal/emailaddr"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -40,20 +40,6 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"setupRequired": required, "version": a.cfg.Version})
 }
 
-// validEmail accepts a plain address of reasonable length and returns it
-// lower-cased.
-func validEmail(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	if len(s) == 0 || len(s) > 254 {
-		return "", false
-	}
-	addr, err := mail.ParseAddress(s)
-	if err != nil || addr.Address != s || addr.Name != "" {
-		return "", false
-	}
-	return strings.ToLower(addr.Address), true
-}
-
 func (a *API) startSession(w http.ResponseWriter, r *http.Request, u store.User) bool {
 	token, hash, err := auth.NewToken()
 	if err != nil {
@@ -71,6 +57,10 @@ func (a *API) startSession(w http.ResponseWriter, r *http.Request, u store.User)
 	a.setCookie(w, token, expires)
 	return true
 }
+
+// MaxOrgNameLen is the longest organisation name the setup accepts, in bytes.
+// The haetae-server setup command uses the same limit.
+const MaxOrgNameLen = 100
 
 func (a *API) handleSetup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -106,7 +96,7 @@ func (a *API) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "wrong setup code")
 		return
 	}
-	email, ok := validEmail(in.Email)
+	email, ok := emailaddr.Normalize(in.Email)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "enter a valid email address")
 		return
@@ -115,7 +105,7 @@ func (a *API) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(in.OrgName) > 100 {
+	if len(in.OrgName) > MaxOrgNameLen {
 		writeError(w, http.StatusBadRequest, "organisation name is too long")
 		return
 	}
@@ -309,7 +299,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	email, ok := validEmail(in.Email)
+	email, ok := emailaddr.Normalize(in.Email)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "enter a valid email address")
 		return
