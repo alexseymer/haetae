@@ -3,17 +3,15 @@ package api
 import (
 	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/alexseymer/haetae/internal/audit"
+	"github.com/alexseymer/haetae/internal/hostnames"
 	"github.com/alexseymer/haetae/internal/store"
 )
-
-var hostNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 var hostMetricsAllow = map[string]struct{}{
 	"cpu_pct": {}, "load1": {}, "mem_used": {}, "mem_total": {},
@@ -274,7 +272,7 @@ func (a *API) handleEnrollment(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if !hostNameRE.MatchString(in.Name) {
+	if !hostnames.Valid(in.Name) {
 		writeError(w, http.StatusBadRequest, "invalid host name")
 		return
 	}
