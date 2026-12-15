@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -54,12 +55,17 @@ type Launcher struct {
 	Timeout time.Duration
 	// PidsMax defaults to 64.
 	PidsMax int
+	// TempDir is scratch space of the helper; must be on disk, not tmpfs,
+	// because tmpfs counts against the cgroup limit.
+	TempDir string
 	// LookPath is os/exec.LookPath; tests replace it.
 	LookPath func(string) (string, error)
 	// Now is time.Now; injectable.
 	Now func() time.Time
 	// memAvailable reads MemAvailable in bytes for the oom retry; tests replace it.
 	memAvailable func() (uint64, error)
+	// scratchOnce removes stale helper directories once, before the first run.
+	scratchOnce sync.Once
 }
 
 // NewLauncher returns a Launcher with defaults.
@@ -204,6 +210,20 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 
 	var stdout, stderr bytes.Buffer
 	env := withEnv(helperEnv(os.Environ()), "GOMEMLIMIT", strconv.FormatInt(mem, 10))
+	if l.TempDir != "" {
+		if err := os.MkdirAll(l.TempDir, 0o700); err != nil {
+			// Same shape as the setup failures in Run: failed, with a reason,
+			// never a clean inventory.
+			return LaunchResult{
+				Status:  StatusFailed,
+				Error:   clipError(fmt.Sprintf("inventory scratch dir: %v", err)),
+				Limited: true,
+			}, false, true
+		}
+		l.scratchOnce.Do(l.sweepStaleScratch)
+		// Replace any TMPDIR inherited from the agent.
+		env = withEnv(env, "TMPDIR", l.TempDir)
+	}
 	// newCmd is called again if starting inside the cgroup fails, since an
 	// exec.Cmd cannot be started twice.
 	newCmd := func() *exec.Cmd {
@@ -373,6 +393,32 @@ func (l *Launcher) now() time.Time {
 		return l.Now()
 	}
 	return time.Now()
+}
+
+// sweepStaleScratch removes haetae-inventory-* directories in TempDir that
+// are older than one hour. Best effort: errors are ignored. Nothing whose
+// name does not match haetae-inventory-* is removed.
+func (l *Launcher) sweepStaleScratch() {
+	const prefix = "haetae-inventory-"
+	root := filepath.Clean(l.TempDir)
+	matches, err := filepath.Glob(filepath.Join(root, prefix+"*"))
+	if err != nil {
+		return
+	}
+	cutoff := l.now().Add(-time.Hour)
+	for _, m := range matches {
+		base := filepath.Base(m)
+		if !strings.HasPrefix(base, prefix) || filepath.Dir(m) != root {
+			continue
+		}
+		st, err := os.Stat(m)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		if st.ModTime().Before(cutoff) {
+			_ = os.RemoveAll(m)
+		}
+	}
 }
 
 func buildArgs(req LaunchRequest) ([]string, error) {

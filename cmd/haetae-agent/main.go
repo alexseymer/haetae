@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"syscall"
 	"time"
@@ -187,7 +188,11 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		Interval:     ra.Interval,
 	}, out, log.With("component", "monitor"))
 	logs := agent.NewLogManager(agent.LogConfig{}, mon.Docker(), out, log.With("component", "logs"))
-	scanCfg := scan.Config{DockerSocket: ra.InventoryDockerSocket}
+	// On-disk scratch. A RAM-backed /tmp counts against the helper cgroup limit.
+	scanCfg := scan.Config{
+		DockerSocket: ra.InventoryDockerSocket,
+		TempDir:      filepath.Join(ra.StateDir, "scan-tmp"),
+	}
 	// HAETAE_SCAN_DAILY_EVERY is test-only; ignored unless HAETAE_TEST_HOOKS=1.
 	if os.Getenv("HAETAE_TEST_HOOKS") == "1" {
 		if d := parseEnvDuration("HAETAE_SCAN_DAILY_EVERY"); d > 0 {

@@ -37,9 +37,12 @@ type Runner interface {
 type Config struct {
 	DockerSocket string
 	HelperPath   string
-	QueueCap     int
-	DailyEvery   time.Duration
-	Now          func() time.Time
+	// TempDir is on-disk scratch for the inventory helper (Launcher.TempDir).
+	// Empty leaves the helper's TMPDIR unchanged.
+	TempDir    string
+	QueueCap   int
+	DailyEvery time.Duration
+	Now        func() time.Time
 	// RandJitter returns a duration in [0, max). Tests inject a fixed value.
 	RandJitter func(max time.Duration) time.Duration
 }
@@ -88,6 +91,7 @@ func NewScanner(cfg Config, docker *dockerapi.Client, run Runner, out Reporter, 
 	if run == nil {
 		l := NewLauncher()
 		l.HelperPath = cfg.HelperPath
+		l.TempDir = cfg.TempDir
 		run = l
 	}
 	if log == nil {
