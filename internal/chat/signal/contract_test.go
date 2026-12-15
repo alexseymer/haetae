@@ -203,7 +203,7 @@ func TestContractRPCAndSSE(t *testing.T) {
 
 	select {
 	case <-stub.sseReady:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second): // the adapter reconnects with a backoff after a 500
 		cancel()
 		t.Fatal("timed out waiting for SSE connect")
 	}
@@ -221,7 +221,7 @@ func TestContractRPCAndSSE(t *testing.T) {
 	})
 	stub.pushSSE(string(payload))
 
-	deadline := time.After(2 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for {
 		h.mu.Lock()
 		n := len(h.text)
