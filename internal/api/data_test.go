@@ -428,3 +428,49 @@ func TestDataHostModeInAPI(t *testing.T) {
 		t.Fatalf("mode = %q, want observe", out.Host.Mode)
 	}
 }
+
+func TestDataContainersManaged(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	org, admin := e.addOrgWithUser("managed-org", "m@managed.test", "admin")
+	h1 := e.addHost(org.ID, "managed-a")
+	h2 := e.addHost(org.ID, "managed-b")
+
+	// "shop" is deployed to h1; "legacy" is deployed to h2 only.
+	if _, err := e.st.CreateProject(ctx, org.ID, h1.ID, uuid.Nil, store.ProjectInput{
+		Name: "shop", SourceKind: "inline", InlineCompose: "services: {}\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateProject(ctx, org.ID, h2.ID, uuid.Nil, store.ProjectInput{
+		Name: "legacy", SourceKind: "inline", InlineCompose: "services: {}\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReplaceContainers(ctx, org.ID, h1.ID, []store.Container{
+		{ContainerID: "web", Name: "shop-web", Stack: "shop", State: "running"},
+		{ContainerID: "old", Name: "legacy-db", Stack: "legacy", State: "running"},
+		{ContainerID: "loose", Name: "plain", State: "running"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	var out struct {
+		Containers []struct {
+			ID      string `json:"id"`
+			Managed bool   `json:"managed"`
+		} `json:"containers"`
+	}
+	if s := admin.get("/api/hosts/"+h1.ID.String()+"/containers", &out); s != http.StatusOK {
+		t.Fatalf("status %d", s)
+	}
+	want := map[string]bool{"web": true, "old": false, "loose": false}
+	if len(out.Containers) != len(want) {
+		t.Fatalf("want %d containers, got %d", len(want), len(out.Containers))
+	}
+	for _, c := range out.Containers {
+		if c.Managed != want[c.ID] {
+			t.Errorf("container %s: managed=%v, want %v", c.ID, c.Managed, want[c.ID])
+		}
+	}
+}

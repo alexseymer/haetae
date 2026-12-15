@@ -126,6 +126,18 @@ func (a *API) handleContainers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	// A Stack is managed when Haetae deployed a project of that name to this
+	// Host: the agent uses the project name as the Compose project name.
+	projects, err := st.ListProjects(r.Context(), p.OrgID, id)
+	if err != nil {
+		a.log.Error("list projects", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	managedStacks := make(map[string]bool, len(projects))
+	for _, pr := range projects {
+		managedStacks[pr.Name] = true
+	}
 	out := make([]map[string]any, 0, len(cs))
 	for _, c := range cs {
 		ports := c.Ports
@@ -136,6 +148,7 @@ func (a *API) handleContainers(w http.ResponseWriter, r *http.Request) {
 			"id":           c.ContainerID,
 			"name":         c.Name,
 			"stack":        c.Stack,
+			"managed":      managedStacks[c.Stack],
 			"service":      c.Service,
 			"image":        c.Image,
 			"imageVersion": c.ImageVersion,
