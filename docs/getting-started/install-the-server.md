@@ -55,6 +55,32 @@ Two things need a backup: the database and the data volume. The data volume hold
 docker compose --project-directory /opt/haetae exec -T db pg_dump -U haetae haetae > haetae.sql
 ```
 
+### Restore
+
+Use this to move the server to a new machine, or to bring it back after its data is lost. These are the steps that the automated test `TestBackupAndRestore` (`test/selfhost`) runs: it backs up a server with data, installs a second server from scratch, restores the backup into it and checks that it has the same users and the same certificate authority (CA). The database is dropped and created again before the restore: `pg_restore --clean` fails on the partitioned metrics tables. Use the backup commands below, not the `haetae.sql` example above: `pg_restore` needs the custom format (`-Fc`). The data volume of the default project `haetae` is named `haetae_data`.
+
+On the old server, from `/opt/haetae`:
+
+```sh
+cd /opt/haetae
+docker compose exec -T db pg_dump -U haetae -Fc haetae > haetae.dump
+docker run --rm -v haetae_data:/data -v "$PWD":/backup busybox:1.37 tar -C /data -cf /backup/data.tar .
+```
+
+On the new server, run the installer with the same `HAETAE_HOST` and ports, so the addresses in the certificates do not change. Copy `haetae.dump` and `data.tar` into `/opt/haetae`. Then stop the server, replace its data volume with the backup, restore the database and start the server again. The data volume must be restored before the database, because it holds the CA.
+
+```sh
+cd /opt/haetae
+docker compose stop server
+docker run --rm -v haetae_data:/data -v "$PWD":/backup busybox:1.37 sh -c 'cd /data && rm -rf ./* ./.[!.]* ./..?* 2>/dev/null; tar -C /data -xf /backup/data.tar'
+docker compose exec -T db psql -U haetae -d postgres -c 'DROP DATABASE haetae WITH (FORCE)'
+docker compose exec -T db psql -U haetae -d postgres -c 'CREATE DATABASE haetae'
+docker compose exec -T db pg_restore -U haetae -d haetae --no-owner < haetae.dump
+docker compose up -d server
+```
+
+Then sign in with an administrator of the old server and check that the users are there. Create an enrolment token on the new server and compare the `--ca-pin` in its command with the one on the old server: they must be equal. The data volume holds the CA, and agents fail to connect without it. If the pins differ, the data volume was not restored correctly; do not change the pin by hand.
+
 To upgrade, build or pull the newer image and run the installer again with the same settings. It keeps your database password and data and recreates the containers. To upgrade the small program on a host, run the host's install command again; see [Enroll a host](./enroll-a-host).
 
 To remove Haetae, run `docker compose --project-directory /opt/haetae down -v` and delete `/opt/haetae`. The `-v` deletes the database and data. Leave it out to keep them.
