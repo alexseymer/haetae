@@ -407,24 +407,14 @@ function FindingsTable({
   findings: ContainerVuln["findings"];
 }) {
   return (
-    <div className="table-wrap">
-      <table className="data">
-        <thead>
-          <tr>
-            <th>CVE</th>
-            <th>Severity</th>
-            <th>Package</th>
-            <th>Version</th>
-            <th>Fixed</th>
-            <th>Description</th>
-          </tr>
-        </thead>
-        <tbody>
-          {findings.map((f) => {
-            const href = vulnIdHref(f.vulnId, f.urls);
-            return (
-              <tr key={`${f.vulnId}-${f.package}-${f.version}`}>
-                <td>
+    <>
+      <ul className="finding-cards" aria-label="Findings">
+        {findings.map((f) => {
+          const href = vulnIdHref(f.vulnId, f.urls);
+          return (
+            <li key={`${f.vulnId}-${f.package}-${f.version}`} className="finding-card">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong className="mono finding-card-id">
                   {href ? (
                     <a href={href} rel="noopener noreferrer" target="_blank">
                       {f.vulnId}
@@ -432,20 +422,57 @@ function FindingsTable({
                   ) : (
                     f.vulnId
                   )}
-                </td>
-                <td>
-                  <SeverityBadge severity={f.severity} />
-                </td>
-                <td>{f.package}</td>
-                <td>{f.version}</td>
-                <td>{f.fixedVersion || "—"}</td>
-                <td>{f.description}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                </strong>
+                <SeverityBadge severity={f.severity} />
+              </div>
+              <div className="muted">
+                {f.package} {f.version}
+              </div>
+              {f.fixedVersion ? <div className="muted">Fixed in {f.fixedVersion}</div> : null}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="table-wrap findings-table">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>CVE</th>
+              <th>Severity</th>
+              <th>Package</th>
+              <th>Version</th>
+              <th>Fixed</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {findings.map((f) => {
+              const href = vulnIdHref(f.vulnId, f.urls);
+              return (
+                <tr key={`${f.vulnId}-${f.package}-${f.version}`}>
+                  <td>
+                    {href ? (
+                      <a href={href} rel="noopener noreferrer" target="_blank">
+                        {f.vulnId}
+                      </a>
+                    ) : (
+                      f.vulnId
+                    )}
+                  </td>
+                  <td>
+                    <SeverityBadge severity={f.severity} />
+                  </td>
+                  <td>{f.package}</td>
+                  <td>{f.version}</td>
+                  <td>{f.fixedVersion || "—"}</td>
+                  <td>{f.description}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
