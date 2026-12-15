@@ -312,7 +312,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                 {updates.updates.map((u) => (
                   <tr key={u.containerId}>
                     <td>{u.containerName || u.containerId}</td>
-                    <td>{u.image}</td>
+                    <td className="image-ref">{u.image}</td>
                     <td>{imageUpdateDecisionLabel(u.decision)}</td>
                     <td title={formatDateTime(u.decidedAt)}>
                       {formatRelativeTime(u.decidedAt)}
@@ -358,7 +358,7 @@ function VulnCard({
       <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
         <div className="row" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
           <strong>{c.name || c.containerId}</strong>
-          <span className="muted">{c.image}</span>
+          <span className="muted image-ref">{c.image}</span>
           {showCounts ? (
             <>
               <Badge variant="danger">{`critical ${c.counts.critical}`}</Badge>

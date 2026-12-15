@@ -845,6 +845,12 @@ table.data tbody tr.clickable:focus-within {
   overflow-wrap: anywhere;
 }
 
+.image-ref {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
 .log-sample {
   margin: var(--space-2) 0 0;
   padding: var(--space-3);
