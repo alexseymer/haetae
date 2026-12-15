@@ -55,6 +55,8 @@ const (
 	ActionEnrollmentToken = "enrollment_token"
 	ActionRiskAccept      = "risk_accept"
 	ActionRiskRevoke      = "risk_revoke"
+	ActionTokenCreate     = "token_create"
+	ActionTokenRevoke     = "token_revoke"
 
 	redactionFailed = "[redaction failed]"
 )
