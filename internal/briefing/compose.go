@@ -18,6 +18,7 @@ const (
 	maxLines       = 3
 	maxChars       = 300
 	maxNameRunes   = 48
+	changeMaxRunes = 140
 	ellipsis       = "…"
 	itemLinePrefix = "  "
 )
@@ -64,7 +65,8 @@ func Compose(facts store.BriefingFacts, now time.Time, loc *time.Location) strin
 		hour, facts.Hosts, total, status)
 
 	items := rankItems(facts.Items)
-	if len(items) == 0 {
+	change := changeLine(facts.Changes)
+	if len(items) == 0 && change == "" {
 		return truncateRunes(line1, maxChars)
 	}
 
@@ -72,7 +74,48 @@ func Compose(facts store.BriefingFacts, now time.Time, loc *time.Location) strin
 	for i := 0; i < len(items) && len(lines) < maxLines; i++ {
 		lines = append(lines, itemLinePrefix+formatItem(items[i]))
 	}
+	// The change line goes last, so fit drops it before any incident line.
+	if change != "" {
+		withChange := append(append([]string(nil), lines...), change)
+		if utf8.RuneCountInString(strings.Join(withChange, "\n")) <= maxChars {
+			lines = withChange
+		}
+	}
 	return fit(lines, maxLines, maxChars)
+}
+
+// changeLine returns the Briefing line about the changes of the Hosts, at most
+// changeMaxRunes runes, or "" when there are none. One Host gets its own
+// summary; more get one entry per Host, and the entries that do not fit end
+// with an ellipsis.
+func changeLine(hs []store.HostChanges) string {
+	switch len(hs) {
+	case 0:
+		return ""
+	case 1:
+		return sanitizeName(hs[0].Summary, changeMaxRunes)
+	}
+	entries := make([]string, 0, len(hs))
+	for _, h := range hs {
+		name := sanitizeName(h.Host, maxNameRunes)
+		if h.Deployed == h.Count {
+			entries = append(entries, fmt.Sprintf("%s (%d, all from deploys)", name, h.Count))
+		} else {
+			entries = append(entries, fmt.Sprintf("%s (%d)", name, h.Count))
+		}
+	}
+	head := fmt.Sprintf("Changes on %d hosts: ", len(hs))
+	full := head + strings.Join(entries, ", ")
+	if utf8.RuneCountInString(full) <= changeMaxRunes {
+		return full
+	}
+	for k := len(entries) - 1; k >= 1; k-- {
+		cand := head + strings.Join(entries[:k], ", ") + ellipsis
+		if utf8.RuneCountInString(cand) <= changeMaxRunes {
+			return cand
+		}
+	}
+	return truncateRunes(head+entries[0], changeMaxRunes)
 }
 
 func rankItems(items []store.BriefingItem) []store.BriefingItem {
