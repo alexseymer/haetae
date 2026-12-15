@@ -20,6 +20,7 @@ func (a *API) registerSecurity(mux *http.ServeMux) {
 	a.route(mux, "GET /api/hosts/{id}/security", a.authenticate(http.HandlerFunc(a.handleHostSecurity)))
 	a.route(mux, "GET /api/hosts/{id}/vulnerabilities", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilities)))
 	a.route(mux, "POST /api/hosts/{id}/containers/{cid}/scan", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleForceScan))))
+	a.route(mux, "GET /api/hosts/{id}/containers/{cid}/sbom", a.authenticate(http.HandlerFunc(a.handleContainerSBOM)))
 	a.route(mux, "GET /api/hosts/{id}/outbound", a.authenticate(http.HandlerFunc(a.handleHostOutbound)))
 	a.route(mux, "GET /api/hosts/{id}/image-updates", a.authenticate(http.HandlerFunc(a.handleHostImageUpdates)))
 	a.route(mux, "GET /api/settings/updates", a.authenticate(http.HandlerFunc(a.handleGetUpdateSettings)))

@@ -182,3 +182,47 @@ func TestVulnDBUpdate(t *testing.T) {
 		t.Fatalf("%+v", v2)
 	}
 }
+
+func TestLatestOKScanForContainer(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	org, h := seedOrgHost(t, s)
+	if err := s.ReplaceContainers(ctx, org.ID, h.ID, []store.Container{{
+		ContainerID: "c1", Name: "web", State: "running", Image: "img:1",
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.LatestOKScanForContainer(ctx, org.ID, h.ID, "c1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("no scans: err = %v, want ErrNotFound", err)
+	}
+
+	okAt := time.Now().Add(-2 * time.Hour)
+	if _, err := s.SaveSbom(ctx, org.ID, store.SaveSbomInput{
+		HostID: h.ID, ContainerID: "c1", Image: "img:1", ImageID: "sha256:old",
+		Trigger: "start", ToolVersion: "syft-1", FinishedAt: &okAt,
+		Packages: []store.SbomPackage{{Name: "libfoo", Version: "1.0.0", Type: "apk"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failAt := time.Now().Add(-time.Hour)
+	if _, err := s.RecordFailedScan(ctx, org.ID, store.FailedScanInput{
+		HostID: h.ID, ContainerID: "c1", Image: "img:1", ImageID: "sha256:new",
+		Trigger: "daily", Status: store.ScanFailed, Error: "oom helper", FinishedAt: &failAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.LatestOKScanForContainer(ctx, org.ID, h.ID, "c1")
+	if err != nil {
+		t.Fatalf("err = %v, want the older ok scan", err)
+	}
+	if got.Status != store.ScanOK || got.ImageID != "sha256:old" {
+		t.Fatalf("scan = %+v, want ok scan for sha256:old", got)
+	}
+
+	other, _ := seedOrgHost(t, s)
+	if _, err := s.LatestOKScanForContainer(ctx, other.ID, h.ID, "c1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("other org: err = %v, want ErrNotFound", err)
+	}
+}
