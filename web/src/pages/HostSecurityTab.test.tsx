@@ -340,6 +340,22 @@ describe("HostSecurityTab", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Scan now" }).length).toBe(2));
   });
 
+  it("marks digest-pinned image references so long refs can wrap", async () => {
+    const digest =
+      "postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb";
+    const data = payload();
+    data.vulns.containers[0]!.image = digest;
+    data.updates.updates[0]!.image = digest;
+    renderTab(admin, stubFetch(data) as unknown as typeof fetch);
+    const refs = await screen.findAllByText(digest);
+    expect(refs).toHaveLength(2);
+    for (const el of refs) {
+      expect(el).toHaveClass("image-ref");
+    }
+    expect(refs.some((el) => el.tagName === "SPAN")).toBe(true);
+    expect(refs.some((el) => el.tagName === "TD")).toBe(true);
+  });
+
   it("exposes severity as text badges", async () => {
     renderTab(admin, stubFetch() as unknown as typeof fetch);
     expect(await screen.findByText("critical 1")).toBeInTheDocument();
