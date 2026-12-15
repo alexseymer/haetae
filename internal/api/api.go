@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ type API struct {
 
 	mu        sync.Mutex
 	setupCode string
+	routes    []string // patterns registered by the last Handler call
 
 	loginByAccount *auth.Limiter // email + address
 	loginByAddr    *auth.Limiter // address only
@@ -161,22 +163,32 @@ func principalFrom(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
+// route registers h for pattern and records the pattern for Routes.
+func (a *API) route(mux *http.ServeMux, pattern string, h http.Handler) {
+	a.routes = append(a.routes, pattern)
+	mux.Handle(pattern, h)
+}
+
+// Routes returns the patterns registered by the last Handler call, in order.
+func (a *API) Routes() []string { return slices.Clone(a.routes) }
+
 // Handler returns the routes under /api/ plus /healthz.
 func (a *API) Handler() http.Handler {
+	a.routes = nil
 	mux := http.NewServeMux()
 
 	// Public.
-	mux.HandleFunc("GET /healthz", a.handleHealth)
-	mux.HandleFunc("GET /api/status", a.handleStatus)
-	mux.HandleFunc("POST /api/setup", a.handleSetup)
-	mux.HandleFunc("POST /api/login", a.handleLogin)
+	a.route(mux, "GET /healthz", http.HandlerFunc(a.handleHealth))
+	a.route(mux, "GET /api/status", http.HandlerFunc(a.handleStatus))
+	a.route(mux, "POST /api/setup", http.HandlerFunc(a.handleSetup))
+	a.route(mux, "POST /api/login", http.HandlerFunc(a.handleLogin))
 
 	// Signed-in.
-	mux.Handle("POST /api/logout", a.authenticate(http.HandlerFunc(a.handleLogout)))
-	mux.Handle("GET /api/me", a.authenticate(http.HandlerFunc(a.handleMe)))
-	mux.Handle("POST /api/password", a.authenticate(http.HandlerFunc(a.handlePassword)))
-	mux.Handle("GET /api/users", a.authenticate(http.HandlerFunc(a.handleListUsers)))
-	mux.Handle("POST /api/users", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateUser))))
+	a.route(mux, "POST /api/logout", a.authenticate(http.HandlerFunc(a.handleLogout)))
+	a.route(mux, "GET /api/me", a.authenticate(http.HandlerFunc(a.handleMe)))
+	a.route(mux, "POST /api/password", a.authenticate(http.HandlerFunc(a.handlePassword)))
+	a.route(mux, "GET /api/users", a.authenticate(http.HandlerFunc(a.handleListUsers)))
+	a.route(mux, "POST /api/users", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateUser))))
 	a.registerData(mux)
 	a.registerProjects(mux)
 	a.registerAlerts(mux)
@@ -187,9 +199,9 @@ func (a *API) Handler() http.Handler {
 	a.registerAudit(mux)
 
 	// Anything else under /api is a 404 in JSON, never the web app.
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	a.route(mux, "/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
-	})
+	}))
 	return a.base(mux)
 }
 

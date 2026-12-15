@@ -20,7 +20,7 @@ func (a *API) recordAudit(ctx context.Context, st audit.Inserter, e audit.Entry)
 }
 
 func (a *API) registerAudit(mux *http.ServeMux) {
-	mux.Handle("GET /api/audit", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleListAudit))))
+	a.route(mux, "GET /api/audit", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleListAudit))))
 }
 
 func (a *API) handleListAudit(w http.ResponseWriter, r *http.Request) {

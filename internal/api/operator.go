@@ -83,10 +83,10 @@ type HostDisconnecter interface {
 }
 
 func (a *API) registerOperator(mux *http.ServeMux) {
-	mux.Handle("GET /api/settings/operator", a.authenticate(http.HandlerFunc(a.handleGetOperatorSettings)))
-	mux.Handle("PUT /api/settings/operator", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutOperatorSettings))))
-	mux.Handle("POST /api/settings/operator/test", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleTestOperator))))
-	mux.Handle("GET /api/actions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleListActions))))
+	a.route(mux, "GET /api/settings/operator", a.authenticate(http.HandlerFunc(a.handleGetOperatorSettings)))
+	a.route(mux, "PUT /api/settings/operator", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutOperatorSettings))))
+	a.route(mux, "POST /api/settings/operator/test", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleTestOperator))))
+	a.route(mux, "GET /api/actions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleListActions))))
 }
 
 func (a *API) handleListActions(w http.ResponseWriter, r *http.Request) {
