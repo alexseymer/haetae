@@ -12,43 +12,51 @@ Constraints that apply: the operator never deletes data (an update never touches
 
 ### Scope
 
-An update is applied only to a container that belongs to a **Docker Compose project** on the host: the labels `com.docker.compose.project`, `com.docker.compose.service`, `com.docker.compose.project.working_dir` and `com.docker.compose.project.config_files` are present and the config files are readable by the agent user. Anything else (a container started with `docker run`, a service with `build:`) is reported as **not updatable** with the reason, never silently skipped and never approximated.
+An update is applied only to a container that belongs to a **Docker Compose project** on the host, with the labels `com.docker.compose.project`, `.service`, `.project.working_dir` and `.project.config_files`. Anything else (a container started with `docker run`, a service with `build:`, a one-off container `com.docker.compose.oneoff=True`, the agent's own container, the ingress container) is reported as **not updatable** with the reason, never skipped silently and never approximated. The unit of an update is the Compose **service** (all its replicas), not one container.
+
+### Labels are hints, not trust
+
+Labels are set by whoever created the container. The agent takes the project name and service name through the same validation the deploy code uses (`internal/deployspec`), requires every config path to be absolute, cleaned, free of symlinks after `EvalSymlinks`, and below the resolved `working_dir`, and refuses otherwise. It never runs the original paths: `docker compose config` resolves the project into **one private snapshot file** (directory mode `0700`, file `0600`, outside the project directory), and `up` gets only that snapshot and an override file.
 
 ### The command
 
-A new agent command `update_service` (class `user`, allowed only when the host mode is `deploy`) carries `run_id`, `container_id`, `image_ref` (the tag as run), `candidate_digest` and an optional `health_seconds` (default 120). The agent reports progress as `UpdateEvent` phases: `pulling`, `starting`, `healthy`, `rolling_back`, `rolled_back`, `failed`, `refused`.
+`update_service` (class `user`, allowed only in host mode `deploy`) carries `run_id`, `container_id` (to find the service), `image_ref` (the name in the Compose file), `running_digest`, `candidate_digest` and `health_seconds` (default 120; the existing 10 second poll after `--wait` comes on top and looks at **the target service only**). Phases reported as `UpdateEvent`: `pulling`, `starting`, `healthy`, `rolling_back`, `rolled_back`, `rollback_failed`, `failed`, `refused`, `unknown`.
 
-### What the agent does (one service, in this order)
+### What the agent does
 
-1. Refuse (`refused`) when the labels or config files are missing, when the running image already has the candidate digest, or when another update is running on this agent.
-2. Remember the id of the image the container runs now.
-3. `docker pull <repo>@<candidate_digest>` through the deploy socket.
-4. `docker tag <repo>@<digest> <image_ref>`, so that the Compose file's own tag now means the new image.
-5. `docker compose -p <project> --project-directory <dir> -f <each config file> up -d --no-deps --pull never --wait --wait-timeout <health_seconds> <service>`: only that service is recreated; `--pull never` keeps Compose from fetching anything else.
-6. Healthy (the service passes `--wait` and the existing health logic): `healthy`.
-7. Not healthy or `up` failed: `rolling_back`: `docker tag <previous image id> <image_ref>` and the same `up` command again; `rolled_back` when the service is healthy again, otherwise `failed` with both errors.
+1. **Refuse** (`refused`, before any change, with the reason) when: a label or path check fails; the resolved service has `build:`; the running image is not `running_digest` any more; the running image already is `candidate_digest`; the project already has an operation running on this host (below); the service has no health check and the run was started by a policy (a manual run proceeds and ends as "running, no health check"); or the resolved service **differs from the running container in anything but the image** (extra `privileged`, `pid`/`ipc`/`network_mode: host`, devices, capabilities, `security_opt`, bind mounts, the Docker socket, other networks): "compose file drifted".
+2. **Pull** `<repo>@<candidate_digest>` (the same registry digest check as `verifyCandidate`).
+3. Write an override file with only this service: `image: <repo>@<candidate_digest>` and `pull_policy: never`. **No `docker tag`**: tags are host-wide and would change what other projects with the same tag mean, and a rollback by tag would put the wrong image back.
+4. `docker compose -p <project> --project-directory <working_dir> -f <snapshot> -f <override> up -d --no-deps --pull never --wait --wait-timeout <health_seconds> <service>`.
+5. **Verify**: inspect every container of the service; each must run `candidate_digest` and be healthy. Otherwise roll back.
+6. **Roll back**: the same `up` with `image: <repo>@<running_digest>` (pulled by digest if it is gone locally). `rolled_back` only when every container of the service runs the previous digest and is healthy; if not, `rollback_failed`. If no terminal event arrives after the start the server marks the run `unknown`: it never concludes `healthy` or `rolled_back` from a timeout.
 
-Never run: `compose down`, `rm`, `-v`/`--volumes`, `prune`. The deploy socket profile already refuses volume deletion and prune (ADR 0003); a test asserts the argument lists.
+Never run: `compose down`, `rm`, `-v`/`--volumes`, `prune`, `build`. A test asserts the argument lists. The deploy socket profile (ADR 0003) is root-equivalent: the checks of step 1 and the digest check of step 5 are what keeps an update from creating a privileged container, and the update needs no `/build`, `/session` or `/grpc` call (a narrower profile without them is a follow-up).
+
+### One operation per project
+
+The agent holds one lock per Compose project name that update, deploy, remove and restart of that project all take; a second operation is refused, not queued. The server enforces the same with a partial unique index on `(host_id, project)` for runs that are not final, like `deploys_one_active`. The agent's own container and the ingress container are never updated this way.
 
 ### Server
 
-- The server decides nothing about the image: it sends the candidate digest it already stored in `image_updates` and refuses (409) unless the decision is `eligible` or `eligible_critical_fix`. A run is a row in `update_runs` (status, detail, who started it, trigger `ui`, `api` or `policy`) and an audit entry on start and on the final phase.
-- Who may start one: an administrator (UI or API), a token with scope `update` (ADR 0004), or a Stack whose update policy is `auto` (below). **The AI operator may only propose an update** as an action awaiting approval; it never starts one on its own, at any Autonomy level.
-- One run per container at a time; the same candidate digest is not retried automatically after a `rolled_back` or `failed` (a human decides).
+- The server binds the run to its data: it sends the `candidate_digest` and `running_digest` of the `image_updates` row of that container and refuses (409) unless the decision is `eligible` (the age rule is met), or `eligible_critical_fix` **and** the user is an administrator or a token with scope `update` asking explicitly. A policy never applies the young-image exception: `auto` runs only on `eligible`.
+- `run_id` is the idempotency key: sending the same `run_id` again returns the existing run and sends no second command. After `rolled_back`, `rollback_failed` or `failed`, a policy does not retry the same `candidate_digest`; an administrator may start it again.
+- Who may start: an administrator (UI or API), a token with scope `update` (ADR 0004, re-checked for its creator right before the send), or a Stack whose policy is `auto` and whose host mode is `deploy`. **The AI operator does not start or propose updates in this version** (the spec knows only the restart as an action); that is a later decision.
+- Audit: actor `user` (trigger `ui`, `api`) or actor `system` (trigger `auto` for a policy); action kinds `update_service` and `update_rollback`; one entry at the start, one at a `refused` before any change, one at the terminal phase, with run id, host, project, service, both digests, the observed digest and whether a rollback ran, at most 4 KiB, through the redactor. Agent events pass the same redaction as deploy logs. `update_runs` and `update_policies` have `org_id` and row-level security in the migration that creates them.
 
 ### Update policy (D-64)
 
-Per Host and Stack: `manual` (default) or `auto`; optionally a daily window `HH:MM-HH:MM` in UTC and `patch_only`. `patch_only` allows a tag change only between semantic versions that differ in the patch part; a tag that is not a version (`latest`, a digest) is always `manual`. `auto_pull` (pulling) and the policy (applying) are separate switches. The changelog is a **link** built from the candidate image's OCI labels `org.opencontainers.image.source` and `.version`; the server does not fetch release text.
+Per Host and Stack: `manual` (default) or `auto`; optionally a daily window `HH:MM-HH:MM` in UTC (a window that crosses midnight is allowed) and `patch_only`. `patch_only` reads `org.opencontainers.image.version` of both images; it allows the run only when both parse as semantic versions and only the patch part differs; anything else (no label, `latest`, a digest tag, a minor or major change) stays `manual`. If the Host and Stack settings disagree, `manual` wins; a `patch_only` on either side applies. `auto_pull` (pulling) and the policy (applying) are separate switches. The changelog is a **link** from the OCI labels `org.opencontainers.image.source` and `.version`; the server fetches no release text.
 
 ### Deferred
 
-A canary ("one host first", "one replica first") is not part of this decision.
+A canary, an operator proposal for updates, and a narrower deploy profile for updates.
 
 ## What this buys, and what it does not
 
 It buys a safe path from "a newer image exists" to "the service runs it and is healthy", with the previous image as the way back, every step recorded, and no way for the operator to start it alone.
 
-It does **not** protect against an image that is healthy but wrong; the health check is Compose's. It does not roll back the data a new version has migrated: **volumes are never touched**, so a database that upgraded its files cannot be reverted by Haetae. An update of a stateful service is the user's decision, which is why the default is `manual`. Because the new image's digest is the one the scanner and the age rule already saw, a tag re-pushed between the check and the pull is refused (the pull is by digest).
+It does **not** protect against an image that is healthy but wrong; the health check is Compose's. It does not roll back the data a new version has migrated: **volumes are never touched**, so a database that upgraded its files cannot be reverted by Haetae. Anonymous volumes are not carried over by `up` (the proxy refuses their removal, so the old one stays dangling and the new container gets an empty one; a rollback does not reattach it): the run detail names them. A network that `up` created stays after a rollback. An update of a stateful service is the user's decision, which is why the default is `manual`. The pull and both `up` commands name the image by digest, so a tag re-pushed between the check and the update cannot change what runs.
 
 ## Consequences
 
