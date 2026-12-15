@@ -10,6 +10,7 @@ import type {
 } from "../api/securityTypes";
 import { useAuth } from "../auth";
 import { Badge } from "../components/Badge";
+import { AcceptRiskControl } from "../components/AcceptRiskControl";
 import { DigestPanel } from "../components/DigestPanel";
 import { EmptyState } from "../components/EmptyState";
 import { InfoTip } from "../components/InfoTip";
@@ -169,6 +170,8 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
               key={c.containerId}
               c={c}
               isAdmin={isAdmin}
+              hostId={hostId}
+              onChanged={() => void load()}
               expanded={!!expanded[c.containerId]}
               pending={!!pendingScan[c.containerId]}
               message={scanMsg[c.containerId] ?? ""}
@@ -328,6 +331,8 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
 function VulnCard({
   c,
   isAdmin,
+  hostId,
+  onChanged,
   expanded,
   pending,
   message,
@@ -336,6 +341,8 @@ function VulnCard({
 }: {
   c: ContainerVuln;
   isAdmin: boolean;
+  hostId: string;
+  onChanged: () => void;
   expanded: boolean;
   pending: boolean;
   message: string;
@@ -394,7 +401,15 @@ function VulnCard({
           <button type="button" className="btn btn-secondary" onClick={onToggle}>
             {expanded ? "Hide findings" : `Show findings (${c.findings.length})`}
           </button>
-          {expanded ? <FindingsTable findings={c.findings} /> : null}
+          {expanded ? (
+            <FindingsTable
+              findings={c.findings}
+              imageId={c.imageId}
+              hostId={hostId}
+              isAdmin={isAdmin}
+              onChanged={onChanged}
+            />
+          ) : null}
         </>
       ) : null}
     </div>
@@ -403,8 +418,16 @@ function VulnCard({
 
 function FindingsTable({
   findings,
+  imageId,
+  hostId,
+  isAdmin,
+  onChanged,
 }: {
   findings: ContainerVuln["findings"];
+  imageId: string;
+  hostId: string;
+  isAdmin: boolean;
+  onChanged: () => void;
 }) {
   return (
     <>
@@ -429,6 +452,13 @@ function FindingsTable({
                 {f.package} {f.version}
               </div>
               {f.fixedVersion ? <div className="muted">Fixed in {f.fixedVersion}</div> : null}
+              <AcceptRiskControl
+                finding={f}
+                imageId={imageId}
+                hostId={hostId}
+                isAdmin={isAdmin}
+                onChanged={onChanged}
+              />
             </li>
           );
         })}
@@ -443,6 +473,7 @@ function FindingsTable({
               <th>Version</th>
               <th>Fixed</th>
               <th>Description</th>
+              <th>Risk</th>
             </tr>
           </thead>
           <tbody>
@@ -466,6 +497,15 @@ function FindingsTable({
                   <td>{f.version}</td>
                   <td>{f.fixedVersion || "—"}</td>
                   <td>{f.description}</td>
+                  <td>
+                    <AcceptRiskControl
+                      finding={f}
+                      imageId={imageId}
+                      hostId={hostId}
+                      isAdmin={isAdmin}
+                      onChanged={onChanged}
+                    />
+                  </td>
                 </tr>
               );
             })}

@@ -23,11 +23,13 @@ import type {
   PostChatMessageResponse,
 } from "./m6Types";
 import type {
+  CreateVulnExceptionRequest,
   HostImageUpdatesResponse,
   HostOutboundResponse,
   HostSecurityResponse,
   HostVulnerabilitiesResponse,
   UpdateSettings,
+  VulnException,
 } from "./securityTypes";
 import type {
   ContainersResponse,
@@ -351,6 +353,15 @@ export const api = {
     request<HostVulnerabilitiesResponse>(
       `/api/hosts/${encodeURIComponent(id)}/vulnerabilities`,
     ),
+
+  createVulnException: (body: CreateVulnExceptionRequest) =>
+    request<VulnException>("/api/vuln-exceptions", { method: "POST", body }),
+
+  revokeVulnException: (id: string) =>
+    request<void>(`/api/vuln-exceptions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      body: {},
+    }),
 
   forceContainerScan: (hostId: string, cid: string) =>
     request<{ accepted: boolean; scanId: string }>(

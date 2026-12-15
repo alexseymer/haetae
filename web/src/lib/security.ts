@@ -107,3 +107,11 @@ export function hostSecurityBadgeText(
   if (n <= 0) return matchPending && matchPending > 0 ? "matching pending" : null;
   return String(n);
 }
+
+/** Badge text for a finding covered by an accepted risk (#65). */
+export function acceptedBadgeText(
+  acceptedUntil: string | null,
+  formatDate: (iso: string | null) => string,
+): string {
+  return acceptedUntil ? `accepted until ${formatDate(acceptedUntil)}` : "accepted";
+}

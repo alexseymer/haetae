@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ContainerVuln } from "../api/securityTypes";
 import {
+  acceptedBadgeText,
   containerScanStatusLine,
   hostSecurityBadgeText,
   imageUpdateDecisionLabel,
@@ -141,5 +142,11 @@ describe("security helpers", () => {
     expect(hostSecurityBadgeText(true, { critical: 0, high: 0 })).toBe("scan failed");
     expect(hostSecurityBadgeText(false, { critical: 2, high: 3 })).toBe("5");
     expect(hostSecurityBadgeText(false, { critical: 0, high: 0 })).toBeNull();
+  });
+
+  it("shows the accepted risk badge until its expiry", () => {
+    const fmt = (iso: string | null) => (iso ? "1 Jan 2027" : "");
+    expect(acceptedBadgeText("2027-01-01T00:00:00Z", fmt)).toBe("accepted until 1 Jan 2027");
+    expect(acceptedBadgeText(null, fmt)).toBe("accepted");
   });
 });

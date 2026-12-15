@@ -21,6 +21,9 @@ func (a *API) registerSecurity(mux *http.ServeMux) {
 	a.route(mux, "GET /api/hosts/{id}/security", a.authenticate(http.HandlerFunc(a.handleHostSecurity)))
 	a.route(mux, "GET /api/hosts/{id}/vulnerabilities", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilities)))
 	a.route(mux, "GET /api/hosts/{id}/vulnerabilities/history", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilityHistory)))
+	a.route(mux, "GET /api/vuln-exceptions", a.authenticate(http.HandlerFunc(a.handleListVulnExceptions)))
+	a.route(mux, "POST /api/vuln-exceptions", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateVulnException))))
+	a.route(mux, "DELETE /api/vuln-exceptions/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleRevokeVulnException))))
 	a.route(mux, "POST /api/hosts/{id}/containers/{cid}/scan", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleForceScan))))
 	a.route(mux, "GET /api/hosts/{id}/containers/{cid}/sbom", a.authenticate(http.HandlerFunc(a.handleContainerSBOM)))
 	a.route(mux, "GET /api/hosts/{id}/outbound", a.authenticate(http.HandlerFunc(a.handleHostOutbound)))
@@ -118,6 +121,12 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	accepted, err := st.ListVulnExceptions(r.Context(), false, a.now())
+	if err != nil {
+		a.log.Error("list vuln exceptions", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
 	containers := make([]map[string]any, 0, len(views))
 	for _, v := range views {
 		findings := make([]map[string]any, 0, len(v.Findings))
@@ -126,15 +135,24 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 			if urls == nil {
 				urls = []string{}
 			}
-			findings = append(findings, map[string]any{
-				"vulnId":       f.VulnID,
-				"package":      f.Package,
-				"version":      f.Version,
-				"fixedVersion": f.FixedVersion,
-				"severity":     f.Severity,
-				"description":  f.Description,
-				"urls":         urls,
-			})
+			entry := map[string]any{
+				"vulnId":        f.VulnID,
+				"package":       f.Package,
+				"version":       f.Version,
+				"fixedVersion":  f.FixedVersion,
+				"severity":      f.Severity,
+				"description":   f.Description,
+				"urls":          urls,
+				"accepted":      false,
+				"exceptionId":   nil,
+				"acceptedUntil": nil,
+			}
+			if e, ok := acceptedBy(accepted, f.VulnID, v.ImageID, hostID); ok {
+				entry["accepted"] = true
+				entry["exceptionId"] = e.ID.String()
+				entry["acceptedUntil"] = rfc3339(e.ExpiresAt)
+			}
+			findings = append(findings, entry)
 		}
 		matchStatus := v.MatchStatus
 		if matchStatus == "" {
