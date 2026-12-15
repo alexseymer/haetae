@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,13 +56,16 @@ type Launcher struct {
 	LookPath func(string) (string, error)
 	// Now is time.Now; injectable.
 	Now func() time.Time
+	// memAvailable reads MemAvailable in bytes for the oom retry; tests replace it.
+	memAvailable func() (uint64, error)
 }
 
 // NewLauncher returns a Launcher with defaults.
 func NewLauncher() *Launcher {
 	return &Launcher{
-		LookPath: exec.LookPath,
-		Now:      time.Now,
+		LookPath:     exec.LookPath,
+		Now:          time.Now,
+		memAvailable: readMemAvailable,
 	}
 }
 
@@ -112,6 +116,7 @@ func (l *Launcher) helper() (string, error) {
 }
 
 // Run starts the helper, classifies the outcome, and returns at most one parsed document.
+// An oom kill is retried once at a larger limit (see retryAfterOOM).
 func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 	args, err := buildArgs(req)
 	if err != nil {
@@ -122,12 +127,50 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 		return LaunchResult{Status: StatusFailed, Error: clipError(err.Error()), Limited: true}
 	}
 
+	mem := l.memBytes()
+	first := l.runOnce(ctx, bin, args, mem)
+	if first.Status != StatusOOM {
+		return first
+	}
+	return l.retryAfterOOM(ctx, req, bin, args, mem, first)
+}
+
+// retryAfterOOM runs the helper once more at the limit from retryLimit. A
+// retry that does not succeed returns the first failure unchanged, so the
+// scan still reports "scan failed: oom" with its reason.
+func (l *Launcher) retryAfterOOM(ctx context.Context, req LaunchRequest, bin string, args []string, mem int64, first LaunchResult) LaunchResult {
+	read := l.memAvailable
+	if read == nil {
+		read = readMemAvailable
+	}
+	avail, err := read()
+	if err != nil {
+		return first
+	}
+	limit, ok := retryLimit(uint64(mem), avail) //nolint:gosec // G115: configured limit
+	if !ok {
+		return first
+	}
+	retry := l.runOnce(ctx, bin, args, int64(limit)) //nolint:gosec // G115: bounded by retryLimit
+	ref := req.DockerImage
+	if ref == "" {
+		ref = req.Registry
+	}
+	slog.Info("inventory retry after oom", "image", ref, "first_limit", mem, "retry_limit", limit, "status", retry.Status)
+	if retry.Status != StatusOK {
+		return first
+	}
+	return retry
+}
+
+// runOnce runs the helper once under the memory limit mem (bytes).
+func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem int64) LaunchResult {
 	timeout := l.timeout()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var stdout, stderr bytes.Buffer
-	env := withEnv(helperEnv(os.Environ()), "GOMEMLIMIT", strconv.FormatInt(l.memBytes(), 10))
+	env := withEnv(helperEnv(os.Environ()), "GOMEMLIMIT", strconv.FormatInt(mem, 10))
 	// newCmd is called again if starting inside the cgroup fails, since an
 	// exec.Cmd cannot be started twice.
 	newCmd := func() *exec.Cmd {
@@ -157,7 +200,7 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 		return cmd
 	}
 
-	cgroupPath, limited, cgroupErr := l.setupCgroup()
+	cgroupPath, limited, cgroupErr := l.setupCgroup(mem)
 	if cgroupErr != nil {
 		cgroupPath = ""
 		limited = false
@@ -167,7 +210,7 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 	}
 
 	started := l.now()
-	cmd, err := l.startInCgroup(newCmd, cgroupPath)
+	cmd, err := l.startInCgroup(newCmd, cgroupPath, mem)
 	if err != nil {
 		return LaunchResult{
 			Status:  StatusFailed,
@@ -196,7 +239,7 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 		}
 	}
 	if oom {
-		cap := l.memBytes()
+		cap := mem
 		return LaunchResult{
 			Status:     StatusOOM,
 			Error:      clipError(fmt.Sprintf("image over inventory cap (%s)", formatMemCap(cap))),
@@ -401,6 +444,36 @@ func formatMemCap(n int64) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+// retryCeiling is the largest limit the oom retry may use.
+const retryCeiling = 1 << 30
+
+// retryLimit returns the limit for the one retry after an oom kill: twice
+// first, at most retryCeiling and at most half of memAvailable. ok is false
+// when that is not above first.
+func retryLimit(first, memAvailable uint64) (limit uint64, ok bool) {
+	limit = min(2*first, retryCeiling, memAvailable/2)
+	return limit, limit > first
+}
+
+// readMemAvailable returns MemAvailable from /proc/meminfo in bytes.
+func readMemAvailable() (uint64, error) {
+	raw, err := os.ReadFile("/proc/meminfo") //nolint:gosec // G304: fixed kernel file
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "MemAvailable:" {
+			kb, err := strconv.ParseUint(fields[1], 10, 64)
+			if err != nil {
+				return 0, err
+			}
+			return kb << 10, nil
+		}
+	}
+	return 0, errors.New("MemAvailable not in /proc/meminfo")
 }
 
 // limitWriter stops after max bytes (keeps writing discarded).

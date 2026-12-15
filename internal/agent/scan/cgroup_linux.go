@@ -26,7 +26,7 @@ func (l *Launcher) cgroupBase() string {
 
 // setupCgroup creates a leaf under the agent's cgroup. limited=false when
 // falling back to rlimits only.
-func (l *Launcher) setupCgroup() (path string, limited bool, err error) {
+func (l *Launcher) setupCgroup(mem int64) (path string, limited bool, err error) {
 	base := l.cgroupBase()
 	var parent string
 	if l.CgroupRoot != "" {
@@ -47,7 +47,6 @@ func (l *Launcher) setupCgroup() (path string, limited bool, err error) {
 	if err := os.Mkdir(path, 0o755); err != nil { //nolint:gosec // G301: kernel cgroup leaf mode
 		return "", false, err
 	}
-	mem := l.memBytes()
 	writes := []struct {
 		name, val string
 		required  bool
@@ -119,7 +118,7 @@ func livePids(cgroupPath string) []int {
 	return out
 }
 
-func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string) (*exec.Cmd, error) {
+func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string, mem int64) (*exec.Cmd, error) {
 	cmd := newCmd()
 	if cgroupPath != "" {
 		// Start the helper directly inside the leaf (clone3 CLONE_INTO_CGROUP,
@@ -145,10 +144,10 @@ func (l *Launcher) startInCgroup(newCmd func() *exec.Cmd, cgroupPath string) (*e
 		// Syft+cgo needs far more VA than peak RSS (1 GiB AS fails on
 		// alpine; 2 GiB works), so allow 8× GOMEMLIMIT while the heap
 		// soft-cap stays at memBytes via GOMEMLIMIT.
-		mem := uint64(l.memBytes()) //nolint:gosec // G115: configured limit
-		as := mem * 8
-		if as < mem {
-			as = mem
+		limit := uint64(mem) //nolint:gosec // G115: configured limit
+		as := limit * 8
+		if as < limit {
+			as = limit
 		}
 		lim := unix.Rlimit{Cur: as, Max: as}
 		if err := unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_AS, &lim, nil); err != nil {

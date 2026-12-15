@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -234,5 +235,117 @@ func TestLauncherTimeoutKillsChildren(t *testing.T) {
 	}
 	if d := time.Since(start); d > 6*time.Second {
 		t.Fatalf("timeout took %s; a child kept the pipe open", d)
+	}
+}
+
+func TestRetryLimit(t *testing.T) {
+	const mi, gi = uint64(1 << 20), uint64(1 << 30)
+	tests := []struct {
+		name         string
+		first, avail uint64
+		wantLimit    uint64
+		wantRetry    bool
+	}{
+		{"doubles 256 MiB", 256 * mi, 4 * gi, 512 * mi, true},
+		{"capped at 1 GiB", 768 * mi, 4 * gi, gi, true},
+		{"already at the ceiling", gi, 4 * gi, 0, false},
+		{"half of MemAvailable is below the first limit", 256 * mi, 400 * mi, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := retryLimit(tt.first, tt.avail)
+			if ok != tt.wantRetry {
+				t.Fatalf("ok=%v want %v", ok, tt.wantRetry)
+			}
+			if ok && got != tt.wantLimit {
+				t.Fatalf("limit=%d want %d", got, tt.wantLimit)
+			}
+		})
+	}
+}
+
+// limitShim is a helper that reads the memory.max of the cgroup leaf it runs
+// in. It reports oom_kill (exit 137) while memory.max is below threshold, and
+// prints a valid document otherwise. Every call appends its limit to calls.
+func limitShim(t *testing.T, root, calls string, threshold int64) string {
+	t.Helper()
+	shim := filepath.Join(filepath.Dir(root), "haetae-inventory")
+	content := fmt.Sprintf(`#!/bin/sh
+leaf=""
+for d in %s/haetae-inventory-*; do leaf="$d"; done
+limit=$(cat "$leaf/memory.max")
+echo "$limit" >> %s
+if [ "$limit" -lt %d ]; then
+  echo "oom_kill 1" > "$leaf/memory.events"
+  exit 137
+fi
+echo '{"toolVersion":"t","imageId":"sha256:abc","distro":{"name":"alpine","version":"3.20"},"packages":[],"peakRssBytes":1,"startedMs":1,"finishedMs":2}'
+exit 0
+`, root, calls, threshold)
+	if err := os.WriteFile(shim, []byte(content), 0o755); err != nil { //nolint:gosec // test shim
+		t.Fatal(err)
+	}
+	return shim
+}
+
+func retryLauncher(t *testing.T, threshold int64) (*Launcher, string) {
+	t.Helper()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "cg")
+	calls := filepath.Join(dir, "calls")
+	mustFakeCgroup(t, root, "oom_kill 0\n", "1")
+	l := NewLauncher()
+	l.HelperPath = limitShim(t, root, calls, threshold)
+	l.CgroupRoot = root
+	l.Timeout = 5 * time.Second
+	l.MemBytes = 256 << 20
+	l.memAvailable = func() (uint64, error) { return 4 << 30, nil }
+	return l, calls
+}
+
+func readCalls(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(raw))
+}
+
+func TestLauncherRetriesOnceAfterOOM(t *testing.T) {
+	l, calls := retryLauncher(t, 512<<20)
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "node:22-bookworm"})
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	got := readCalls(t, calls)
+	if len(got) != 2 || got[0] != strconv.Itoa(256<<20) || got[1] != strconv.Itoa(512<<20) {
+		t.Fatalf("helper limits = %v; want [256 MiB, 512 MiB]", got)
+	}
+}
+
+func TestLauncherKeepsOOMWhenRetryFails(t *testing.T) {
+	l, calls := retryLauncher(t, 1<<40)
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "node:22-bookworm"})
+	if res.Status != StatusOOM {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if !strings.Contains(res.Error, "256 MiB") {
+		t.Fatalf("oom reason must name the first cap: %q", res.Error)
+	}
+	if got := readCalls(t, calls); len(got) != 2 {
+		t.Fatalf("helper calls = %v; want exactly two", got)
+	}
+}
+
+func TestLauncherNoRetryWithoutMemInfo(t *testing.T) {
+	l, calls := retryLauncher(t, 1<<40)
+	l.memAvailable = func() (uint64, error) { return 0, errors.New("no meminfo") }
+	res := l.Run(context.Background(), LaunchRequest{DockerImage: "node:22-bookworm"})
+	if res.Status != StatusOOM {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if got := readCalls(t, calls); len(got) != 1 {
+		t.Fatalf("helper calls = %v; want exactly one", got)
 	}
 }
