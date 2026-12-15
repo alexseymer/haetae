@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/alexseymer/haetae/internal/changes"
 )
 
 // BriefingLeaseTTL is how long an exclusive enqueue lease lasts.
@@ -29,12 +32,24 @@ type BriefingItem struct {
 	At       time.Time // opened_at / last_at for severity-then-recency ordering
 }
 
+// changeSummaryRunes caps the change summary of one Host in the Briefing.
+const changeSummaryRunes = 140
+
+// HostChanges is the change report of one Host since its last snapshot.
+type HostChanges struct {
+	Host     string
+	Count    int    // all changes of the Host
+	Deployed int    // the changes caused by a Haetae deploy
+	Summary  string // one line, at most changeSummaryRunes runes
+}
+
 // BriefingFacts is the snapshot Compose turns into briefing text.
 type BriefingFacts struct {
 	Hosts      int
 	Online     int
 	Containers map[string]int // Docker state → count (current, not removed)
 	Items      []BriefingItem // open incidents and firing alerts since the cutoff
+	Changes    []HostChanges  // Hosts with changes since their newest snapshot; quiet Hosts are left out
 }
 
 // BriefingOrgs returns every organisation with its time zone and briefing hour.
@@ -179,7 +194,74 @@ func (s *Store) BriefingFacts(ctx context.Context, orgID uuid.UUID, since time.T
 		return BriefingFacts{}, fmt.Errorf("store: BriefingFacts alerts: %w", err)
 	}
 
+	// The change report is an extra: a failure there must not stop the Briefing.
+	if err := s.briefingChanges(ctx, orgID, &f); err != nil {
+		slog.Warn("briefing: change report unavailable", "err", err)
+		f.Changes = nil
+	}
 	return f, nil
+}
+
+// briefingChanges fills f.Changes: for each active Host with a stored snapshot,
+// the newest snapshot against one built now. Hosts without changes are left out.
+func (s *Store) briefingChanges(ctx context.Context, orgID uuid.UUID, f *BriefingFacts) error {
+	type host struct {
+		id   uuid.UUID
+		name string
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name FROM hosts
+		WHERE org_id = $1 AND revoked_at IS NULL
+		ORDER BY name, id`,
+		orgID,
+	)
+	if err != nil {
+		return fmt.Errorf("store: BriefingFacts change hosts: %w", err)
+	}
+	var hosts []host
+	for rows.Next() {
+		var h host
+		if err := rows.Scan(&h.id, &h.name); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: BriefingFacts change hosts: %w", err)
+		}
+		hosts = append(hosts, h)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: BriefingFacts change hosts: %w", err)
+	}
+
+	now := time.Now().UTC()
+	for _, h := range hosts {
+		prev, found, err := s.HostSnapshotBefore(ctx, orgID, h.id, now)
+		if err != nil {
+			return fmt.Errorf("store: BriefingFacts changes: %w", err)
+		}
+		if !found {
+			continue
+		}
+		cur, err := s.BuildHostSnapshot(ctx, orgID, h.id, now)
+		if err != nil {
+			return fmt.Errorf("store: BriefingFacts changes: %w", err)
+		}
+		deploys, err := s.DeployWindows(ctx, orgID, h.id, prev.TakenAt, now)
+		if err != nil {
+			return fmt.Errorf("store: BriefingFacts changes: %w", err)
+		}
+		cs := changes.Compute(prev, cur, deploys)
+		if len(cs) == 0 {
+			continue
+		}
+		hc := HostChanges{Host: h.name, Count: len(cs), Summary: changes.Summary(h.name, cs, changeSummaryRunes)}
+		for _, c := range cs {
+			if c.Deployed {
+				hc.Deployed++
+			}
+		}
+		f.Changes = append(f.Changes, hc)
+	}
+	return nil
 }
 
 // BriefingTryClaim inserts (org_id, local_date) with an exclusive enqueue lease.
