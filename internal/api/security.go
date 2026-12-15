@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ const scanRateLimit = time.Minute
 func (a *API) registerSecurity(mux *http.ServeMux) {
 	a.route(mux, "GET /api/hosts/{id}/security", a.authenticate(http.HandlerFunc(a.handleHostSecurity)))
 	a.route(mux, "GET /api/hosts/{id}/vulnerabilities", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilities)))
+	a.route(mux, "GET /api/hosts/{id}/vulnerabilities/history", a.authenticate(http.HandlerFunc(a.handleHostVulnerabilityHistory)))
 	a.route(mux, "POST /api/hosts/{id}/containers/{cid}/scan", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleForceScan))))
 	a.route(mux, "GET /api/hosts/{id}/containers/{cid}/sbom", a.authenticate(http.HandlerFunc(a.handleContainerSBOM)))
 	a.route(mux, "GET /api/hosts/{id}/outbound", a.authenticate(http.HandlerFunc(a.handleHostOutbound)))
@@ -184,6 +186,53 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 		"containers": containers,
 		"db":         db,
 	})
+}
+
+// findingHistoryMaxDays is the longest range of the Finding history; the
+// store keeps 400 days.
+const findingHistoryMaxDays = 400
+
+// handleHostVulnerabilityHistory returns the daily open Finding counts of a
+// Host, oldest first, for the last `days` UTC days (default 30, 1 to 400).
+// Days without a row are absent.
+func (a *API) handleHostVulnerabilityHistory(w http.ResponseWriter, r *http.Request) {
+	st, p := a.scoped(r)
+	hostID, ok := parseHostID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	days := 30
+	if s := r.URL.Query().Get("days"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > findingHistoryMaxDays {
+			writeError(w, http.StatusBadRequest, "days must be between 1 and 400")
+			return
+		}
+		days = n
+	}
+	if _, ok := a.requireHost(w, r, st, p.OrgID, hostID); !ok {
+		return
+	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	rows, err := st.FindingHistory(r.Context(), p.OrgID, hostID, today.AddDate(0, 0, -(days-1)))
+	if err != nil {
+		a.log.Error("finding history", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, d := range rows {
+		out = append(out, map[string]any{
+			"day":      d.Day.Format("2006-01-02"),
+			"critical": d.Counts.Critical,
+			"high":     d.Counts.High,
+			"medium":   d.Counts.Medium,
+			"low":      d.Counts.Low,
+			"unknown":  d.Counts.Unknown,
+			"accepted": d.Counts.Accepted,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) handleForceScan(w http.ResponseWriter, r *http.Request) {

@@ -71,6 +71,9 @@ func seedTwoOrgs(t *testing.T) twoOrgs {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.ForOrg(org.ID).RecordFindingCounts(ctx, org.ID, h.ID, now, store.FindingCounts{High: 1}); err != nil {
+			t.Fatal(err)
+		}
 		return org, h
 	}
 	o.orgA, o.hostA = mk("a")
@@ -212,6 +215,8 @@ var tenantTables = []string{
 	"host_snapshots",
 	// Accepted risks (0022).
 	"vuln_exceptions",
+	// Finding history (0023).
+	"finding_counts_daily",
 }
 
 // A query with no WHERE clause at all, run as the scoped role, returns only
