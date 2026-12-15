@@ -115,6 +115,10 @@ A task whose *Gate* names one of these waits until the maintainer has decided. T
 | D-67 | Local LLM by Compose service name (#67) | Accept a host name for `local` only if every address it resolves to at start is loopback or private; re-resolve never, log the addresses. | O-04, O-05 | open |
 | D-69 | Retention and "never deletes data" (#69) | Retention prunes telemetry the server collected (metrics, logs, outbound connections, chat delivery rows, snapshots); it never prunes the audit log, never touches a Host's volumes or containers, and is not an operator action. Say so in `spec.md`. | O-01 | open |
 
+### Decisions taken by default
+
+On 2026-12-15 the maintainer asked the coordinator to work through all issues. Decisions whose recommendation was already written here are **taken as recommended** so that work can proceed; each stays revisable until its package merges. Taken: D-53 (option B, merged), D-163, D-164, D-162, D-166. **Not taken, still the maintainer's:** D-167 (the promise is public wording: A-18 and A-19 wait), D-59, D-60, D-62, D-63, D-64, D-54, D-67, D-69 (new reach for tokens, updates, outbound calls or retention: each needs a yes before its first package starts).
+
 ## Waves
 
 ```mermaid
