@@ -175,8 +175,8 @@ export function HostsPage() {
           doc={{ name: "enroll", label: "How enrolling works" }}
         >
           {isAdmin
-            ? "Haetae needs a small agent on each server it watches. Add a host to get a one-time command to run on the server. The agent connects out to Haetae, so no inbound port is needed."
-            : "Ask an admin to add the first host."}
+            ? "Haetae tells you what changed on your servers and what needs you: once a day, in your chat, with the evidence. It never acts without your say-so. Haetae needs a small agent on each server it watches. Add a host to get a one-time command to run on the server. The agent connects out to Haetae, so no inbound port is needed."
+            : "Haetae tells you what changed on your servers and what needs you: once a day, in your chat, with the evidence. It never acts without your say-so. Ask an admin to add the first host."}
         </EmptyState>
       ) : null}
 

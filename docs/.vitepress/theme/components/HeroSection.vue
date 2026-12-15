@@ -33,8 +33,7 @@ const texture = Array.from({ length: 28 }, (_, i) => lines[i % lines.length]).jo
           <span class="hx-hl">servers.</span>
         </h1>
         <p class="hx-sub">
-          Deploy apps, watch metrics, scan containers and get answers in chat, from one tool you run
-          yourself. Every statement links to its evidence; when the data shows no cause, it says so.
+          Haetae tells you what changed on your servers and what needs you: once a day, in your chat, with the evidence. It never acts without your say-so.
         </p>
         <div class="hx-actions">
           <a class="hx-btn hx-btn--primary" :href="withBase('/getting-started/')">
