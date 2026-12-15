@@ -1,0 +1,27 @@
+name: time-to-first-value
+
+# Measures a fresh install end to end (#162): server, first administrator, the
+# local host enrolled in observe mode, and the first scan result. It installs a
+# real agent on the runner, so it runs only on a disposable CI VM, by hand or
+# once a week. It is not part of CI or the nightly matrix.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  time-to-first-value:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the server image
+        run: docker build --build-arg VERSION=dev -t haetae-server:dev .
+
+      # Installs the server and a real agent on this VM, then prints MEASURE lines.
+      - name: Measure time to first value
+        run: sh scripts/time-to-first-value.sh haetae-server:dev
