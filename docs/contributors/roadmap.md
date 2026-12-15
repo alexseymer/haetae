@@ -97,13 +97,36 @@ The rules above apply unchanged. Steps without an issue number get one before wo
 
 ## After 0.9.0
 
-Not scheduled yet; each gets its own roadmap section when it is picked up.
+Every open issue is placed in a release below. The work packages, their order, the decisions they wait for and the instructions for the agents that carry them out are in `docs/contributors/agents/README.md` (one file per package in `docs/contributors/agents/tasks/`). The rules at the top of this file apply unchanged: one PR per package, evidence, CI, independent review.
 
-- Features that give the operator or the server more reach, which start only after H1 and H2: image updates with healthcheck and rollback (#63) and update policies (#64), which also wait for H3 and H5; API tokens and a read-only role (#59).
-- OpenAPI, action endpoints and the optional MCP server (#60); webhook and ntfy channels (#62); CVE exceptions, history and SBOM export (#65); exploit information for CVEs (#54); an optional local LLM profile (#67); the web UI on phone-sized screens (#55) and a refreshed screenshot gallery (#56).
-- Retention and backup/restore (#69). Retention deletes data, so it is first reconciled with the rule that the operator never deletes data.
-- The local decision model (Laya) as a cheap first stage for log labeling and privacy filtering, after H9 and H11 give a baseline.
-- SAML and SCIM, and optional backups.
+A release starts when the previous one is accepted (0.13.0 may overlap with 0.11.0 and 0.12.0, it touches other files). A package whose decision (D-…) is still open waits; the decisions and the recommendations are listed in the agents README.
+
+### 0.9.0 finish (wave 0)
+- Finish the Docker socket proxy (#160): installer tests for the last review findings, integration, full verification. Then the maintainer's acceptance (#161) and H13 (#157).
+- Fix the browser test that fails since 2026-12-09 (#159); prune outbound connection rows, which nothing prunes today (#69); retry an inventory once after an out-of-memory kill (#53, decision D-53); drop the docs overrides when VitePress 2 is stable (#121); close the issues 0.9.0 finished.
+- **Accept:** H13's criteria.
+
+### 0.10.0: adoption (#168)
+- `haetae-agent doctor` (#165), the change report (#164), observe-only hosts (#163), one command from zero to a first host (#162), tag drift (#166), the promise and the comparison page (#167), the UI on phone-sized screens (#55) and a refreshed gallery (#56).
+- **Accept:** the acceptance lines of each issue; time to first value measured on a clean runner and recorded in `acceptance.md`.
+
+### 0.11.0: integrations
+- API tokens, a read-only role and user management (#59, ADR 0004); OpenAPI, a restart endpoint and a read-only MCP server (#60); webhook and ntfy channels (#62).
+- **Accept:** every write route is checked by role or token scope in one place; the OpenAPI document matches the routes (test); every token, user and restart action is in the audit log.
+
+### 0.12.0: updates and vulnerabilities
+- Apply image updates with a health check and rollback (#63, ADR 0005); update policies and a changelog link (#64); accepted risks, Finding history and SBOM export (#65); known exploited CVEs, opt-in (#54).
+- These give the server more reach, so they start only after H1 to H3 (done) and the role checks of 0.11.0.
+- **Accept:** an update never touches volumes and rolls back on a failed health check (tests on the command arguments, and one real-stack run); an accepted risk stops alerts but stays visible.
+
+### 0.13.0: operations
+- Retention settings, storage size and a tested restore (#69); a local model profile with measured resource use (#67); the review follow-ups of #13 that do not need the hosted service (truncation marker, partition detach, batched upserts, monitor tests, one metrics request).
+- Retention prunes collected telemetry only, never the audit log and never anything on a Host (D-69); the spec says so before the step merges.
+
+### Not scheduled
+- From #13: several control-plane replicas, per-host message rate limits, a separate `haetae_app` connection pool, per-organisation sign-in, rollup watermarks. They belong to the hosted service's roadmap.
+- The local decision model (Laya), after H9 and H11 give a baseline.
+- SAML and SCIM; scheduled backups; a deployer that only accepts deploys signed by the control plane (ADR 0003 follow-up).
 - The hosted service, with its own roadmap.
 
 ## 0.8.0 steps (released)
