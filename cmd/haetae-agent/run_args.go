@@ -43,7 +43,8 @@ type runArgs struct {
 // socketPathPattern is the allowlist for a Docker socket path: absolute,
 // and only letters, digits, and . _ / -. Combined with filepath.Clean so
 // "..", "//" and similar cannot pass.
-var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+// \z, not $: Go's $ also matches before a trailing newline.
+var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+\z`)
 
 // parseRunArgs parses run flags. Flags win over the environment; the
 // environment wins over defaults. A variable or flag that is set but empty

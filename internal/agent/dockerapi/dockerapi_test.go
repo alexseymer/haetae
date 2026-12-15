@@ -448,6 +448,38 @@ func TestRoundTripResetIsSocketUnavailable(t *testing.T) {
 	}
 }
 
+// The peer accepts, reads the request, then closes without SO_LINGER 0.
+// A unix socket has no RST in that case: RoundTrip sees EOF, which
+// isSocketDown must map to ErrSocketUnavailable.
+func TestRoundTripPlainCloseIsSocketUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "eof.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			buf := make([]byte, 512)
+			_, _ = c.Read(buf)
+			_ = c.Close()
+		}
+	}()
+
+	c := New(sock)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = c.RestartContainer(ctx, "0123456789ab")
+	if !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("err = %v, want ErrSocketUnavailable", err)
+	}
+}
+
 func closeRST(conn net.Conn) {
 	if sc, ok := conn.(syscall.Conn); ok {
 		raw, err := sc.SyscallConn()

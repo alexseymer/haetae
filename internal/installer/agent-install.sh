@@ -274,7 +274,7 @@ PROXY_UNIT=$UNIT_DIR/haetae-dockerproxy.service
 PRE_PROXY_BAK=$UNIT_DIR/haetae-agent.service.pre-proxy
 # Copy of an already-proxy unit taken before a re-run overwrites it.
 PRE_SWITCH_BAK=$UNIT_DIR/haetae-agent.service.pre-switch
-# Copy of a proxy unit taken before --legacy-docker-group overwrites it.
+# Copy of the current agent unit taken before --legacy-docker-group overwrites it.
 PRE_LEGACY_BAK=$UNIT_DIR/haetae-agent.service.pre-legacy
 # 1 only when no agent unit existed before this run's switch.
 FRESH_UNIT=0
@@ -411,17 +411,27 @@ wait_agent_active() {
 	return 1
 }
 
-# Marker for detecting a flapping agent (NRestarts preferred, else ActiveEnterTimestamp).
+# Marker for detecting a flapping agent. NRestarts is checked first, and only
+# when it is a number. Otherwise ActiveEnterTimestamp is used when it has a
+# value. Prints nothing when both are really unavailable (an empty marker
+# means the restart state is unknown).
 agent_restart_marker() {
 	_line=$(systemctl show -p NRestarts haetae-agent 2>/dev/null || true)
 	case "$_line" in
-	NRestarts=*)
+	NRestarts=[0-9]*)
 		printf '%s\n' "$_line"
 		return 0
 		;;
 	esac
 	_line=$(systemctl show -p ActiveEnterTimestamp haetae-agent 2>/dev/null || true)
-	printf '%s\n' "$_line"
+	case "$_line" in
+	ActiveEnterTimestamp=) ;;
+	ActiveEnterTimestamp=*)
+		printf '%s\n' "$_line"
+		return 0
+		;;
+	esac
+	return 0
 }
 
 # Active, and NRestarts unchanged, every 3s for 30s. When _proxy_check=1, each
@@ -432,12 +442,20 @@ wait_agent_settled() {
 		return 1
 	fi
 	_before=$(agent_restart_marker)
+	if [ -z "$_before" ]; then
+		echo "haetae-agent install: could not read the restart state of haetae-agent" >&2
+		return 1
+	fi
 	_elapsed=0
 	while [ "$_elapsed" -lt 30 ]; do
 		if ! systemctl is-active --quiet haetae-agent; then
 			return 1
 		fi
 		_after=$(agent_restart_marker)
+		if [ -z "$_after" ]; then
+			echo "haetae-agent install: could not read the restart state of haetae-agent" >&2
+			return 1
+		fi
 		if [ "$_before" != "$_after" ]; then
 			if [ "$_proxy_check" -eq 1 ]; then
 				echo "haetae-agent install: haetae-agent restarted during proxy settle ($_before -> $_after)" >&2
@@ -566,6 +584,8 @@ switch_agent_to_proxy() {
 restore_unit_from() {
 	_from=$1
 	_what=$2
+	# 1 when the unit file was copied back but the following restart failed.
+	RESTORE_RESTART_FAILED=0
 	if ! cp "$_from" "$AGENT_UNIT"; then
 		echo "haetae-agent install: WARNING: failed to copy $_from back onto haetae-agent.service" >&2
 		return 1
@@ -574,6 +594,7 @@ restore_unit_from() {
 	systemctl enable haetae-agent || true
 	echo "haetae-agent install: restored $_what after failure" >&2
 	if ! systemctl restart haetae-agent; then
+		RESTORE_RESTART_FAILED=1
 		echo "haetae-agent install: WARNING: restart of haetae-agent failed after restore; haetae-agent is NOT running" >&2
 	fi
 	return 0
@@ -583,11 +604,11 @@ restore_unit_from() {
 # created it (FRESH_UNIT=1) and there is no saved copy.
 restore_agent_unit() {
 	if [ -f "$PRE_PROXY_BAK" ]; then
-		restore_unit_from "$PRE_PROXY_BAK" "previous haetae-agent.service"
+		restore_unit_from "$PRE_PROXY_BAK" "previous haetae-agent.service" || return 1
 		return 0
 	fi
 	if [ -f "$PRE_SWITCH_BAK" ]; then
-		restore_unit_from "$PRE_SWITCH_BAK" "previous proxy haetae-agent.service"
+		restore_unit_from "$PRE_SWITCH_BAK" "previous proxy haetae-agent.service" || return 1
 		return 0
 	fi
 	if [ "$FRESH_UNIT" -eq 1 ] && [ -f "$AGENT_UNIT" ]; then
@@ -601,9 +622,34 @@ restore_agent_unit() {
 }
 
 # One restart: restore_agent_unit restarts the restored unit. Do not restart again.
+# UNDO_STATE says what this undo actually did (gpasswd -a, the restore, the
+# restart). When all three succeeded it keeps the historical success phrase.
 undo_leave_docker_group() {
-	gpasswd -a haetae-agent docker || true
-	restore_agent_unit
+	_gp=0
+	gpasswd -a haetae-agent docker || _gp=$?
+	RESTORE_RESTART_FAILED=0
+	_rs=0
+	restore_agent_unit || _rs=$?
+	if [ "$_gp" -eq 0 ] && [ "$_rs" -eq 0 ] && [ "$RESTORE_RESTART_FAILED" -eq 0 ]; then
+		UNDO_STATE="re-added docker group and restored previous unit"
+		return 0
+	fi
+	if [ "$_gp" -eq 0 ]; then
+		_gp_part="re-added docker group (gpasswd -a exited 0)"
+	else
+		_gp_part="gpasswd -a haetae-agent docker failed (exited $_gp)"
+	fi
+	if [ "$_rs" -ne 0 ]; then
+		_rs_part="failed to restore previous unit"
+		_restart_part="restart of haetae-agent was not attempted"
+	elif [ "$RESTORE_RESTART_FAILED" -eq 1 ]; then
+		_rs_part="restored previous unit"
+		_restart_part="restart of haetae-agent failed"
+	else
+		_rs_part="restored previous unit"
+		_restart_part="restart of haetae-agent succeeded"
+	fi
+	UNDO_STATE="$_gp_part; $_rs_part; $_restart_part"
 }
 
 # Roll back a --legacy-docker-group switch that did not stay up.
@@ -649,11 +695,13 @@ chown -R haetae-agent:haetae-agent "$STATE_DIR"
 
 if [ "$LEGACY_DOCKER_GROUP" -eq 1 ]; then
 	mkdir -p "$UNIT_DIR"
-	# Keep a working proxy unit so a failed switch can put it back.
-	if [ -f "$AGENT_UNIT" ] && grep -q haetae-dockerproxy "$AGENT_UNIT" 2>/dev/null; then
+	# Keep whatever unit is installed so a failed switch can put it back.
+	# The copy is before usermod and before the unit is rewritten. A failed
+	# copy dies before either of those.
+	if [ -f "$AGENT_UNIT" ]; then
 		if ! cp "$AGENT_UNIT" "$PRE_LEGACY_BAK"; then
 			rm -f "$PRE_LEGACY_BAK"
-			die "failed to save the current proxy haetae-agent.service before --legacy-docker-group; left it unchanged"
+			die "failed to save the current haetae-agent.service before --legacy-docker-group; left it unchanged"
 		fi
 	fi
 	if getent group docker >/dev/null 2>&1; then
@@ -661,7 +709,7 @@ if [ "$LEGACY_DOCKER_GROUP" -eq 1 ]; then
 			LEGACY_ADDED_DOCKER=1
 		fi
 		echo "warning: adding haetae-agent to the docker group grants root-equivalent access on this host; the agent can run containers with any privileges" >&2
-		usermod -aG docker haetae-agent
+		usermod -aG docker haetae-agent || legacy_fail "usermod -aG docker haetae-agent failed"
 	fi
 	if ! command -v docker >/dev/null 2>&1; then
 		echo "warning: Docker is not installed; the agent needs the Docker Engine API socket" >&2
@@ -752,12 +800,12 @@ fi
 
 progress "Writing $AGENT_UNIT"
 if ! switch_agent_to_proxy; then
-	restore_agent_unit
+	restore_agent_unit || true
 	die "failed to switch haetae-agent to the proxy; previous configuration restored when available and docker group left unchanged"
 fi
 
 if ! wait_agent_proxy_ok; then
-	restore_agent_unit
+	restore_agent_unit || true
 	die "haetae-agent failed to stay healthy on the proxy; previous configuration restored when available and docker group left unchanged; see: journalctl -u haetae-agent"
 fi
 
@@ -767,22 +815,26 @@ progress "haetae-agent is active"
 if [ "$WAS_IN_DOCKER" -eq 1 ]; then
 	progress "Removing haetae-agent from the docker group"
 	if ! gpasswd -d haetae-agent docker; then
-		die "failed to remove haetae-agent from the docker group (proxy and agent are running; retry or run: gpasswd -d haetae-agent docker)"
+		# The proxy unit already settled. Drop the pre-proxy backup so a re-run
+		# cannot roll that verified unit back to the old one.
+		rm -f "$PRE_PROXY_BAK"
+		die "failed to remove haetae-agent from the docker group (proxy and agent are running; retry or run: gpasswd -d haetae-agent docker); removed the pre-proxy backup"
 	fi
 	progress "Restarting haetae-agent after leaving the docker group"
 	if ! systemctl restart haetae-agent; then
 		undo_leave_docker_group
-		die "haetae-agent restart failed after leaving the docker group; re-added docker group and restored previous unit"
+		die "haetae-agent restart failed after leaving the docker group; $UNDO_STATE"
 	fi
 	# Same 30s settle as before the group was removed, including the agent-user check.
 	if ! wait_agent_proxy_ok; then
 		undo_leave_docker_group
-		die "haetae-agent failed to stay healthy after leaving the docker group; re-added docker group and restored previous unit; see: journalctl -u haetae-agent"
+		die "haetae-agent failed to stay healthy after leaving the docker group; $UNDO_STATE; see: journalctl -u haetae-agent"
 	fi
 fi
 
 if agent_in_docker_group; then
-	die "haetae-agent is still in the docker group after install; expected it to be removed"
+	rm -f "$PRE_PROXY_BAK"
+	die "haetae-agent is still in the docker group after install; expected it to be removed; removed the pre-proxy backup"
 fi
 progress "Confirmed haetae-agent is not in the docker group ($(id -nG haetae-agent 2>/dev/null || echo unknown))"
 

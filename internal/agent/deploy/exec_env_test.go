@@ -124,6 +124,18 @@ func TestExecRunnerDockerHostUnset(t *testing.T) {
 	if got := envValue(env, "DOCKER_HOST"); got != "" {
 		t.Fatalf("DOCKER_HOST = %q, want unset when not configured", got)
 	}
+
+	// Set but empty: LookupEnv reports the key, and the child must not receive it.
+	t.Setenv("DOCKER_HOST", "")
+	env, err = r.minimalEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range env {
+		if e == "DOCKER_HOST" || strings.HasPrefix(e, "DOCKER_HOST=") {
+			t.Fatalf("DOCKER_HOST is in the child environment: %q", e)
+		}
+	}
 }
 
 func envValue(env []string, key string) string {

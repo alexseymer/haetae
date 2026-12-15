@@ -196,6 +196,7 @@ func TestParseRunArgsSocketAllowlist(t *testing.T) {
 		"/run/../etc/docker.sock",
 		"..",
 		"//run/haetae/agent.sock",
+		"/run/haetae/agent.sock\n",
 	}
 	for _, path := range bad {
 		_, err := parseRunArgs([]string{"--docker-socket", path}, lookupUnset)
@@ -220,6 +221,7 @@ func TestParseRunArgsSocketAllowlist(t *testing.T) {
 		"unix://relative.sock",
 		"unix:///run/../etc/docker.sock",
 		"unix:////run/haetae/deploy.sock",
+		"unix:///run/haetae/agent.sock\n",
 	} {
 		_, err := parseRunArgs([]string{"--deploy-docker-host", host}, lookupUnset)
 		if err == nil {

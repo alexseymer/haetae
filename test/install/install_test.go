@@ -771,8 +771,11 @@ func TestInstallScriptPostGpasswdFailReaddsGroup(t *testing.T) {
 		` && test "$ec" -ne 0` +
 		` && grep -q 'gpasswd -d haetae-agent docker' /tmp/calls.log` +
 		` && grep -q 'gpasswd -a haetae-agent docker' /tmp/calls.log` +
+		` && grep -q 'gpasswd_exit -a haetae-agent docker 0' /tmp/calls.log` +
 		` && grep -F 'Description=old-agent' /etc/systemd/system/haetae-agent.service` +
 		` && test -f /tmp/haetae-agent-in-docker` +
+		` && shows=$(awk '/gpasswd -d haetae-agent docker/ { seen=1 } seen && /systemctl restart haetae-agent/ && !armed { armed=1; next } armed && /systemctl show/ { n++ } END { print n+0 }' /tmp/calls.log)` +
+		` && test "$shows" -gt 1` +
 		` && echo POST_GPASSWD_OK`
 	out, err := dockerInstallWithShims(t, shimDir, false, script)
 	if err != nil {
@@ -786,6 +789,151 @@ func TestInstallScriptPostGpasswdFailReaddsGroup(t *testing.T) {
 	}
 	if !strings.Contains(out, "Restarting haetae-agent after leaving the docker group") {
 		t.Fatalf("expected post-gpasswd restart progress:\n%s", out)
+	}
+}
+
+// After a verified proxy settle, a failed gpasswd -d drops the pre-proxy
+// backup and leaves the proxy unit in place. A later restart failure must
+// not put the old unit back.
+func TestInstallScriptKeepsProxyUnitWhenGpasswdFailsThenRerunFails(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "gpasswd-delete-fail-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, gpasswdDeleteFail: true})
+	script := `: >/tmp/haetae-agent-in-docker` +
+		` && mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-original' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && test ! -f /etc/systemd/system/haetae-agent.service.pre-proxy` +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && : >/tmp/fail-agent-restart` +
+		` && set +e; ` + command + `; ec2=$?; set -e` +
+		` && test "$ec2" -ne 0` +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && echo GPASSWD_DELETE_KEEP_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "GPASSWD_DELETE_KEEP_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "removed the pre-proxy backup") {
+		t.Fatalf("expected the abort to say the pre-proxy backup was removed:\n%s", out)
+	}
+}
+
+// When the post-gpasswd undo cannot copy the pre-proxy backup back, the die
+// text must say the restore failed.
+func TestInstallScriptUndoReportsRestoreCopyFailure(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "undo-restore-fail-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, postGpasswdAgentCheckFail: true, failPreProxyRestore: true})
+	script := `: >/tmp/haetae-agent-in-docker` +
+		` && mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-agent' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && echo UNDO_RESTORE_FAIL_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "UNDO_RESTORE_FAIL_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "failed to restore previous unit") {
+		t.Fatalf("expected UNDO_STATE to say the restore failed:\n%s", out)
+	}
+	if strings.Contains(out, "re-added docker group and restored previous unit") {
+		t.Fatalf("undo must not claim a successful restore:\n%s", out)
+	}
+}
+
+// A second --legacy-docker-group run over an existing legacy unit must put
+// that unit back when a later step fails.
+func TestInstallScriptLegacyRerunRestoresOldUnit(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "legacy-rerun-host")
+	legacy := command + " --legacy-docker-group"
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := legacy +
+		` && printf '\n# old-legacy-stamp\n' >> /etc/systemd/system/haetae-agent.service` +
+		` && : >/tmp/fail-agent-restart` +
+		` && set +e; ` + legacy + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -q 'old-legacy-stamp' /etc/systemd/system/haetae-agent.service` +
+		` && test ! -f /etc/systemd/system/haetae-agent.service.pre-legacy` +
+		` && echo LEGACY_RERUN_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "LEGACY_RERUN_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "failed to start after --legacy-docker-group") {
+		t.Fatalf("expected the restart failure to roll back:\n%s", out)
+	}
+}
+
+// usermod failure on the legacy path must go through legacy_fail.
+func TestInstallScriptLegacyUsermodFailure(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "legacy-usermod-fail-host")
+	legacy := command + " --legacy-docker-group"
+
+	shimDir := writeSystemdShims(t, shimOpts{usermodFail: true})
+	script := `mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-legacy' '[Service]' 'User=haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && set +e; ` + legacy + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-legacy' /etc/systemd/system/haetae-agent.service` +
+		` && test ! -f /etc/systemd/system/haetae-agent.service.pre-legacy` +
+		` && echo USERMOD_FAIL_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "USERMOD_FAIL_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "usermod -aG docker haetae-agent failed") {
+		t.Fatalf("expected the usermod failure to be reported:\n%s", out)
+	}
+}
+
+// An empty restart marker is an unknown settle, not a stable agent.
+func TestInstallScriptEmptyRestartMarkerFails(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "empty-marker-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{emptyRestartMarker: true})
+	script := `set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && echo EMPTY_MARKER_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "EMPTY_MARKER_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "could not read the restart state of haetae-agent") {
+		t.Fatalf("expected the unknown restart state to fail the settle:\n%s", out)
 	}
 }
 
@@ -971,6 +1119,15 @@ type shimOpts struct {
 	// while the agent was added to docker (calls.log or marker), so the
 	// --legacy-docker-group settle check fails.
 	legacyAgentCheckFail bool
+	// gpasswdDeleteFail makes `gpasswd -d haetae-agent docker` exit 1.
+	gpasswdDeleteFail bool
+	// failPreProxyRestore makes cp of a *.pre-proxy source fail.
+	failPreProxyRestore bool
+	// usermodFail makes usermod exit 1.
+	usermodFail bool
+	// emptyRestartMarker makes systemctl show print nothing for NRestarts
+	// and ActiveEnterTimestamp.
+	emptyRestartMarker bool
 }
 
 func writeSystemdShims(t *testing.T, opts shimOpts) string {
@@ -991,7 +1148,9 @@ case "$1" in
 is-active) exit 0 ;;
 show)
 `
-	if opts.flappingAgent {
+	if opts.emptyRestartMarker {
+		systemctlBody += "exit 0\n"
+	} else if opts.flappingAgent {
 		systemctlBody += `n=0
 if [ -f /tmp/nrestarts ]; then n=$(cat /tmp/nrestarts); fi
 n=$((n+1))
@@ -1039,15 +1198,52 @@ esac
 `
 	writeShim("systemctl", systemctlBody)
 	writeShim("useradd", "#!/bin/sh\nprintf 'useradd %s\\n' \"$*\" >>/tmp/calls.log\nexit 0\n")
-	writeShim("usermod", "#!/bin/sh\nprintf 'usermod %s\\n' \"$*\" >>/tmp/calls.log\nexit 0\n")
-	writeShim("gpasswd", `#!/bin/sh
+	usermodBody := "#!/bin/sh\nprintf 'usermod %s\\n' \"$*\" >>/tmp/calls.log\n"
+	if opts.usermodFail {
+		usermodBody += "exit 1\n"
+	} else {
+		usermodBody += "exit 0\n"
+	}
+	writeShim("usermod", usermodBody)
+	gpasswdBody := `#!/bin/sh
 printf 'gpasswd %s\n' "$*" >>/tmp/calls.log
+rc=0
 case "$*" in
-"-d haetae-agent docker") rm -f /tmp/haetae-agent-in-docker; exit 0 ;;
-"-a haetae-agent docker") : >/tmp/haetae-agent-in-docker; exit 0 ;;
+"-d haetae-agent docker")
+`
+	if opts.gpasswdDeleteFail {
+		gpasswdBody += "  rc=1\n"
+	} else {
+		gpasswdBody += "  rm -f /tmp/haetae-agent-in-docker\n  rc=0\n"
+	}
+	gpasswdBody += `  ;;
+"-a haetae-agent docker")
+  : >/tmp/haetae-agent-in-docker
+  rc=0
+  ;;
 esac
-exit 0
+printf 'gpasswd_exit %s %s\n' "$*" "$rc" >>/tmp/calls.log
+exit "$rc"
+`
+	writeShim("gpasswd", gpasswdBody)
+	if opts.failPreProxyRestore {
+		writeShim("cp", `#!/bin/sh
+src=
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) src=$a; break ;;
+  esac
+done
+case "$src" in
+  *.pre-proxy) exit 1 ;;
+esac
+if [ -x /bin/cp ]; then
+  exec /bin/cp "$@"
+fi
+exec /usr/bin/cp "$@"
 `)
+	}
 	writeShim("chown", "#!/bin/sh\nexit 0\n")
 	// Settle sleep must not stall the suite; wait loops still call sleep.
 	writeShim("sleep", "#!/bin/sh\nexit 0\n")

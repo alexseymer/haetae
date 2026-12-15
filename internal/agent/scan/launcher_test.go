@@ -298,6 +298,7 @@ func TestBuildArgsSocketAllowlist(t *testing.T) {
 		"/run/../etc/docker.sock",
 		"..",
 		"//run/haetae/agent.sock",
+		"/run/haetae/agent.sock\n",
 	}
 	for _, path := range bad {
 		_, err := buildArgs(LaunchRequest{DockerImage: "alpine:3.20", DockerSocket: path})

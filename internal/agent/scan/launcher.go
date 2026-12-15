@@ -129,7 +129,7 @@ func (l *Launcher) Run(ctx context.Context, req LaunchRequest) LaunchResult {
 		if sock == "" {
 			sock = "/var/run/docker.sock"
 		}
-		if err := probeDockerSocket(sock); err != nil {
+		if err := probeDockerSocket(ctx, sock); err != nil {
 			return LaunchResult{Status: StatusFailed, Error: ErrDockerSocketUnavailable, Limited: true}
 		}
 	}
@@ -329,26 +329,28 @@ func buildArgs(req LaunchRequest) ([]string, error) {
 
 // socketPathPattern matches the agent flag allowlist: a clean absolute path
 // of letters, digits, and . _ / - only.
-var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+// \z, not $: Go's $ also matches before a trailing newline.
+var socketPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/-]+\z`)
 
 const dockerSocketProbeTimeout = 2 * time.Second
 
 // probeDockerSocket accepts only a live Unix socket. A regular file, a
 // directory, or a leftover socket node whose listener is gone all fail with
 // the typed scan status (the caller maps any error to that status).
-func probeDockerSocket(sock string) error {
+func probeDockerSocket(ctx context.Context, sock string) error {
 	fi, err := os.Stat(sock)
 	if err != nil || fi.Mode()&os.ModeSocket == 0 {
 		return errors.New("docker socket unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), dockerSocketProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, dockerSocketProbeTimeout)
 	defer cancel()
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", sock)
 	if err != nil {
 		return err
 	}
-	return conn.Close()
+	_ = conn.Close()
+	return nil
 }
 
 func validateDockerSocketPath(sock string) error {
