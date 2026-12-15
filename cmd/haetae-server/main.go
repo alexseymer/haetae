@@ -257,6 +257,7 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	go server.MaintainMetrics(ctx, st, time.Minute, log.With("component", "metrics"))
+	go server.RunSnapshots(ctx, st, time.Hour, time.Now, log.With("component", "snapshots"))
 
 	box, err := secrets.Open(cfg.dataDir)
 	if err != nil {

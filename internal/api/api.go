@@ -194,6 +194,7 @@ func (a *API) Handler() http.Handler {
 	a.registerAlerts(mux)
 	a.registerChat(mux)
 	a.registerSecurity(mux)
+	a.registerChanges(mux)
 	a.registerOperator(mux)
 	a.registerDigest(mux)
 	a.registerAudit(mux)
