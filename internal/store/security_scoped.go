@@ -146,6 +146,31 @@ func (s *Store) LatestScanForContainer(ctx context.Context, orgID, hostID uuid.U
 	return sc, nil
 }
 
+// LatestOKScanForContainer returns the newest scan with status ok for a
+// container, or ErrNotFound. A newer failed scan does not hide it.
+func (s *Store) LatestOKScanForContainer(ctx context.Context, orgID, hostID uuid.UUID, containerID string) (Scan, error) {
+	var sc Scan
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, org_id, host_id, container_id, image, image_id, trigger, status, error,
+			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at
+		FROM scans
+		WHERE org_id = $1 AND host_id = $2 AND container_id = $3 AND status = 'ok'
+		ORDER BY COALESCE(finished_at, created_at) DESC
+		LIMIT 1`,
+		orgID, hostID, containerID,
+	).Scan(
+		&sc.ID, &sc.OrgID, &sc.HostID, &sc.ContainerID, &sc.Image, &sc.ImageID, &sc.Trigger, &sc.Status, &sc.Error,
+		&sc.ToolVersion, &sc.PackageCount, &sc.PeakMemoryBytes, &sc.SourceRef, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Scan{}, ErrNotFound
+		}
+		return Scan{}, fmt.Errorf("store: LatestOKScanForContainer: %w", err)
+	}
+	return sc, nil
+}
+
 // ListFindingsForImage returns findings ordered by severity (critical first), capped at limit.
 func (s *Store) ListFindingsForImage(ctx context.Context, orgID uuid.UUID, imageID string, limit int) ([]Finding, error) {
 	if limit <= 0 || limit > 200 {
