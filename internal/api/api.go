@@ -209,6 +209,7 @@ func (a *API) Handler() http.Handler {
 	a.registerDigest(mux)
 	a.registerAudit(mux)
 	a.registerStorage(mux)
+	a.registerTokens(mux)
 
 	// Anything else under /api is a 404 in JSON, never the web app.
 	a.route(mux, "/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
