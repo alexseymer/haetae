@@ -28,16 +28,18 @@ import { useAuth } from "../auth";
 import { usePolling } from "../hooks/usePolling";
 import { INTROS } from "../lib/help";
 import { formatDateTime, formatPercent, formatRelativeTime, withheldPercent } from "../lib/format";
+import { HostChangesTab } from "./HostChangesTab";
 import { HostDeployTab } from "./HostDeployTab";
 import { HostSecurityTab } from "./HostSecurityTab";
 
-type Tab = "overview" | "containers" | "logs" | "deploy" | "security";
+type Tab = "overview" | "containers" | "logs" | "deploy" | "changes" | "security";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "containers", label: "Containers" },
   { id: "logs", label: "Logs" },
   { id: "deploy", label: "Deploy" },
+  { id: "changes", label: "Changes" },
   { id: "security", label: "Security" },
 ];
 
@@ -75,6 +77,7 @@ export function HostPage() {
     tabParam === "logs" ||
     tabParam === "overview" ||
     tabParam === "deploy" ||
+    tabParam === "changes" ||
     tabParam === "security"
       ? tabParam
       : "overview";
@@ -809,6 +812,7 @@ export function HostPage() {
       ) : null}
 
       <HostDeployTab hostId={id} active={tab === "deploy"} />
+      <HostChangesTab hostId={id} active={tab === "changes"} />
       <HostSecurityTab hostId={id} active={tab === "security"} />
     </div>
   );
