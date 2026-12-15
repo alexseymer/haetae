@@ -818,6 +818,107 @@ func TestInstallScriptRerunAfterHalfFailedKeepsBackup(t *testing.T) {
 	}
 }
 
+// B1: a failed re-run keeps the working proxy unit; the unit is not deleted.
+func TestInstallScriptFailedRerunKeepsWorkingProxyUnit(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "failed-rerun-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{})
+	script := command +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && : >/tmp/fail-agent-restart` +
+		` && set +e; ` + command + `; ec2=$?; set -e` +
+		` && test "$ec2" -ne 0` +
+		` && test -f /etc/systemd/system/haetae-agent.service` +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && test -f /etc/systemd/system/haetae-agent.service.pre-switch` +
+		` && rm -f /tmp/fail-agent-restart` +
+		` && ` + command +
+		` && test ! -f /etc/systemd/system/haetae-agent.service.pre-switch` +
+		` && echo KEEP_WORKING_UNIT_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "KEEP_WORKING_UNIT_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "restored previous proxy haetae-agent.service after failure") {
+		t.Fatalf("expected the failed re-run to restore the proxy unit:\n%s", out)
+	}
+}
+
+// S3: when the restart after a restore fails, the installer says the agent is
+// not running instead of reporting a successful restore.
+func TestInstallScriptWarnsWhenRestoreRestartFails(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "restore-restart-fail-host")
+
+	shimDir := writeSystemdShims(t, shimOpts{agentInDocker: true, restartFailAfterRestore: true})
+	script := `: >/tmp/haetae-agent-in-docker` +
+		` && mkdir -p /etc/systemd/system` +
+		` && printf '%s\n' '[Unit]' 'Description=old-original' '[Service]' 'User=haetae-agent' 'ExecStart=/usr/local/bin/haetae-agent' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/haetae-agent.service` +
+		` && : >/tmp/fail-agent-restart` +
+		` && : >/tmp/haetae-restored` +
+		` && set +e; ` + command + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -F 'Description=old-original' /etc/systemd/system/haetae-agent.service` +
+		` && echo RESTORE_WARN_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "RESTORE_WARN_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "restored previous haetae-agent.service after failure") {
+		t.Fatalf("expected the restore to run:\n%s", out)
+	}
+	if !strings.Contains(out, "haetae-agent is NOT running") {
+		t.Fatalf("expected the failed restore restart to be reported:\n%s", out)
+	}
+}
+
+// S4: a failed --legacy-docker-group switch over a proxy install puts the proxy
+// unit back and removes the docker group membership this run added.
+func TestInstallScriptLegacyOverProxyRollsBack(t *testing.T) {
+	requireDocker(t)
+	dist := buildDist(t)
+	p := startServer(t, "HAETAE_DIST_DIR="+dist)
+	command := setupAdminAndEnrollment(t, p, "legacy-rollback-host")
+	legacy := command + " --legacy-docker-group"
+
+	shimDir := writeSystemdShims(t, shimOpts{legacyAgentCheckFail: true})
+	script := command +
+		` && test -f /etc/systemd/system/haetae-dockerproxy.service` +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && rm -f /tmp/calls.log` +
+		` && set +e; ` + legacy + `; ec=$?; set -e` +
+		` && test "$ec" -ne 0` +
+		` && grep -q HAETAE_AGENT_DOCKER_SOCKET /etc/systemd/system/haetae-agent.service` +
+		` && grep -q 'usermod -aG docker haetae-agent' /tmp/calls.log` +
+		` && grep -q 'gpasswd -d haetae-agent docker' /tmp/calls.log` +
+		` && test ! -f /etc/systemd/system/haetae-agent.service.pre-legacy` +
+		` && echo LEGACY_ROLLBACK_OK`
+	out, err := dockerInstallWithShims(t, shimDir, false, script)
+	if err != nil {
+		t.Fatalf("docker run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "LEGACY_ROLLBACK_OK") {
+		t.Fatalf("missing success marker:\n%s", out)
+	}
+	if !strings.Contains(out, "did not stay active after --legacy-docker-group") {
+		t.Fatalf("expected the settle failure to trigger the rollback:\n%s", out)
+	}
+	if !strings.Contains(out, "removed haetae-agent from the docker group added in this run") {
+		t.Fatalf("expected the rollback to report the docker group removal:\n%s", out)
+	}
+}
+
 func TestInstallScriptDiesEarlyWithoutDockerGroup(t *testing.T) {
 	requireDocker(t)
 	dist := buildDist(t)
@@ -863,6 +964,13 @@ type shimOpts struct {
 	flappingAgent bool
 	// noDockerGroup makes getent group docker fail (early-check tests).
 	noDockerGroup bool
+	// restartFailAfterRestore makes systemctl restart haetae-agent fail while
+	// /tmp/haetae-restored exists (the test script creates it before the run).
+	restartFailAfterRestore bool
+	// legacyAgentCheckFail makes systemctl show -p NRestarts grow on each call
+	// while the agent was added to docker (calls.log or marker), so the
+	// --legacy-docker-group settle check fails.
+	legacyAgentCheckFail bool
 }
 
 func writeSystemdShims(t *testing.T, opts shimOpts) string {
@@ -891,6 +999,16 @@ echo "$n" >/tmp/nrestarts
 echo "NRestarts=$n"
 exit 0
 `
+	} else if opts.legacyAgentCheckFail {
+		systemctlBody += `n=0
+if [ -f /tmp/nrestarts ]; then n=$(cat /tmp/nrestarts); fi
+if grep -q 'usermod -aG docker haetae-agent' /tmp/calls.log 2>/dev/null || [ -f /tmp/haetae-agent-in-docker ]; then
+  n=$((n+1))
+  echo "$n" >/tmp/nrestarts
+fi
+echo "NRestarts=$n"
+exit 0
+`
 	} else {
 		systemctlBody += "echo NRestarts=0\nexit 0\n"
 	}
@@ -906,7 +1024,14 @@ restart|start)
     if [ "$a" = "haetae-agent" ] && [ -f /tmp/fail-agent-restart ]; then
       exit 1
     fi
-  done
+`
+	if opts.restartFailAfterRestore {
+		systemctlBody += `    if [ "$a" = "haetae-agent" ] && [ -f /tmp/haetae-restored ]; then
+      exit 1
+    fi
+`
+	}
+	systemctlBody += `  done
   exit 0
   ;;
 *) exit 0 ;;
