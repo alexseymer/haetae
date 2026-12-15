@@ -124,6 +124,7 @@ Each claim links to the test or the acceptance criterion that checks it.
 | Secrets and personal data removed on the host before anything leaves; nothing sent when that fails | [`TestNonLocalProviderNeverSeesSecretsOrEmails`](internal/operator/integration_test.go#L1092) and [`TestRedactionFailureSendsNothing`](internal/operator/integration_test.go#L1140) |
 | The operator never deletes data | [`TestNoDataDeletingKinds`](internal/agent/allowlist_test.go#L63) and [`TestRemoveProjectKeepsVolumes`](internal/agent/allowlist_test.go#L89) (criterion S7 in [acceptance](docs/contributors/acceptance.md)) |
 | The operator acts only at the Autonomy level you set | [`TestAutonomyWelcomeAndPushPolicy`](test/integration/autonomy_test.go#L18) and [`TestSessionRefusesAboveLevel`](internal/agent/policy_test.go#L216) |
+| A failed scan never reads as clean | [`scenarioFailedScan`](test/security/security_test.go#L105): a failed scan carries an error and surfaces no findings (criterion S8 in [acceptance](docs/contributors/acceptance.md)) |
 | Alerts keep working when the AI is down | [`testS9`](test/operator/operator_test.go#L270) (criterion S9 in [acceptance](docs/contributors/acceptance.md)) |
 <!-- claims:end -->
 
