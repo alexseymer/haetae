@@ -27,6 +27,7 @@ import { Loading } from "../components/Skeleton";
 import { useAuth } from "../auth";
 import { usePolling } from "../hooks/usePolling";
 import { INTROS } from "../lib/help";
+import { modeLine } from "../lib/hostMode";
 import { formatDateTime, formatPercent, formatRelativeTime, withheldPercent } from "../lib/format";
 import { HostChangesTab } from "./HostChangesTab";
 import { HostDeployTab } from "./HostDeployTab";
@@ -369,6 +370,7 @@ export function HostPage() {
             {host.hostname} · {host.os} / {host.kernel} / {host.arch} · Docker{" "}
             {host.dockerVersion} · agent {host.agentVersion}
           </p>
+          <p className="muted host-facts">{modeLine(host.mode ?? "")}</p>
         </>
       ) : (
         <Loading label="Loading…" variant="page" rows={2} />
@@ -607,7 +609,12 @@ export function HostPage() {
           ) : (
             byStack.map(([stack, list]) => (
               <div key={stack}>
-                <h2>{stack}</h2>
+                <h2>
+                  {stack}{" "}
+                  {list.some((c) => c.managed === false) ? (
+                    <Badge variant="info">not managed by Haetae</Badge>
+                  ) : null}
+                </h2>
                 <div className="table-wrap">
                   <table className="data">
                     <thead>

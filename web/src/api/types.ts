@@ -73,6 +73,8 @@ export interface HostSummary {
   arch: string;
   dockerVersion: string;
   agentVersion: string;
+  /** observe | restart | deploy; empty or absent when the agent is older than 0.10. */
+  mode?: string;
   connected: boolean;
   lastSeen: string | null;
   enrolledAt: string;
@@ -100,6 +102,8 @@ export interface Container {
   id: string;
   name: string;
   stack: string;
+  /** True when Haetae deployed a project with this Stack name to the Host. */
+  managed: boolean;
   service: string;
   image: string;
   imageVersion: string;
