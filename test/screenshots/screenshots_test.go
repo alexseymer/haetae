@@ -36,6 +36,9 @@ func TestScreenshots(t *testing.T) {
 	h := startHarness(t)
 	ensureWebBuilt(t, h.repoRoot)
 	outDir := filepath.Join(h.repoRoot, "docs", "images")
+	if v := os.Getenv("SHOT_OUT"); v != "" {
+		outDir = v
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +117,7 @@ func TestScreenshots(t *testing.T) {
 		"SHOT_PASSWORD="+adminPassword,
 		"SHOT_HOST_ID="+h.hostID,
 		"SHOT_OUT_DIR="+outDir,
+		"SHOT_VIEWPORT="+os.Getenv("SHOT_VIEWPORT"),
 		"NODE_PATH="+npmRootGlobal(t),
 	)
 	node.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
