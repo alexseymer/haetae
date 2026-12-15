@@ -1,6 +1,7 @@
 import type { AuditListQuery, AuditListResponse } from "./auditTypes";
 import type { DigestResponse, DigestWindow } from "./digestTypes";
 import type { OperatorSettings, OperatorTestResult, PutOperatorSettings } from "./operatorTypes";
+import type { StorageResponse } from "./types";
 import type {
   AlertSettings,
   ChatAccountsResponse,
@@ -285,6 +286,8 @@ export const api = {
     request<OperatorTestResult>("/api/settings/operator/test", { method: "POST", body: {} }),
   putOperatorSettings: (body: PutOperatorSettings) =>
     request<OperatorSettings>("/api/settings/operator", { method: "PUT", body }),
+
+  storage: () => request<StorageResponse>("/api/settings/storage"),
 
   audit: (query: AuditListQuery = {}) => {
     const params = new URLSearchParams();
