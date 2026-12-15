@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"io"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -95,6 +96,10 @@ func TestWebUIE2E(t *testing.T) {
 
 	cid := startBusyboxLogger(t)
 	defer func() { _ = exec.Command("docker", "rm", "-f", cid).Run() }()
+	// Starting a container adds a network interface and, a moment later, its
+	// IPv6 addresses. Chromium aborts requests in flight on such a change
+	// (net::ERR_NETWORK_CHANGED, #159), so start it only on a quiet network.
+	waitForQuietNetwork(t, 4*time.Second, 30*time.Second)
 
 	node := exec.CommandContext(ctx, "node", "--test", "--test-concurrency=1", filepath.Join(e2eDir, "ui.spec.mjs"))
 	node.Dir = repoRoot
@@ -277,4 +282,43 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// networkFingerprint describes the interfaces and their addresses.
+func networkFingerprint() string {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	var b strings.Builder
+	for _, ifc := range ifs {
+		fmt.Fprintf(&b, "%s|%d|%s|", ifc.Name, ifc.Index, ifc.Flags)
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			b.WriteString(a.String())
+			b.WriteByte(',')
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// waitForQuietNetwork returns once the interfaces and addresses have not
+// changed for quiet, or after max (then it only logs: the test may still pass).
+func waitForQuietNetwork(t *testing.T, quiet, max time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(max)
+	last := networkFingerprint()
+	since := time.Now()
+	for time.Now().Before(deadline) {
+		time.Sleep(250 * time.Millisecond)
+		if cur := networkFingerprint(); cur != last {
+			last, since = cur, time.Now()
+			continue
+		}
+		if time.Since(since) >= quiet {
+			return
+		}
+	}
+	t.Logf("network still changing after %s; continuing", max)
 }
