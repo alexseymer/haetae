@@ -1,16 +1,58 @@
 package api
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 )
+
+// tokenPrincipal returns the principal an API token request gets in the context.
+func tokenPrincipal(r *http.Request, scope string) *http.Request {
+	p := Principal{TokenID: uuid.New(), Scope: scope, Role: "admin", tokenHash: []byte("hash")}
+	return r.WithContext(context.WithValue(r.Context(), ctxKey{}, p))
+}
+
+// TestSessionOnlyHandlersRefuseTokens checks the handlers themselves, not only
+// writeAllowed: sign-out and password change answer 403 to a token before they
+// touch the store (ADR 0004). The API has no store here, so a handler that
+// got past its check would panic.
+func TestSessionOnlyHandlersRefuseTokens(t *testing.T) {
+	a := New(Config{SetupCode: "setup-code-123456", InsecureCookies: true})
+
+	logout := tokenPrincipal(httptest.NewRequest(http.MethodPost, "/api/logout", nil), "admin")
+	rec := httptest.NewRecorder()
+	a.handleLogout(rec, logout)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("logout with token: %d, want 403", rec.Code)
+	}
+
+	pw := tokenPrincipal(httptest.NewRequest(http.MethodPost, "/api/password",
+		strings.NewReader(`{"current":"x","new":"y"}`)), "admin")
+	rec = httptest.NewRecorder()
+	a.handlePassword(rec, pw)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("password with token: %d, want 403", rec.Code)
+	}
+}
+
+// TestAuditTriggerFollowsCredential: a token's writes are recorded as api, a
+// browser session's as ui, whatever the route.
+func TestAuditTriggerFollowsCredential(t *testing.T) {
+	if got := auditTrigger(Principal{UserID: uuid.New(), Role: "admin"}); got != "ui" {
+		t.Fatalf("session trigger %q, want ui", got)
+	}
+	if got := auditTrigger(Principal{TokenID: uuid.New(), Scope: "admin", Role: "admin"}); got != "api" {
+		t.Fatalf("token trigger %q, want api", got)
+	}
+}
 
 // countRouteCalls counts the a.route( calls in the package's non-test files.
 func countRouteCalls(t *testing.T) int {
@@ -101,7 +143,8 @@ func TestWriteAllowed(t *testing.T) {
 		member    = "POST /api/chat/messages" // member class
 		viewerOK  = "DELETE /api/chat/accounts/{id}"
 		sessOnly  = "POST /api/password"
-		tokenMgmt = "POST /api/tokens" // session-only, not registered yet (I-03)
+		tokenMgmt = "POST /api/tokens" // administrator session only (I-03)
+		tokenDel  = "DELETE /api/tokens/{id}"
 		unknown   = "POST /api/not-a-route"
 	)
 	cases := []struct {
@@ -136,7 +179,17 @@ func TestWriteAllowed(t *testing.T) {
 		{"admin token viewer-ok route", token("admin"), http.MethodDelete, viewerOK, true},
 		{"admin token session-only", token("admin"), http.MethodPost, sessOnly, false},
 		{"admin token tokens endpoint", token("admin"), http.MethodPost, tokenMgmt, false},
+		{"admin token revoke endpoint", token("admin"), http.MethodDelete, tokenDel, false},
 		{"admin token unknown pattern", token("admin"), http.MethodPost, unknown, false},
+		{"admin session tokens endpoint", session("admin"), http.MethodPost, tokenMgmt, true},
+		{"admin session revoke endpoint", session("admin"), http.MethodDelete, tokenDel, true},
+		{"member session tokens endpoint", session("member"), http.MethodPost, tokenMgmt, false},
+		{"member session revoke endpoint", session("member"), http.MethodDelete, tokenDel, false},
+		{"viewer session tokens endpoint", session("viewer"), http.MethodPost, tokenMgmt, false},
+		{"viewer session revoke endpoint", session("viewer"), http.MethodDelete, tokenDel, false},
+		{"read token tokens endpoint", token("read"), http.MethodPost, tokenMgmt, false},
+		{"restart token revoke endpoint", token("restart"), http.MethodDelete, tokenDel, false},
+		{"update token tokens endpoint", token("update"), http.MethodPost, tokenMgmt, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

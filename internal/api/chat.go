@@ -168,6 +168,10 @@ func (a *API) handleChatAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := store.SignActionToken(a.cfg.Chat.Secret(), msgID, in.Action, a.now().Add(store.ActionTokenTTL))
+	if err := a.recheckToken(r.Context(), p); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid API token")
+		return
+	}
 	reply, err := a.cfg.Chat.HandleAction(r.Context(), store.ChannelWeb, p.UserID.String(), token)
 	if err != nil {
 		a.log.Error("chat action", "err", err)
@@ -233,7 +237,7 @@ func (a *API) handleDeleteChatAccount(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), a.st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatUnlink,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionChatUnlink,
 		Target: acc.Channel, Result: "ok",
 		Detail: map[string]any{"account_id": acc.ID.String()},
 	})
@@ -273,7 +277,7 @@ func (a *API) handleChatLink(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), a.st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatLink,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionChatLink,
 		Target: in.Channel, Result: "ok",
 	})
 	if in.Channel == store.ChannelEmail {
@@ -360,7 +364,7 @@ func (a *API) handleChatLinkConfirm(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), a.st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionChatLinkConfirm,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionChatLinkConfirm,
 		Target: store.ChannelEmail, Result: "ok",
 	})
 	a.log.Info("chat account linked", "channel", store.ChannelEmail, "user", p.UserID.String())

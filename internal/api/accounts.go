@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/auth"
 	"github.com/alexseymer/haetae/internal/emailaddr"
@@ -208,6 +210,10 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
+	if p.TokenID != uuid.Nil {
+		writeError(w, http.StatusForbidden, "sign-out needs a browser session, not an API token")
+		return
+	}
 	if err := a.st.DeleteSession(r.Context(), p.tokenHash); err != nil {
 		a.log.Error("delete session", "err", err)
 	}
@@ -230,6 +236,10 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handlePassword(w http.ResponseWriter, r *http.Request) {
+	if p, _ := principalFrom(r.Context()); p.TokenID != uuid.Nil {
+		writeError(w, http.StatusForbidden, "password change needs a browser session, not an API token")
+		return
+	}
 	var in struct {
 		Current string `json:"current"`
 		New     string `json:"new"`
@@ -331,7 +341,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionUserCreate,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionUserCreate,
 		Target: u.Email, Result: "ok",
 		Detail: map[string]any{"user_id": u.ID.String(), "role": u.Role},
 	})

@@ -329,9 +329,14 @@ func (a *API) bearerPrincipal(w http.ResponseWriter, r *http.Request) (Principal
 		return Principal{}, false
 	}
 	now := a.now()
-	tp, err := a.st.APITokenByHash(r.Context(), auth.HashToken(tok), now)
+	hash := auth.HashToken(tok)
+	tp, err := a.st.APITokenByHash(r.Context(), hash, now)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
+			// A store failure is not the client's fault: the client gets 503. It
+			// still counts against the address, so a flood cannot hide behind a
+			// database that is down.
+			a.bearerByAddr.Fail(addr)
 			a.log.Error("load api token", "err", err)
 			writeError(w, http.StatusServiceUnavailable, "try again")
 			return Principal{}, false
@@ -342,8 +347,26 @@ func (a *API) bearerPrincipal(w http.ResponseWriter, r *http.Request) (Principal
 	a.touchToken(r.Context(), tp.OrgID, tp.TokenID, now)
 	return Principal{
 		TokenID: tp.TokenID, Scope: tp.Scope, UserID: tp.UserID, OrgID: tp.OrgID,
-		Email: tp.Email, Role: tp.Role,
+		Email: tp.Email, Role: tp.Role, tokenHash: hash,
 	}, true
+}
+
+// recheckToken re-reads the token of a token principal immediately before a
+// handler sends a command (ADR 0004), so a creator disabled or demoted, or a
+// token revoked, after authenticate does not get the command out. It is a
+// no-op for a cookie session and reads through the query authenticate uses.
+func (a *API) recheckToken(ctx context.Context, p Principal) error {
+	if p.TokenID == uuid.Nil {
+		return nil
+	}
+	tp, err := a.st.APITokenByHash(ctx, p.tokenHash, a.now())
+	if err != nil {
+		return err
+	}
+	if tp.TokenID != p.TokenID {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (a *API) bearerFailed(w http.ResponseWriter, addr string) {
@@ -351,20 +374,33 @@ func (a *API) bearerFailed(w http.ResponseWriter, addr string) {
 	writeError(w, http.StatusUnauthorized, "invalid API token")
 }
 
-// touchToken records a token's use at most once a minute, like sessions.
+// touchToken records a token's use at most once a minute, like sessions. The
+// time is remembered only after the write succeeded; a failed write forgets
+// the entry so the next request tries again. Entries older than touchEvery
+// are dropped whenever a touch happens, so the map holds recent tokens only.
 func (a *API) touchToken(ctx context.Context, orgID, id uuid.UUID, now time.Time) {
 	a.tokenTouchMu.Lock()
 	last, seen := a.tokenTouched[id]
 	due := !seen || now.Sub(last) > touchEvery
-	if due {
-		a.tokenTouched[id] = now
-	}
 	a.tokenTouchMu.Unlock()
-	if due {
-		if err := a.st.TouchAPIToken(ctx, orgID, id, now); err != nil {
-			a.log.Warn("touch api token", "err", err)
+	if !due {
+		return
+	}
+	err := a.st.TouchAPIToken(ctx, orgID, id, now)
+
+	a.tokenTouchMu.Lock()
+	defer a.tokenTouchMu.Unlock()
+	for k, t := range a.tokenTouched {
+		if now.Sub(t) > touchEvery {
+			delete(a.tokenTouched, k)
 		}
 	}
+	if err != nil {
+		delete(a.tokenTouched, id)
+		a.log.Warn("touch api token", "err", err)
+		return
+	}
+	a.tokenTouched[id] = now
 }
 
 // writeClass says who may call a non-GET route. Every non-GET route pattern
@@ -375,6 +411,8 @@ type writeClass int
 const (
 	// classSessionOnly: a cookie session of any role. No token, whatever its scope.
 	classSessionOnly writeClass = iota + 1
+	// classSessionAdmin: a cookie session with role admin. No token, whatever its scope.
+	classSessionAdmin
 	// classViewerOK: any cookie role (a viewer may do it); a token needs scope admin.
 	classViewerOK
 	// classRestart: an administrator session, or a token with scope restart or admin.
@@ -397,8 +435,8 @@ var writeClasses = map[string]writeClass{
 	"POST /api/login":                            classMember,
 	"POST /api/logout":                           classSessionOnly,
 	"POST /api/password":                         classSessionOnly,
-	"POST /api/tokens":                           classSessionOnly, // administrator session only (I-03)
-	"DELETE /api/tokens/{id}":                    classSessionOnly, // administrator session only (I-03)
+	"POST /api/tokens":                           classSessionAdmin, // administrator session only (I-03)
+	"DELETE /api/tokens/{id}":                    classSessionAdmin, // administrator session only (I-03)
 	"POST /api/users":                            classAdmin,
 	"PUT /api/settings/alerts":                   classAdmin,
 	"POST /api/mutes":                            classAdmin,
@@ -442,6 +480,8 @@ func writeAllowed(p Principal, method, pattern string) bool {
 		switch class {
 		case classSessionOnly, classViewerOK:
 			return p.Role == "admin" || p.Role == "member" || p.Role == "viewer"
+		case classSessionAdmin:
+			return p.Role == "admin"
 		case classMember:
 			return p.Role == "admin" || p.Role == "member"
 		default:
@@ -450,7 +490,7 @@ func writeAllowed(p Principal, method, pattern string) bool {
 	}
 	// API token: its scope; the creator's admin role is checked by the store.
 	switch class {
-	case classSessionOnly:
+	case classSessionOnly, classSessionAdmin:
 		return false
 	case classRestart:
 		return p.Scope == "restart" || p.Scope == "admin"

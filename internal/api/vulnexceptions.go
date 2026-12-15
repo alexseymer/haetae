@@ -93,7 +93,7 @@ func (a *API) handleCreateVulnException(w http.ResponseWriter, r *http.Request) 
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: now, ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionRiskAccept,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionRiskAccept,
 		Target: vulnID, Result: "ok",
 		Detail: map[string]any{
 			"scope":        riskScope(exc.ImageID, exc.HostID),
@@ -161,7 +161,7 @@ func (a *API) handleRevokeVulnException(w http.ResponseWriter, r *http.Request) 
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: now, ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionRiskRevoke,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionRiskRevoke,
 		Target: target.VulnID, Result: "ok",
 		Detail: map[string]any{
 			"scope":        riskScope(target.ImageID, target.HostID),

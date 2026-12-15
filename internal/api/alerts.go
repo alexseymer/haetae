@@ -187,7 +187,7 @@ func (a *API) handlePutAlertSettings(w http.ResponseWriter, r *http.Request) {
 		actor := p.UserID
 		a.recordAudit(r.Context(), st, audit.Entry{
 			OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-			Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+			Trigger: auditTrigger(p), ActionKind: audit.ActionSettingChange,
 			Target: "alert_settings", Result: "ok",
 			Detail: map[string]any{
 				"time_zone": next.TimeZone, "briefing_hour": next.BriefingHour,
