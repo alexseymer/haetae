@@ -314,8 +314,8 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "enter a valid email address")
 		return
 	}
-	if in.Role != "admin" && in.Role != "member" {
-		writeError(w, http.StatusBadRequest, "role must be admin or member")
+	if in.Role != "admin" && in.Role != "member" && in.Role != "viewer" {
+		writeError(w, http.StatusBadRequest, "role must be admin, member or viewer")
 		return
 	}
 	if err := auth.CheckPassword(in.Password, email); err != nil {

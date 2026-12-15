@@ -506,6 +506,7 @@ export function SettingsPage() {
                   >
                     <option value="member">member</option>
                     <option value="admin">admin</option>
+                    <option value="viewer">Viewer (read only)</option>
                   </select>
                   <p className="field-hint">
                     Members can view. Admins can also add hosts, deploy, change
