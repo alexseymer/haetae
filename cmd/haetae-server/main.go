@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -67,6 +68,7 @@ type config struct {
 	webCertFile    string
 	webKeyFile     string
 	trustedProxies []netip.Prefix
+	retention      server.Retention
 }
 
 func loadConfig() (config, error) {
@@ -121,7 +123,63 @@ func loadConfig() (config, error) {
 		}
 		c.trustedProxies = append(c.trustedProxies, prefix)
 	}
+	r, err := retentionFromEnv()
+	if err != nil {
+		return c, err
+	}
+	c.retention = r
 	return c, nil
+}
+
+// retentionFromEnv reads the HAETAE_RETENTION_*_DAYS variables. Unset or empty
+// gives the default; an invalid value stops the server from starting.
+func retentionFromEnv() (server.Retention, error) {
+	d := server.DefaultRetention()
+	day := func(t time.Duration) int { return int(t / (24 * time.Hour)) }
+	logs, err := envDays("HAETAE_RETENTION_LOGS_DAYS", day(d.Logs))
+	if err != nil {
+		return server.Retention{}, err
+	}
+	templates, err := envDays("HAETAE_RETENTION_LOG_TEMPLATES_DAYS", day(d.LogTemplates))
+	if err != nil {
+		return server.Retention{}, err
+	}
+	m1m, err := envDays("HAETAE_RETENTION_METRICS_1M_DAYS", day(d.Metrics1m))
+	if err != nil {
+		return server.Retention{}, err
+	}
+	m1h, err := envDays("HAETAE_RETENTION_METRICS_1H_DAYS", day(d.Metrics1h))
+	if err != nil {
+		return server.Retention{}, err
+	}
+	outbound, err := envDays("HAETAE_RETENTION_OUTBOUND_DAYS", d.OutboundDays)
+	if err != nil {
+		return server.Retention{}, err
+	}
+	if m1h < m1m {
+		return server.Retention{}, fmt.Errorf("HAETAE_RETENTION_METRICS_1H_DAYS (%d) is shorter than HAETAE_RETENTION_METRICS_1M_DAYS (%d)", m1h, m1m)
+	}
+	return server.Retention{
+		Logs:         time.Duration(logs) * 24 * time.Hour,
+		LogTemplates: time.Duration(templates) * 24 * time.Hour,
+		Metrics1m:    time.Duration(m1m) * 24 * time.Hour,
+		Metrics1h:    time.Duration(m1h) * 24 * time.Hour,
+		OutboundDays: outbound,
+	}, nil
+}
+
+// envDays reads a number of days from 1 to 3650 from key, or returns def when
+// the variable is unset or empty.
+func envDays(key string, def int) (int, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 3650 {
+		return 0, fmt.Errorf("%s: %q is not a number of days from 1 to 3650", key, raw)
+	}
+	return n, nil
 }
 
 func envOr(key, def string) string {
@@ -259,7 +317,8 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	if err := st.EnsurePartitions(ctx, time.Now()); err != nil {
 		return err
 	}
-	go server.MaintainMetrics(ctx, st, time.Minute, log.With("component", "metrics"))
+	store.SetRollup1mRetention(cfg.retention.Metrics1m)
+	go server.MaintainMetrics(ctx, st, time.Minute, cfg.retention, log.With("component", "metrics"))
 	go server.RunSnapshots(ctx, st, time.Hour, time.Now, log.With("component", "snapshots"))
 
 	box, err := secrets.Open(cfg.dataDir)

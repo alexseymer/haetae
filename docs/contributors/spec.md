@@ -57,6 +57,8 @@ The organisation sets one level. The local cap on a host's agent can lower it, a
 
 There is exactly one action: restarting a container that is stopped, restarting or unhealthy, at most three times per container per hour, and never Haetae's own ingress container or the agent. A proposal expires after 24 hours. The operator itself never deletes data, deploys, runs commands or changes settings; commands the user starts are not affected by the level. The server and the agent each enforce the level on their own.
 
+Retention prunes only telemetry the server collected (the retention settings in the environment variables reference); it never prunes the audit log, never touches a Host's volumes or containers, and is not an operator action.
+
 ## Out of scope
 
 Kubernetes, Swarm, Nixpacks and buildpacks, preview deployments, running backups (backup checks only), SAML and SCIM, mobile apps. Planned later: a local decision model (Laya) as a cheap first stage for log labeling and privacy filtering, then SAML and SCIM and optional backups.

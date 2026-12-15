@@ -19,6 +19,27 @@ const (
 	LogTemplateRetention = 90 * 24 * time.Hour
 )
 
+// Retention is how long the telemetry the server collected is kept. It prunes
+// collected telemetry only: never the audit log, never data on a Host (its
+// volumes or containers), and it is not an operator action. Raw metrics keep
+// their fixed 48 h, because the rollups depend on them.
+type Retention struct {
+	Logs, LogTemplates, Metrics1m, Metrics1h time.Duration
+	OutboundDays                             int
+}
+
+// DefaultRetention is the retention used when no HAETAE_RETENTION_* variable
+// is set.
+func DefaultRetention() Retention {
+	return Retention{
+		Logs:         LogEventRetention,
+		LogTemplates: LogTemplateRetention,
+		Metrics1m:    store.Rollup1mRetention,
+		Metrics1h:    store.Rollup1hRetention,
+		OutboundDays: store.OutboundRetentionDays,
+	}
+}
+
 // StaleDeployAge is how long a running deploy may go without an event before
 // it is marked failed ("agent stopped reporting").
 //
@@ -34,7 +55,7 @@ type MetricsMaintainer interface {
 	EnsurePartitions(ctx context.Context, now time.Time) error
 	DropExpiredPartitions(ctx context.Context, now time.Time, rawRetention time.Duration) (int, error)
 	Rollup(ctx context.Context, now time.Time) error
-	PruneRollups(ctx context.Context, now time.Time) error
+	PruneRollupsWithin(ctx context.Context, now time.Time, keep1m, keep1h time.Duration) error
 	PruneLogs(ctx context.Context, now time.Time, eventRetention, templateRetention time.Duration) error
 	PruneSessions(ctx context.Context, now time.Time) error
 	ExpireStaleDeploys(ctx context.Context, now time.Time, olderThan time.Duration) (int, error)
@@ -44,11 +65,11 @@ type MetricsMaintainer interface {
 
 // MaintainMetrics runs partition management, rollups and retention once, then
 // every interval until ctx ends. Errors are logged and retried next round.
-func MaintainMetrics(ctx context.Context, m MetricsMaintainer, every time.Duration, log *slog.Logger) {
+func MaintainMetrics(ctx context.Context, m MetricsMaintainer, every time.Duration, r Retention, log *slog.Logger) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
-		maintainOnce(ctx, m, log)
+		maintainOnce(ctx, m, r, log)
 		select {
 		case <-ctx.Done():
 			return
@@ -57,7 +78,7 @@ func MaintainMetrics(ctx context.Context, m MetricsMaintainer, every time.Durati
 	}
 }
 
-func maintainOnce(ctx context.Context, m MetricsMaintainer, log *slog.Logger) {
+func maintainOnce(ctx context.Context, m MetricsMaintainer, r Retention, log *slog.Logger) {
 	now := time.Now()
 	if err := m.EnsurePartitions(ctx, now); err != nil {
 		log.Error("ensure metric partitions", "err", err)
@@ -70,13 +91,13 @@ func maintainOnce(ctx context.Context, m MetricsMaintainer, log *slog.Logger) {
 	} else if n > 0 {
 		log.Info("dropped expired metric partitions", "count", n)
 	}
-	if err := m.PruneRollups(ctx, now); err != nil {
+	if err := m.PruneRollupsWithin(ctx, now, r.Metrics1m, r.Metrics1h); err != nil {
 		log.Error("prune metric rollups", "err", err)
 	}
-	if err := m.PruneLogs(ctx, now, LogEventRetention, LogTemplateRetention); err != nil {
+	if err := m.PruneLogs(ctx, now, r.Logs, r.LogTemplates); err != nil {
 		log.Error("prune logs", "err", err)
 	}
-	if _, err := m.PurgeOutboundOlderThan(ctx, store.OutboundRetentionDays); err != nil {
+	if _, err := m.PurgeOutboundOlderThan(ctx, r.OutboundDays); err != nil {
 		log.Error("purge outbound connections", "err", err)
 	}
 	if err := m.PruneSessions(ctx, now); err != nil {
