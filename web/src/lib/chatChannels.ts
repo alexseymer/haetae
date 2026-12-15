@@ -9,6 +9,10 @@ export function channelEnvHint(name: string): string | null {
       return "HAETAE_SMTP_ADDR";
     case "signal":
       return "HAETAE_SIGNAL_URL";
+    case "webhook":
+      return "HAETAE_WEBHOOK_URL";
+    case "ntfy":
+      return "HAETAE_NTFY_URL";
     case "web":
       return null;
     default:
