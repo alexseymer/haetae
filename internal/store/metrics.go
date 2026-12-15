@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -291,7 +292,9 @@ func (s *Store) EnsurePartitions(ctx context.Context, now time.Time) error {
 }
 
 // DropExpiredPartitions drops raw partitions whose upper bound is older than now-rawRetention.
-// Returns the number dropped.
+// A partition is detached first, concurrently, so the DROP does not block inserts into the parent;
+// a detach left pending by an interrupted run is finished, and an expired partition that an
+// interrupted run already detached is dropped. Returns the number dropped.
 func (s *Store) DropExpiredPartitions(ctx context.Context, now time.Time, rawRetention time.Duration) (int, error) {
 	cutoff := now.UTC().Add(-rawRetention)
 	dropped := 0
@@ -305,13 +308,76 @@ func (s *Store) DropExpiredPartitions(ctx context.Context, now time.Time, rawRet
 			if !ok || !upper.Before(cutoff) {
 				continue
 			}
-			if _, err := s.pool.Exec(ctx, `DROP TABLE IF EXISTS `+pgQuoteIdent(name)); err != nil {
+			if err := s.detachPartition(ctx, parent, name); err != nil {
+				return dropped, fmt.Errorf("store: DropExpiredPartitions: %w", err)
+			}
+			if _, err := s.pool.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
+				return dropped, fmt.Errorf("store: DropExpiredPartitions: %w", err)
+			}
+			dropped++
+		}
+		detached, err := s.listDetachedMetricPartitions(ctx, parent)
+		if err != nil {
+			return dropped, fmt.Errorf("store: DropExpiredPartitions: %w", err)
+		}
+		for _, name := range detached {
+			upper, ok := partitionUpperBound(name, parent)
+			if !ok || !upper.Before(cutoff) {
+				continue
+			}
+			if _, err := s.pool.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
 				return dropped, fmt.Errorf("store: DropExpiredPartitions: %w", err)
 			}
 			dropped++
 		}
 	}
 	return dropped, nil
+}
+
+// detachPartition takes a partition out of its parent without holding the parent's lock for the
+// whole operation. It runs outside any transaction, because DETACH ... CONCURRENTLY cannot run in one.
+// A partition that is already detached (no pg_inherits row) is left alone.
+func (s *Store) detachPartition(ctx context.Context, parent, name string) error {
+	ident := pgx.Identifier{name}.Sanitize()
+	var pending bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT inhdetachpending FROM pg_inherits WHERE inhrelid = $1::regclass`, ident).Scan(&pending)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	stmt := ` DETACH PARTITION ` + ident + ` CONCURRENTLY`
+	if pending {
+		stmt = ` DETACH PARTITION ` + ident + ` FINALIZE`
+	}
+	_, err = s.pool.Exec(ctx, `ALTER TABLE `+pgx.Identifier{parent}.Sanitize()+stmt)
+	return err
+}
+
+// listDetachedMetricPartitions returns tables named like a partition of parent that are no longer
+// attached to it, such as one an interrupted run detached before it could drop it.
+func (s *Store) listDetachedMetricPartitions(ctx context.Context, parent string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.relname
+		FROM pg_class c
+		WHERE c.relkind = 'r'
+		  AND starts_with(c.relname, $1)
+		  AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)`, parent+"_p")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
 }
 
 func (s *Store) listMetricPartitions(ctx context.Context, parent string) ([]string, error) {

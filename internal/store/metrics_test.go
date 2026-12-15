@@ -356,6 +356,51 @@ func TestEnsureAndDropPartitions(t *testing.T) {
 	}
 }
 
+func TestDropDetachedLeftoverPartition(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+
+	if err := s.EnsurePartitions(ctx, now); err != nil {
+		t.Fatalf("EnsurePartitions: %v", err)
+	}
+
+	// An interrupted earlier run detached an expired partition and died before the drop.
+	oldDay := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+	oldEnd := oldDay.AddDate(0, 0, 1)
+	name := "host_metrics_p" + oldDay.Format("20060102")
+	q := `CREATE TABLE IF NOT EXISTS "` + name + `" PARTITION OF "host_metrics" ` +
+		`FOR VALUES FROM ('` + oldDay.Format(time.RFC3339) + `') TO ('` + oldEnd.Format(time.RFC3339) + `')`
+	if _, err := s.Pool().Exec(ctx, q); err != nil {
+		t.Fatalf("create old partition: %v", err)
+	}
+	if _, err := s.Pool().Exec(ctx, `ALTER TABLE "host_metrics" DETACH PARTITION "`+name+`"`); err != nil {
+		t.Fatalf("detach by hand: %v", err)
+	}
+
+	if _, err := s.DropExpiredPartitions(ctx, now, 48*time.Hour); err != nil {
+		t.Fatalf("DropExpiredPartitions: %v", err)
+	}
+
+	var exists bool
+	err := s.Pool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class WHERE relname = $1)`, name).Scan(&exists)
+	if err != nil {
+		t.Fatalf("check detached: %v", err)
+	}
+	if exists {
+		t.Fatalf("detached expired partition %s was not dropped", name)
+	}
+
+	var todayExists bool
+	err = s.Pool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class WHERE relname = 'host_metrics_p20261024')`).Scan(&todayExists)
+	if err != nil {
+		t.Fatalf("check today: %v", err)
+	}
+	if !todayExists {
+		t.Fatal("current partition was dropped")
+	}
+}
+
 func TestPruneRollups(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
