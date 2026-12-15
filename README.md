@@ -1,6 +1,6 @@
 # Haetae
 
-**An AI operator for Docker Compose servers: deploy, monitor, scan and get answers in chat, from one self-hosted tool.**
+Haetae tells you what changed on your servers and what needs you: once a day, in your chat, with the evidence. It never acts without your say-so.
 
 [![CI](https://github.com/alexseymer/haetae/actions/workflows/ci.yml/badge.svg)](https://github.com/alexseymer/haetae/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/badge/docs-alexseymer.github.io%2Fhaetae-1f6f4a)](https://alexseymer.github.io/haetae/)
@@ -114,6 +114,23 @@ On any Docker host, run `haetae-agent doctor` for a read-only check of disk, mem
 | **Safe by design** | Secrets and personal data are redacted on the host before a non-local AI sees anything; if redaction fails, nothing is sent. The operator never deletes data. | [asking the operator](docs/guides/asking-the-operator.md) |
 
 Out of scope: Kubernetes, Swarm, buildpacks, preview deployments, running backups, SAML/SCIM, mobile apps ([spec](docs/contributors/spec.md)).
+
+## What the promise rests on
+
+Each claim links to the test or the acceptance criterion that checks it.
+
+<!-- claims:start -->
+| Claim | Evidence |
+|---|---|
+| Login within 5 minutes of a fresh install | [`test/selfhost/selfhost_test.go`](test/selfhost/selfhost_test.go) (install-to-login, limit 5 min; criterion S11 in [acceptance](docs/contributors/acceptance.md)) |
+| No open port on your servers | [`TestAgentOpensNoListeningSocket`](test/integration/connection_test.go#L447) |
+| Agent under 50 MB RAM | [`TestAgentMemoryUnderLoad`](test/integration/load_test.go#L30), run by `make test-load` (criterion S10 in [acceptance](docs/contributors/acceptance.md)) |
+| Secrets and personal data removed on the host before anything leaves; nothing sent when that fails | [`TestNonLocalProviderNeverSeesSecretsOrEmails`](internal/operator/integration_test.go#L1092) and [`TestRedactionFailureSendsNothing`](internal/operator/integration_test.go#L1140) |
+| The operator never deletes data | [`TestNoDataDeletingKinds`](internal/agent/allowlist_test.go#L63) and [`TestRemoveProjectKeepsVolumes`](internal/agent/allowlist_test.go#L89) (criterion S7 in [acceptance](docs/contributors/acceptance.md)) |
+| The operator acts only at the Autonomy level you set | [`TestAutonomyWelcomeAndPushPolicy`](test/integration/autonomy_test.go#L18) and [`TestSessionRefusesAboveLevel`](internal/agent/policy_test.go#L216) |
+| A failed scan never reads as clean | [`scenarioFailedScan`](test/security/security_test.go#L105): a failed scan carries an error and surfaces no findings (criterion S8 in [acceptance](docs/contributors/acceptance.md)) |
+| Alerts keep working when the AI is down | [`testS9`](test/operator/operator_test.go#L270) (criterion S9 in [acceptance](docs/contributors/acceptance.md)) |
+<!-- claims:end -->
 
 ## What you can and cannot trust
 
