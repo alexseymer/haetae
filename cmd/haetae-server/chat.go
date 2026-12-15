@@ -2,16 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 
 	"github.com/alexseymer/haetae/internal/chat"
 	"github.com/alexseymer/haetae/internal/chat/email"
+	"github.com/alexseymer/haetae/internal/chat/ntfy"
 	"github.com/alexseymer/haetae/internal/chat/signal"
 	"github.com/alexseymer/haetae/internal/chat/slack"
 	"github.com/alexseymer/haetae/internal/chat/telegram"
 	"github.com/alexseymer/haetae/internal/chat/web"
+	"github.com/alexseymer/haetae/internal/chat/webhook"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -20,6 +23,10 @@ import (
 // omitted and make no network calls. The returned service implements
 // alerts.Notifier and briefing.Enqueuer.
 func startChat(ctx context.Context, st *store.Store, dataDir string, log *slog.Logger) (*chat.Service, error) {
+	orgChannels, err := orgChannelsFromEnv(os.Getenv, log)
+	if err != nil {
+		return nil, err
+	}
 	secret, err := chat.LoadOrCreateChatSecret(dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("chat secret: %w", err)
@@ -35,6 +42,7 @@ func startChat(ctx context.Context, st *store.Store, dataDir string, log *slog.L
 	}
 
 	channels, attach := buildChatChannels(publicURL)
+	channels = append(channels, orgChannels...)
 	svc := chat.New(chat.Config{
 		Store:     st,
 		Secret:    secret,
@@ -51,6 +59,47 @@ func startChat(ctx context.Context, st *store.Store, dataDir string, log *slog.L
 	}()
 	log.Info("chat service started", "channels", svc.ChannelNames())
 	return svc, nil
+}
+
+// orgChannelsFromEnv builds the organisation-level channels, the webhook and
+// ntfy (D-62). Each is off unless its variables are set. A partial setting, or
+// a value the channel refuses, is an error, so the server does not start with
+// a destination that silently sends nothing. Errors never repeat a URL,
+// secret or token.
+func orgChannelsFromEnv(getenv func(string) string, log *slog.Logger) ([]chat.Channel, error) {
+	var out []chat.Channel
+
+	whURL, whSecret := getenv("HAETAE_WEBHOOK_URL"), getenv("HAETAE_WEBHOOK_SECRET")
+	switch {
+	case whURL == "" && whSecret == "":
+	case whURL == "" || whSecret == "":
+		return nil, errors.New("HAETAE_WEBHOOK_URL and HAETAE_WEBHOOK_SECRET must be set together")
+	default:
+		ch, err := webhook.New(webhook.Config{URL: whURL, Secret: whSecret})
+		if err != nil {
+			return nil, fmt.Errorf("webhook channel: %w", err)
+		}
+		out = append(out, ch)
+		log.Info("webhook channel on")
+	}
+
+	ntfyURL, ntfyTopic, ntfyToken := getenv("HAETAE_NTFY_URL"), getenv("HAETAE_NTFY_TOPIC"), getenv("HAETAE_NTFY_TOKEN")
+	switch {
+	case ntfyURL == "" && ntfyTopic == "":
+		if ntfyToken != "" {
+			return nil, errors.New("HAETAE_NTFY_TOKEN needs HAETAE_NTFY_URL and HAETAE_NTFY_TOPIC")
+		}
+	case ntfyURL == "" || ntfyTopic == "":
+		return nil, errors.New("HAETAE_NTFY_URL and HAETAE_NTFY_TOPIC must be set together")
+	default:
+		ch, err := ntfy.New(ntfy.Config{BaseURL: ntfyURL, Topic: ntfyTopic, Token: ntfyToken})
+		if err != nil {
+			return nil, fmt.Errorf("ntfy channel: %w", err)
+		}
+		out = append(out, ch)
+		log.Info("ntfy channel on")
+	}
+	return out, nil
 }
 
 func buildChatChannels(publicURL string) (channels []chat.Channel, attach func(*chat.Service)) {

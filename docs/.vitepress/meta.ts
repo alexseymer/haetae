@@ -70,6 +70,10 @@ export const pageMeta: Record<string, { title: string; description: string }> = 
     title: 'Signal',
     description: 'Enable the optional signal-cli Compose profile, register or link a number, and connect Signal chat.'
   },
+  'guides/webhook-and-ntfy.md': {
+    title: 'Webhook and ntfy',
+    description: 'Send Haetae messages to your own webhook or an ntfy topic: configuration, the signed payload, how to verify it and what is sent.'
+  },
   'concepts/index.md': {
     title: 'Concepts in plain words',
     description: 'Host, agent, container, incident, autonomy levels, evidence, redaction and untrusted log text explained simply.'
