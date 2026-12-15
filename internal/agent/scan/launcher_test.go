@@ -23,6 +23,12 @@ func TestHelperProcess(t *testing.T) {
 	}
 	mode := os.Getenv("HELPER_MODE")
 	switch mode {
+	case "env":
+		if err := os.WriteFile(os.Getenv("HELPER_ENVFILE"), []byte(strings.Join(os.Environ(), "\n")+"\n"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fallthrough
 	case "ok":
 		doc := HelperDocument{
 			ToolVersion:  "test-1",
@@ -722,6 +728,131 @@ func retryLauncher(t *testing.T, threshold int64) (*Launcher, string) {
 	l.MemBytes = 256 << 20
 	l.memAvailable = func() (uint64, error) { return 4 << 30, nil }
 	return l, calls
+}
+
+// writeEnvShim is a helper that records the environment it actually receives.
+func writeEnvShim(t *testing.T, envFile string) string {
+	t.Helper()
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "haetae-inventory")
+	self, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		self = os.Args[0]
+	}
+	content := fmt.Sprintf("#!/bin/sh\nexport GO_WANT_HELPER_PROCESS=1\nexport HELPER_MODE=env\nexport HELPER_ENVFILE=%q\nexec %q -test.run=^TestHelperProcess$ -- \"$@\"\n", envFile, self)
+	if err := os.WriteFile(shim, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return shim
+}
+
+func helperEnvValue(t *testing.T, path, key string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // test output
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := key + "="
+	var vals []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			vals = append(vals, strings.TrimPrefix(line, prefix))
+		}
+	}
+	if len(vals) != 1 {
+		t.Fatalf("helper %s count = %d, values %q", key, len(vals), vals)
+	}
+	return vals[0]
+}
+
+func runAndReadTMPDIR(t *testing.T, tempDir string) string {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), "helper.env")
+	l := NewLauncher()
+	l.HelperPath = writeEnvShim(t, envFile)
+	l.Timeout = 5 * time.Second
+	root := filepath.Join(t.TempDir(), "cg")
+	mustFakeCgroup(t, root, "oom_kill 0\n", "1")
+	l.CgroupRoot = root
+	l.TempDir = tempDir
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	return helperEnvValue(t, envFile, "TMPDIR")
+}
+
+func TestLauncherTempDirOverridesTMPDIR(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	scratch := filepath.Join(t.TempDir(), "scan-tmp")
+	if got := runAndReadTMPDIR(t, scratch); got != scratch {
+		t.Fatalf("helper TMPDIR = %q, want %q", got, scratch)
+	}
+}
+
+func TestLauncherTempDirMode(t *testing.T) {
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	scratch := filepath.Join(t.TempDir(), "scan-tmp")
+	l.TempDir = scratch
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	st, err := os.Stat(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Fatalf("scratch mode = %o, want 0700", st.Mode().Perm())
+	}
+}
+
+func TestLauncherSweepsStaleScratch(t *testing.T) {
+	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	scratch := filepath.Join(t.TempDir(), "scan-tmp")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(scratch, "haetae-inventory-old")
+	fresh := filepath.Join(scratch, "haetae-inventory-new")
+	other := filepath.Join(scratch, "other-dir")
+	for _, d := range []string{old, fresh, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Non-empty, so only RemoveAll (not Remove) can drop it.
+	if err := os.WriteFile(filepath.Join(old, "layer.tar"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, past, past); err != nil {
+		t.Fatal(err)
+	}
+	l.TempDir = scratch
+	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
+	if res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale scratch dir = %v, want removed", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh scratch dir: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("non-matching dir: %v", err)
+	}
+}
+
+func TestLauncherWithoutTempDirPassesTMPDIR(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	if got := runAndReadTMPDIR(t, ""); got != "/tmp" {
+		t.Fatalf("helper TMPDIR = %q, want /tmp", got)
+	}
 }
 
 func readCalls(t *testing.T, path string) []string {
