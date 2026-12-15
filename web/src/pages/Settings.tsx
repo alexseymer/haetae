@@ -30,11 +30,12 @@ import {
   type AlertSettingsErrors,
 } from "../lib/alertSettings";
 import { AuditSettingsSection } from "./AuditSettings";
+import { StorageSection } from "./settings/StorageSection";
 import { OperatorSettingsSection } from "./OperatorSettings";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { INTROS } from "../lib/help";
 
-type SettingsTab = "account" | "alerts" | "chat" | "operator" | "audit";
+type SettingsTab = "account" | "alerts" | "chat" | "operator" | "audit" | "storage";
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "account", label: "Account" },
@@ -42,6 +43,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "chat", label: "Chat channels" },
   { id: "operator", label: "AI operator" },
   { id: "audit", label: "Audit log" },
+  { id: "storage", label: "Storage" },
 ];
 
 const LINKABLE: Array<{ id: LinkableChannel; label: string }> = [
@@ -773,6 +775,19 @@ export function SettingsPage() {
         >
           <p className="tab-intro">{INTROS.settingsAudit}</p>
           <AuditSettingsSection isAdmin={isAdmin} />
+        </div>
+      ) : null}
+
+      {tab === "storage" ? (
+        <div
+          role="tabpanel"
+          id="panel-settings-storage"
+          aria-labelledby="tab-settings-storage"
+        >
+          <p className="tab-intro">
+            How large the Haetae database is and which tables take the most space. Administrators only.
+          </p>
+          <StorageSection isAdmin={isAdmin} />
         </div>
       ) : null}
 

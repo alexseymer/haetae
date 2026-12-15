@@ -310,3 +310,14 @@ export interface DeployLogsResponse {
   done: boolean;
   status: DeployStatus;
 }
+
+export interface StorageTable {
+  name: string;
+  bytes: number;
+}
+
+/** GET /api/settings/storage (admins). */
+export interface StorageResponse {
+  databaseBytes: number;
+  tables: StorageTable[];
+}
