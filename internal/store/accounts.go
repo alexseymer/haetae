@@ -28,7 +28,7 @@ type User struct {
 	OrgID        uuid.UUID
 	Email        string
 	PasswordHash string
-	Role         string // "admin" or "member"
+	Role         string // "admin", "member" or "viewer" (read only, ADR 0004)
 	CreatedAt    time.Time
 	DisabledAt   *time.Time
 }
