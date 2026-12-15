@@ -147,6 +147,10 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 	if err != nil {
 		return digestInput{}, err
 	}
+	exc, err := st.ActiveVulnExceptionsForOrg(ctx, orgID, now)
+	if err != nil {
+		return digestInput{}, err
+	}
 	fixes, err := st.ListImageUpdatesByDecision(ctx, orgID, []string{"eligible_critical_fix"})
 	if err != nil {
 		return digestInput{}, err
@@ -163,9 +167,15 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 	// Findings grouped by container.
 	var groups []*secGroup
 	byKey := map[string]*secGroup{}
-	critTotal, hiTotal, newTotal := 0, 0, 0
+	critTotal, hiTotal, newTotal, acceptedTotal := 0, 0, 0, 0
 	for _, cf := range all {
 		if scope.HostID != uuid.Nil && cf.HostID != scope.HostID {
+			continue
+		}
+		// An accepted risk takes the finding out of the counts (it stays visible
+		// in the Findings view, V-03).
+		if _, ok := exc.Covers(cf.Finding.VulnID, cf.ImageID, cf.HostID); ok {
+			acceptedTotal++
 			continue
 		}
 		key := cf.HostID.String() + "/" + cf.ContainerID
@@ -288,12 +298,16 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 	// Pending and never-scanned containers count too: their vulnerabilities
 	// are unknown, so the scheduled digest must say so.
 	in.needsAttention = problemTotal > 0 || newTotal > 0
+	in.accepted = acceptedTotal
 	if critTotal+hiTotal == 0 && problemTotal == 0 && len(mhosts) == 0 {
 		in.quiet = true
 		if len(health) == 0 {
 			in.quietText = fmt.Sprintf("There are no running containers to scan on %s.", quoteText(where, 120))
 		} else {
 			in.quietText = fmt.Sprintf("No open critical or high vulnerabilities on the %d running containers of %s; every one was scanned and matched.", okScans, quoteText(where, 120))
+		}
+		if in.accepted > 0 {
+			in.quietText += " " + acceptedSentence(in.accepted)
 		}
 		return in, nil
 	}
@@ -313,6 +327,7 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 			"since": since.Format(time.RFC3339), "containers_running": len(health),
 			"containers_scanned_ok": okScans, "containers_scan_failed": failedTotal,
 			"containers_scan_problem": problemTotal, "groups_total": groupsTotal,
+			"accepted_findings": acceptedTotal,
 		},
 		untrusted: map[string]any{"scope": quoteText(where, 120)},
 	}
@@ -418,6 +433,9 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 	keep := len(in.outs)
 
 	// Rule statements (and the must lines the model cannot leave out).
+	if in.accepted > 0 {
+		in.lines = append(in.lines, ruleLine{must: true, ev: []int{0}, text: acceptedSentence(in.accepted)})
+	}
 	if critTotal+hiTotal > 0 {
 		t := fmt.Sprintf("%d critical and %d high vulnerabilities are open on running containers of %s", critTotal, hiTotal, quoteText(where, 120))
 		if newTotal > 0 {
@@ -513,6 +531,12 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 				g.crit, g.hi, quoteText(oneNonEmpty(g.cf.Name, g.cf.ContainerID), 60))})
 	}
 	return in, nil
+}
+
+// acceptedSentence says how many findings the accepted risks took out of the
+// counts. It is stated only when there are some.
+func acceptedSentence(n int) string {
+	return fmt.Sprintf("%d %s covered by an accepted risk %s not counted.", n, plural(n, "finding", "findings"), plural(n, "is", "are"))
 }
 
 func oneNonEmpty(a, b string) string {

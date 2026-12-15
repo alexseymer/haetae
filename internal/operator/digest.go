@@ -144,7 +144,9 @@ type digestInput struct {
 	quiet          bool
 	quietText      string
 	needsAttention bool
-	system, task   string
+	// accepted counts the findings an accepted risk took out of the security counts.
+	accepted     int
+	system, task string
 }
 
 // evidenceRecord builds the in-memory evidence of outs[i] with id ev_<i+1>.

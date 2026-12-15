@@ -30,6 +30,13 @@ type CVEFindingFact struct {
 	// Active is set by the evaluator when an alert for this container and CVE
 	// is currently firing (so it stays open while the finding persists).
 	Active bool
+	// Covered is set by the evaluator when an active accepted risk covers the
+	// finding. A covered finding never raises or keeps a new_cve alert.
+	Covered bool
+	// ReleasedAt is when the last accepted risk that covered the finding stopped
+	// covering (revoked or expired); nil when none did. The finding counts as
+	// first seen then.
+	ReleasedAt *time.Time
 }
 
 // NewCVEKey is the dedupe key for one CVE on one container.
@@ -61,6 +68,9 @@ func ruleNewCVE(snap Snapshot) []Candidate {
 	order := []string{}
 	for _, f := range snap.CVEFindings {
 		if f.Severity != store.FindingHigh && f.Severity != store.FindingCritical {
+			continue
+		}
+		if f.Covered {
 			continue
 		}
 		// A finding with a firing alert is not new again (the watermark
@@ -131,14 +141,19 @@ func ruleNewCVE(snap Snapshot) []Candidate {
 	return out
 }
 
-// isNewFinding reports whether f was first seen after the later of the
-// container start and the previous evaluation watermark.
+// isNewFinding reports whether f was first seen, or released from an accepted
+// risk, after the later of the container start and the previous evaluation
+// watermark.
 func isNewFinding(f CVEFindingFact, since time.Time) bool {
+	seen := f.FirstSeen
+	if f.ReleasedAt != nil && f.ReleasedAt.After(seen) {
+		seen = *f.ReleasedAt
+	}
 	cut := since
 	if f.StartedAt != nil && f.StartedAt.After(cut) {
 		cut = f.StartedAt.UTC()
 	}
-	return !f.FirstSeen.Before(cut)
+	return !seen.Before(cut)
 }
 
 func mapFindingSev(s string) string {
