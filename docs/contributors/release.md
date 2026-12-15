@@ -18,6 +18,8 @@ for agent, inventory and dockerproxy (the files the server serves at `/download/
 unchanged, with their own `bin/dist/SHA256SUMS`) and builds the server with the web UI embedded.
 A `-dirty` suffix means the tracked files differ from HEAD; do not publish such a build.
 
+Before a release, re-read the sources of the comparison page (`docs/concepts/comparison.md`) and update the "checked" dates.
+
 ## Cut a release candidate (H7)
 
 A release candidate is a pre-release tag so the publish path runs for real without moving

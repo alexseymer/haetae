@@ -113,7 +113,10 @@ export default withMermaid(
         },
         {
           text: 'Concepts',
-          items: [{ text: 'Concepts in plain words', link: '/concepts/' }]
+          items: [
+            { text: 'Concepts in plain words', link: '/concepts/' },
+            { text: 'How Haetae compares', link: '/concepts/comparison' }
+          ]
         },
         {
           text: 'Problems',
