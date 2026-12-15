@@ -226,13 +226,18 @@ func TestContractRPCAndSSE(t *testing.T) {
 		h.mu.Lock()
 		n := len(h.text)
 		h.mu.Unlock()
-		if n >= 1 {
+		// The handler's reply is sent after it returns; cancel only once the
+		// stub has seen both the account listing's send and the reply send.
+		stub.mu.Lock()
+		sent := len(stub.sent)
+		stub.mu.Unlock()
+		if n >= 1 && sent >= 2 {
 			break
 		}
 		select {
 		case <-deadline:
 			cancel()
-			t.Fatal("timed out waiting for SSE inbound text")
+			t.Fatalf("timed out waiting for SSE inbound text and the reply (text=%d, sent=%d)", n, sent)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
