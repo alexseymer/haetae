@@ -222,7 +222,7 @@ async function installCspReporting(ctx, sink = cspViolations) {
 }
 
 async function signIn(email, password) {
-  await page.goto(`${WEB}/login`);
+  await gotoRetry(page, `${WEB}/login`);
   await eventuallyOk("login form", 10_000, async () => {
     await page.getByRole("heading", { name: "Sign in" }).waitFor({
       state: "visible",
@@ -277,6 +277,23 @@ function killAgent() {
   agentProc = null;
 }
 
+// gotoRetry retries a navigation that Chromium aborted because a network
+// interface appeared (Docker starts containers during the run, #159).
+// Any other error is thrown at once.
+let networkChangedRetries = 0;
+async function gotoRetry(page, url, opts) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.goto(url, opts);
+    } catch (err) {
+      if (attempt >= 3 || !String(err && err.message).includes("net::ERR_NETWORK_CHANGED")) throw err;
+      networkChangedRetries++;
+      console.log(`gotoRetry: ERR_NETWORK_CHANGED on ${url}, attempt ${attempt}`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
 describe("haetae web e2e", { concurrency: 1 }, () => {
   before(async () => {
     requireEnv();
@@ -297,6 +314,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
 
   after(async () => {
     killAgent();
+    console.log("gotoRetry total retries:", networkChangedRetries);
     try {
       await context?.close();
     } catch {
@@ -329,7 +347,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
     const negPage = await context.newPage();
     try {
       cspViolations.length = 0;
-      await negPage.goto(url);
+      await gotoRetry(negPage, url);
       await eventuallyOk("CSP violations recorded for negative control", 5_000, () => {
         assert.ok(
           cspViolations.length >= 1,
@@ -351,7 +369,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
 
   it("1. setup: redirect, wrong code, create admin, empty hosts", async () => {
     const code = fs.readFileSync(SETUP_CODE_FILE, "utf8").trim();
-    await page.goto(WEB + "/");
+    await gotoRetry(page, WEB + "/");
     await eventuallyOk("redirect to /setup", 15_000, async () => {
       assert.match(page.url(), /\/setup/);
       await page.getByRole("heading", { name: "Set up Haetae" }).waitFor({
@@ -509,7 +527,8 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       const text = await row.innerText();
       assert.match(text, /Online/);
       assert.match(text, /\d+\/\d+/); // running/total
-      assert.match(text, /linux/i);
+      // The OS is the distribution name ("Debian GNU/Linux 13", "Ubuntu 24.04"), not always "Linux".
+      assert.match(text, /linux|ubuntu|debian|alpine|fedora|rocky|alma|red hat|suse|arch/i);
       const href = await row.getByRole("link", { name: "e2e-host", exact: true }).getAttribute("href");
       assert.ok(href && href.startsWith("/hosts/"));
       hostId = href.replace("/hosts/", "");
@@ -537,7 +556,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
   it("5. host overview charts, containers, logs", async () => {
     await ensureAdminSession();
     assert.ok(hostId, "scenario 4 must have set hostId");
-    await page.goto(`${WEB}/hosts/${hostId}`);
+    await gotoRetry(page, `${WEB}/hosts/${hostId}`);
     await eventuallyOk("host page heading", 15_000, async () => {
       await page.getByRole("heading", { name: "e2e-host" }).waitFor({
         state: "visible",
@@ -643,7 +662,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
 
   it("7. settings password, add member, member permissions", async () => {
     await ensureAdminSession(ADMIN_PASSWORD);
-    await page.goto(`${WEB}/settings`);
+    await gotoRetry(page, `${WEB}/settings`);
     await page.getByLabel("Current password").fill("wrong current pass here");
     await page.getByLabel("New password").fill(ADMIN_PASSWORD_NEW);
     await page.getByRole("button", { name: "Update password" }).click();
@@ -673,7 +692,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
     });
     await signIn(ADMIN_EMAIL, ADMIN_PASSWORD_NEW);
 
-    await page.goto(`${WEB}/settings`);
+    await gotoRetry(page, `${WEB}/settings`);
     await page.locator("#new-user-email").fill(MEMBER_EMAIL);
     await page.locator("#new-user-password").fill(MEMBER_PASSWORD);
     await page.locator("#new-user-role").selectOption("member");
@@ -698,7 +717,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
         memberNoise.console.push(text);
       });
       memberPage.on("pageerror", (err) => memberNoise.page.push(String(err)));
-      await memberPage.goto(`${WEB}/login`);
+      await gotoRetry(memberPage, `${WEB}/login`);
       await memberPage.getByLabel("Email").fill(MEMBER_EMAIL);
       await memberPage.getByLabel("Password", { exact: true }).fill(MEMBER_PASSWORD);
       await memberPage.getByRole("button", { name: "Sign in" }).click();
@@ -710,7 +729,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       });
       assert.equal(await memberPage.getByRole("button", { name: "Add host" }).count(), 0);
 
-      await memberPage.goto(`${WEB}/settings`);
+      await gotoRetry(memberPage, `${WEB}/settings`);
       await eventuallyOk("settings without add-user", 10_000, async () => {
         await memberPage.getByRole("heading", { name: "Settings" }).waitFor({
           state: "visible",
@@ -738,7 +757,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
   it("8. security headers, cookie flags, no token in storage", async () => {
     // Password was changed in scenario 7.
     await ensureAdminSession(ADMIN_PASSWORD_NEW);
-    await page.goto(`${WEB}/`);
+    await gotoRetry(page, `${WEB}/`);
     await eventuallyOk("hosts for cookie check", 15_000, async () => {
       await page.getByRole("heading", { name: "Hosts" }).waitFor({
         state: "visible",
@@ -746,7 +765,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       });
     });
 
-    const resp = await page.goto(`${WEB}/`);
+    const resp = await gotoRetry(page, `${WEB}/`);
     assert.ok(resp);
     const csp = resp.headers()["content-security-policy"] || "";
     assert.match(csp, /script-src[^;]*'self'/);
@@ -782,7 +801,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
   it("9. responsive and accessibility smoke", async () => {
     await ensureAdminSession(ADMIN_PASSWORD_NEW);
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.goto(`${WEB}/`);
+    await gotoRetry(page, `${WEB}/`);
     await eventuallyOk("hosts at mobile width", 15_000, async () => {
       await page.getByRole("heading", { name: "Hosts" }).waitFor({
         state: "visible",
@@ -850,7 +869,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
   it("10. screenshots light and dark", async () => {
     fs.mkdirSync(SHOT_DIR, { recursive: true });
     await ensureAdminSession(ADMIN_PASSWORD_NEW);
-    await page.goto(`${WEB}/`);
+    await gotoRetry(page, `${WEB}/`);
     await eventuallyOk("hosts for screenshots", 15_000, async () => {
       await page.getByRole("heading", { name: "Hosts" }).waitFor({
         state: "visible",
@@ -869,7 +888,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       fullPage: true,
     });
 
-    await page.goto(`${WEB}/hosts/${hostId}`);
+    await gotoRetry(page, `${WEB}/hosts/${hostId}`);
     await eventuallyOk("host overview for screenshots", 15_000, async () => {
       await page.getByRole("heading", { name: "e2e-host" }).waitFor({
         state: "visible",
@@ -910,6 +929,16 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
     async function assertDialogFits(label) {
       const dlg = page.getByRole("dialog");
       await dlg.waitFor({ state: "visible", timeout: 5000 });
+      // Steps slide in (translateX); measuring mid-animation reports the whole
+      // form as wider than the dialog.
+      await dlg.evaluate((el) => Promise.allSettled(
+        el
+          .getAnimations({ subtree: true })
+          // An endless animation (a spinner) never finishes.
+          .filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime))
+          .map((a) => a.finished),
+      ),
+    );
       const m = await dlg.evaluate((el) => {
         const body = el.querySelector(".modal-body");
         const r = el.getBoundingClientRect();
@@ -987,7 +1016,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       const tag = `${vp.width}x${vp.height}`;
 
       // Add host: step 1, step 2 (long command + waiting state), duplicate-name error.
-      await page.goto(`${WEB}/`);
+      await gotoRetry(page, `${WEB}/`);
       await page.getByRole("heading", { name: "Hosts", level: 1 }).waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Add host" }).click();
       await assertDialogFits(`add host step 1 (${tag})`);
@@ -1008,31 +1037,31 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       await closeDialog();
 
       // Remove host.
-      await page.goto(`${WEB}/hosts/${hostId}`);
+      await gotoRetry(page, `${WEB}/hosts/${hostId}`);
       await page.getByRole("heading", { name: "e2e-host", level: 1 }).waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Remove host" }).click();
       await assertDialogFits(`remove host (${tag})`);
       await closeDialog();
 
       // Deploy tab: the project form is an inline panel, never a dialog.
-      await page.goto(`${WEB}/hosts/${hostId}?tab=deploy`);
+      await gotoRetry(page, `${WEB}/hosts/${hostId}?tab=deploy`);
       await page.getByRole("button", { name: "New project" }).click();
       await page.getByRole("heading", { name: "New project" }).waitFor({ state: "visible" });
       assert.equal(await page.getByRole("dialog").count(), 0, "new project must not be a dialog");
 
       // Project page: edit is inline, remove is a dialog.
-      await page.goto(`${WEB}/projects/${projectId}`);
+      await gotoRetry(page, `${WEB}/projects/${projectId}`);
       await page.getByRole("heading", { name: "dialog-check", level: 1 }).waitFor({ state: "visible" });
       await page.getByRole("button", { name: "Edit" }).click();
       await page.getByRole("heading", { name: "Edit project" }).waitFor({ state: "visible" });
       assert.equal(await page.getByRole("dialog").count(), 0, "edit project must not be a dialog");
-      await page.goto(`${WEB}/projects/${projectId}`);
+      await gotoRetry(page, `${WEB}/projects/${projectId}`);
       await page.getByRole("button", { name: "Remove", exact: true }).click();
       await assertDialogFits(`remove project (${tag})`);
       await closeDialog();
 
       // Popovers stay inside the viewport and close on Esc.
-      await page.goto(`${WEB}/hosts/${hostId}?tab=logs`);
+      await gotoRetry(page, `${WEB}/hosts/${hostId}?tab=logs`);
       const tip = page.locator(".tab-intro .infotip-btn").first();
       await tip.click();
       const pop = page.locator(".infotip-pop");
