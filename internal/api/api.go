@@ -117,7 +117,11 @@ type API struct {
 	loginByAddr    *auth.Limiter // address only
 	loginByEmail   *auth.Limiter // email only: many addresses cannot add up to unlimited guesses
 
-	linkConfirm *auth.Limiter // failed email link confirmations per user
+	linkConfirm  *auth.Limiter // failed email link confirmations per user
+	bearerByAddr *auth.Limiter // failed API token attempts per address
+
+	tokenTouchMu sync.Mutex
+	tokenTouched map[uuid.UUID]time.Time // token id -> last last_used_at write
 
 	opTestMu   sync.Mutex
 	opTestLast map[uuid.UUID]time.Time // org -> last connection test
@@ -143,12 +147,18 @@ func New(cfg Config) *API {
 		loginByAddr:    auth.NewLimiter(40, 15*time.Minute),
 		loginByEmail:   auth.NewLimiter(30, 15*time.Minute),
 		linkConfirm:    auth.NewLimiter(5, store.LinkCodeTTL),
+		bearerByAddr:   auth.NewLimiter(40, 15*time.Minute),
+		tokenTouched:   make(map[uuid.UUID]time.Time),
 	}
 }
 
-// Principal is the signed-in user of a request.
+// Principal is who a request acts as: a signed-in user (cookie session) or
+// the creator of an API token. For a token, TokenID and Scope are set and
+// Role is the creator's current role (ADR 0004: a scope never exceeds it).
 type Principal struct {
 	SessionID uuid.UUID
+	TokenID   uuid.UUID // uuid.Nil for a cookie session
+	Scope     string    // the token's scope; "" for a cookie session
 	UserID    uuid.UUID
 	OrgID     uuid.UUID
 	Email     string
@@ -239,41 +249,256 @@ func (a *API) base(next http.Handler) http.Handler {
 	})
 }
 
-// authenticate requires a live session and puts the Principal in the context.
+// authenticate puts the Principal of the request in the context. A request
+// with an Authorization header is judged by that header alone (a bad bearer
+// token is a 401 even when a valid session cookie is also sent). Otherwise the
+// session cookie decides. The web app never sends a bearer header: it keeps
+// using the HttpOnly cookie. Then writeAllowed decides whether the principal
+// may make this request; it is the only check of that.
 func (a *API) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil || c.Value == "" || len(c.Value) > 128 {
-			writeError(w, http.StatusUnauthorized, "not signed in")
+		var p Principal
+		var ok bool
+		if len(r.Header.Values("Authorization")) > 0 {
+			p, ok = a.bearerPrincipal(w, r)
+		} else {
+			p, ok = a.sessionPrincipal(w, r)
+		}
+		if !ok {
 			return
 		}
-		hash := auth.HashToken(c.Value)
-		now := a.now()
-		s, err := a.st.SessionByTokenHash(r.Context(), hash, now)
-		if err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				a.log.Error("load session", "err", err)
-				writeError(w, http.StatusServiceUnavailable, "try again")
-				return
-			}
-			a.clearCookie(w)
-			writeError(w, http.StatusUnauthorized, "not signed in")
+		if !writeAllowed(p, r.Method, r.Pattern) {
+			writeError(w, http.StatusForbidden, "not allowed for this role or token scope")
 			return
 		}
-		if now.Sub(s.LastSeenAt) > touchEvery {
-			exp := minTime(s.CreatedAt.Add(sessionMax), now.Add(sessionIdle))
-			if err := a.st.TouchSession(r.Context(), s.ID, now, exp); err != nil {
-				a.log.Warn("touch session", "err", err)
-			} else {
-				// Move the browser's cookie along with the server-side expiry,
-				// or an active user would be signed out when the first cookie
-				// lapses.
-				a.setCookie(w, c.Value, exp)
-			}
-		}
-		p := Principal{SessionID: s.ID, UserID: s.UserID, OrgID: s.OrgID, Email: s.Email, Role: s.Role, tokenHash: hash}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	})
+}
+
+// sessionPrincipal reads the browser session cookie. It writes the error
+// response and returns false when there is no live session.
+func (a *API) sessionPrincipal(w http.ResponseWriter, r *http.Request) (Principal, bool) {
+	c, err := r.Cookie(cookieName)
+	if err != nil || c.Value == "" || len(c.Value) > 128 {
+		writeError(w, http.StatusUnauthorized, "not signed in")
+		return Principal{}, false
+	}
+	hash := auth.HashToken(c.Value)
+	now := a.now()
+	s, err := a.st.SessionByTokenHash(r.Context(), hash, now)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			a.log.Error("load session", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+			return Principal{}, false
+		}
+		a.clearCookie(w)
+		writeError(w, http.StatusUnauthorized, "not signed in")
+		return Principal{}, false
+	}
+	if now.Sub(s.LastSeenAt) > touchEvery {
+		exp := minTime(s.CreatedAt.Add(sessionMax), now.Add(sessionIdle))
+		if err := a.st.TouchSession(r.Context(), s.ID, now, exp); err != nil {
+			a.log.Warn("touch session", "err", err)
+		} else {
+			// Move the browser's cookie along with the server-side expiry,
+			// or an active user would be signed out when the first cookie
+			// lapses.
+			a.setCookie(w, c.Value, exp)
+		}
+	}
+	return Principal{SessionID: s.ID, UserID: s.UserID, OrgID: s.OrgID, Email: s.Email, Role: s.Role, tokenHash: hash}, true
+}
+
+// bearerPrincipal reads an `Authorization: Bearer hae_...` header. Every
+// failure is the same 401, whatever the cause, and counts against the
+// client address; the organisation comes only from the token's row. The
+// X-Haetae-Request and JSON rules of base still apply to bearer requests:
+// they cost a client one header and keep one code path.
+func (a *API) bearerPrincipal(w http.ResponseWriter, r *http.Request) (Principal, bool) {
+	addr := a.clientAddr(r)
+	if ok, retry := a.bearerByAddr.Allowed(addr); !ok {
+		tooManyAttempts(w, retry)
+		return Principal{}, false
+	}
+	value := r.Header.Get("Authorization")
+	tok, found := strings.CutPrefix(value, "Bearer ")
+	if !found || len(r.Header.Values("Authorization")) != 1 || len(value) > 128 ||
+		!strings.HasPrefix(tok, store.APITokenPrefix) {
+		a.bearerFailed(w, addr)
+		return Principal{}, false
+	}
+	now := a.now()
+	hash := auth.HashToken(tok)
+	tp, err := a.st.APITokenByHash(r.Context(), hash, now)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			// A store failure is not the client's fault: the client gets 503. It
+			// still counts against the address, so a flood cannot hide behind a
+			// database that is down.
+			a.bearerByAddr.Fail(addr)
+			a.log.Error("load api token", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+			return Principal{}, false
+		}
+		a.bearerFailed(w, addr)
+		return Principal{}, false
+	}
+	a.touchToken(r.Context(), tp.OrgID, tp.TokenID, now)
+	return Principal{
+		TokenID: tp.TokenID, Scope: tp.Scope, UserID: tp.UserID, OrgID: tp.OrgID,
+		Email: tp.Email, Role: tp.Role, tokenHash: hash,
+	}, true
+}
+
+// recheckToken re-reads the token of a token principal immediately before a
+// handler sends a command (ADR 0004), so a creator disabled or demoted, or a
+// token revoked, after authenticate does not get the command out. It is a
+// no-op for a cookie session and reads through the query authenticate uses.
+func (a *API) recheckToken(ctx context.Context, p Principal) error {
+	if p.TokenID == uuid.Nil {
+		return nil
+	}
+	tp, err := a.st.APITokenByHash(ctx, p.tokenHash, a.now())
+	if err != nil {
+		return err
+	}
+	if tp.TokenID != p.TokenID {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (a *API) bearerFailed(w http.ResponseWriter, addr string) {
+	a.bearerByAddr.Fail(addr)
+	writeError(w, http.StatusUnauthorized, "invalid API token")
+}
+
+// touchToken records a token's use at most once a minute, like sessions. The
+// time is remembered only after the write succeeded; a failed write forgets
+// the entry so the next request tries again. Entries older than touchEvery
+// are dropped whenever a touch happens, so the map holds recent tokens only.
+func (a *API) touchToken(ctx context.Context, orgID, id uuid.UUID, now time.Time) {
+	a.tokenTouchMu.Lock()
+	last, seen := a.tokenTouched[id]
+	due := !seen || now.Sub(last) > touchEvery
+	a.tokenTouchMu.Unlock()
+	if !due {
+		return
+	}
+	err := a.st.TouchAPIToken(ctx, orgID, id, now)
+
+	a.tokenTouchMu.Lock()
+	defer a.tokenTouchMu.Unlock()
+	for k, t := range a.tokenTouched {
+		if now.Sub(t) > touchEvery {
+			delete(a.tokenTouched, k)
+		}
+	}
+	if err != nil {
+		delete(a.tokenTouched, id)
+		a.log.Warn("touch api token", "err", err)
+		return
+	}
+	a.tokenTouched[id] = now
+}
+
+// writeClass says who may call a non-GET route. Every non-GET route pattern
+// is in exactly one class (ADR 0004); writeClasses is the only table and
+// writeAllowed has no default.
+type writeClass int
+
+const (
+	// classSessionOnly: a cookie session of any role. No token, whatever its scope.
+	classSessionOnly writeClass = iota + 1
+	// classSessionAdmin: a cookie session with role admin. No token, whatever its scope.
+	classSessionAdmin
+	// classViewerOK: any cookie role (a viewer may do it); a token needs scope admin.
+	classViewerOK
+	// classRestart: an administrator session, or a token with scope restart or admin.
+	classRestart
+	// classUpdate: an administrator session, or a token with scope update or admin.
+	classUpdate
+	// classAdmin: an administrator session, or a token with scope admin.
+	classAdmin
+	// classMember: an administrator or member session (not a viewer), or a token with scope admin.
+	classMember
+)
+
+// writeClasses maps every non-GET route pattern to its class. A route that
+// is not here is refused. Logout and password are session-only: they are
+// allowed to every cookie role, so they need no viewer entry. The public
+// routes (setup, login) do not pass through authenticate; they are listed
+// as member only so that every pattern has a class.
+var writeClasses = map[string]writeClass{
+	"POST /api/setup":                            classMember,
+	"POST /api/login":                            classMember,
+	"POST /api/logout":                           classSessionOnly,
+	"POST /api/password":                         classSessionOnly,
+	"POST /api/tokens":                           classSessionAdmin, // administrator session only (I-03)
+	"DELETE /api/tokens/{id}":                    classSessionAdmin, // administrator session only (I-03)
+	"POST /api/users":                            classAdmin,
+	"PUT /api/settings/alerts":                   classAdmin,
+	"POST /api/mutes":                            classAdmin,
+	"DELETE /api/mutes/{id}":                     classAdmin,
+	"POST /api/chat/messages":                    classMember,
+	"POST /api/chat/actions":                     classAdmin,
+	"DELETE /api/chat/accounts/{id}":             classViewerOK,
+	"POST /api/chat/link":                        classMember,
+	"POST /api/chat/link/confirm":                classMember,
+	"DELETE /api/hosts/{id}":                     classAdmin,
+	"POST /api/hosts/enrollment":                 classAdmin,
+	"POST /api/hosts/{id}/logs/summary":          classMember,
+	"POST /api/security/digest":                  classMember,
+	"PUT /api/settings/operator":                 classAdmin,
+	"POST /api/settings/operator/test":           classAdmin,
+	"POST /api/hosts/{id}/projects":              classAdmin,
+	"PATCH /api/projects/{pid}":                  classAdmin,
+	"DELETE /api/projects/{pid}":                 classAdmin,
+	"POST /api/projects/{pid}/deploy":            classAdmin,
+	"POST /api/deploys/{did}/rollback":           classAdmin,
+	"POST /api/vuln-exceptions":                  classAdmin,
+	"DELETE /api/vuln-exceptions/{id}":           classAdmin,
+	"POST /api/hosts/{id}/containers/{cid}/scan": classAdmin,
+	"PUT /api/settings/updates":                  classAdmin,
+}
+
+// writeAllowed reports whether a principal may make a request with this
+// method and route pattern. It is the only place that decides it. Reads
+// (GET, HEAD) are allowed to every principal that got past authenticate; a
+// pattern not in writeClasses is refused.
+func writeAllowed(p Principal, method, pattern string) bool {
+	if method == http.MethodGet || method == http.MethodHead {
+		return true
+	}
+	class, ok := writeClasses[pattern]
+	if !ok {
+		return false
+	}
+	if p.TokenID == uuid.Nil {
+		// Cookie session: an allowlist of roles per class.
+		switch class {
+		case classSessionOnly, classViewerOK:
+			return p.Role == "admin" || p.Role == "member" || p.Role == "viewer"
+		case classSessionAdmin:
+			return p.Role == "admin"
+		case classMember:
+			return p.Role == "admin" || p.Role == "member"
+		default:
+			return p.Role == "admin"
+		}
+	}
+	// API token: its scope; the creator's admin role is checked by the store.
+	switch class {
+	case classSessionOnly, classSessionAdmin:
+		return false
+	case classRestart:
+		return p.Scope == "restart" || p.Scope == "admin"
+	case classUpdate:
+		return p.Scope == "update" || p.Scope == "admin"
+	default:
+		return p.Scope == "admin"
+	}
 }
 
 func (a *API) requireAdmin(next http.Handler) http.Handler {

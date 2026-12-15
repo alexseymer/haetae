@@ -160,3 +160,12 @@ func (e *env) addHost(orgID uuid.UUID, name string) store.Host {
 	}
 	return h
 }
+
+// tokenClient sends requests with `Authorization: Bearer <token>` and no
+// cookie. Requests still carry the X-Haetae-Request header like the web app's.
+func (e *env) tokenClient(token string) *client {
+	return &client{e: e, hc: &http.Client{
+		Transport:     bearerTransportFor(http.DefaultTransport, "Bearer "+token),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}

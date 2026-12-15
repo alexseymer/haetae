@@ -12,6 +12,15 @@ import (
 	"github.com/alexseymer/haetae/internal/store"
 )
 
+// auditTrigger is the trigger an action is recorded with: api for a request
+// made with an API token, ui for a browser session (ADR 0004).
+func auditTrigger(p Principal) string {
+	if p.TokenID != uuid.Nil {
+		return audit.TriggerAPI
+	}
+	return audit.TriggerUI
+}
+
 // recordAudit is fail-open for API actions that already succeeded.
 func (a *API) recordAudit(ctx context.Context, st audit.Inserter, e audit.Entry) {
 	if err := audit.Record(ctx, st, e); err != nil {

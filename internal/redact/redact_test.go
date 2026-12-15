@@ -246,6 +246,19 @@ func TestRedactTable(t *testing.T) {
 			},
 		},
 		{
+			rule: "api-token",
+			pos: []string{
+				"token hae_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AB",
+				"key hae_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123 in a log line",
+				"tok=hae_" + "abcdefghijklmnopqrst",
+			},
+			neg: []string{
+				"hae_short",
+				"the hae_ prefix alone",
+				"haehae_x",
+			},
+		},
+		{
 			rule: "credit-card",
 			pos: []string{
 				"card 4111111111111111",

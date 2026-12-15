@@ -26,6 +26,7 @@ func defaultRules() []rule {
 		reRule("google-api-key", KindSecret, `AIza[0-9A-Za-z_\-]{35}`),
 		reRule("jwt", KindSecret, `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
 		reRule("bearer-token", KindSecret, `(?i)Bearer\s+[A-Za-z0-9\-._~+/]{16,}=*`),
+		reRule("api-token", KindSecret, `hae_[A-Za-z0-9_-]{20,}`),
 		reRule("basic-auth-header", KindSecret, `(?i)Authorization:\s*Basic\s+[A-Za-z0-9+/=]+`),
 		urlCredentialsRule(),
 		genericSecretRule(),

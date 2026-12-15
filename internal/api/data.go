@@ -320,7 +320,7 @@ func (a *API) handleEnrollment(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionEnrollmentToken,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionEnrollmentToken,
 		Target: in.Name, Result: "ok",
 		Detail: map[string]any{"expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339)},
 	})
@@ -359,7 +359,7 @@ func (a *API) handleRemoveHost(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), a.st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionHostRevoke,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionHostRevoke,
 		Target: h.Name, Result: "ok",
 		Detail: map[string]any{"host_id": h.ID.String(), "disconnected": disconnected},
 	})

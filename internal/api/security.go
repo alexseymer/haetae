@@ -310,6 +310,11 @@ func (a *API) handleForceScan(w http.ResponseWriter, r *http.Request) {
 	}
 	sendCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	if err := a.recheckToken(sendCtx, p); err != nil {
+		a.clearScan(key)
+		writeError(w, http.StatusUnauthorized, "invalid API token")
+		return
+	}
 	res, err := sender.Send(sendCtx, hostID, cmd)
 	if err != nil {
 		a.clearScan(key)
@@ -433,7 +438,7 @@ func (a *API) handlePutUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		actor := p.UserID
 		a.recordAudit(r.Context(), st, audit.Entry{
 			OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-			Trigger: audit.TriggerUI, ActionKind: audit.ActionSettingChange,
+			Trigger: auditTrigger(p), ActionKind: audit.ActionSettingChange,
 			Target: "update_settings", Result: "ok",
 			Detail: map[string]any{"auto_pull": in.AutoPull, "prev_auto_pull": prev},
 		})

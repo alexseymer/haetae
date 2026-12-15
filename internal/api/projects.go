@@ -89,7 +89,7 @@ func (a *API) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionProjectCreate,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionProjectCreate,
 		Target: proj.Name, Result: "ok",
 		Detail: map[string]any{"project_id": proj.ID.String(), "host_id": hostID.String()},
 	})
@@ -326,7 +326,7 @@ func (a *API) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	actor := p.UserID
 	a.recordAudit(r.Context(), st, audit.Entry{
 		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: audit.TriggerUI, ActionKind: audit.ActionProjectDelete,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionProjectDelete,
 		Target: proj.Name, Result: "ok",
 		Detail: map[string]any{"project_id": proj.ID.String(), "host_id": proj.HostID.String()},
 	})
@@ -364,8 +364,12 @@ func (a *API) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	startedBy := p.UserID
+	if err := a.recheckToken(r.Context(), p); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid API token")
+		return
+	}
 	d, err := a.cfg.Deploys.Start(r.Context(), p.OrgID, proj.HostID, proj, store.TriggerManual, &startedBy, deploys.StartOpts{
-		AuditTrigger: "ui",
+		AuditTrigger: auditTrigger(p),
 	})
 	if errors.Is(err, deploys.ErrBusy) {
 		writeError(w, http.StatusConflict, "a deploy is already running for this project")
@@ -510,8 +514,12 @@ func (a *API) handleRollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	startedBy := p.UserID
+	if err := a.recheckToken(r.Context(), p); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid API token")
+		return
+	}
 	nd, err := a.cfg.Deploys.Rollback(r.Context(), p.OrgID, proj.HostID, proj, did, &startedBy, deploys.StartOpts{
-		AuditTrigger: "ui",
+		AuditTrigger: auditTrigger(p),
 	})
 	switch {
 	case errors.Is(err, deploys.ErrBusy):

@@ -168,7 +168,8 @@ func (s *Store) ListUsers(ctx context.Context, orgID uuid.UUID) ([]User, error) 
 // ChangePassword replaces a user's password hash and ends all the user's other
 // sessions in one transaction, so a password change cannot succeed while old
 // sessions stay alive. keep is the token hash of the session making the
-// change. Server role only; the caller has checked who is asking.
+// change; an empty keep ends every session of the user. Server role only; the
+// caller has checked who is asking.
 func (s *Store) ChangePassword(ctx context.Context, orgID, userID uuid.UUID, passwordHash string, keep []byte) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -182,7 +183,12 @@ func (s *Store) ChangePassword(ctx context.Context, orgID, userID uuid.UUID, pas
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("store: ChangePassword: %w", ErrNotFound)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, keep); err != nil {
+	// An empty keep ends every session of the user. Without this, token_hash <> NULL
+	// is never true and no session would end.
+	if len(keep) == 0 {
+		keep = nil
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR token_hash <> $2)`, userID, keep); err != nil {
 		return fmt.Errorf("store: ChangePassword: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
