@@ -177,6 +177,23 @@ func (s *Service) IncidentChanged(ctx context.Context, orgID uuid.UUID, inc stor
 		if name == store.ChannelWeb {
 			continue
 		}
+		if oc, ok := s.channels[name].(OrgChannel); ok && oc.OrgLevel() {
+			// An organisation-level destination (webhook, ntfy): one message
+			// without an account, and never with approval actions.
+			msg := store.ChatMessage{
+				OrgID:      orgID,
+				Channel:    name,
+				Direction:  "out",
+				Kind:       store.KindIncident,
+				Body:       renderIncidentBody(name, inc, alerts),
+				Evidence:   evidence,
+				IncidentID: &incID,
+			}
+			if _, err := s.st.EnqueueChatMessage(ctx, msg); err != nil {
+				return err
+			}
+			continue
+		}
 		accounts, err := s.st.ListVerifiedAccounts(ctx, orgID, name)
 		if err != nil {
 			return err
@@ -304,8 +321,23 @@ func (s *Service) EnqueueMessage(ctx context.Context, orgID uuid.UUID, m store.C
 		if _, err := s.st.EnqueueChatMessage(ctx, m); err != nil {
 			return err
 		}
-		for name := range s.channels {
+		for name, ch := range s.channels {
 			if name == store.ChannelWeb {
+				continue
+			}
+			if oc, ok := ch.(OrgChannel); ok && oc.OrgLevel() {
+				// One account-less row for the organisation. Actions stay nil:
+				// a signed approval button must never reach a webhook or ntfy.
+				cp := m
+				cp.ID = uuid.Nil
+				cp.Channel = name
+				cp.AccountID = nil
+				cp.Actions = nil
+				cp.Body = EscapeBody(name, stripControls(m.Body))
+				cp.IdempotencyKey = fanoutIdempotencyKey(baseKey, name, nil)
+				if _, err := s.st.EnqueueChatMessage(ctx, cp); err != nil {
+					return err
+				}
 				continue
 			}
 			accounts, err := s.st.ListVerifiedAccounts(ctx, orgID, name)

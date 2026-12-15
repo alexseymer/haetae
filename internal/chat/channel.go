@@ -16,6 +16,14 @@ type Channel interface {
 	Run(ctx context.Context) error
 }
 
+// OrgChannel is implemented by organisation-level destinations (the webhook
+// and ntfy): they have no linked account. EnqueueMessage writes one account-less
+// message per organisation for them, never with Actions, because their payload
+// cannot carry signed action buttons.
+type OrgChannel interface {
+	OrgLevel() bool
+}
+
 // ActionHandler processes button/keyword actions and /link commands from channels.
 type ActionHandler interface {
 	HandleLink(ctx context.Context, channel, externalID, code string) (reply string, err error)
