@@ -1,0 +1,145 @@
+package imagecheck
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/alexseymer/haetae/internal/agent/dockerapi"
+)
+
+// fakeRegistry serves h over plain HTTP on loopback (no token realm) and counts
+// every request. The returned ref is a container image on that server.
+func fakeRegistry(t *testing.T, h http.HandlerFunc) (chk *Checker, ref string, requests *atomic.Int32) {
+	t.Helper()
+	requests = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		h(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	chk = &Checker{
+		Registry: &RegistryClient{HTTP: srv.Client(), Timeout: 2 * time.Second},
+		Log:      slog.Default(),
+	}
+	return chk, host + "/library/hello:latest", requests
+}
+
+func containers(ref string, n int) []dockerapi.ContainerSummary {
+	list := make([]dockerapi.ContainerSummary, 0, n)
+	for i := 0; i < n; i++ {
+		list = append(list, dockerapi.ContainerSummary{ID: fmt.Sprintf("c%03d", i), Image: ref})
+	}
+	return list
+}
+
+func TestCandidateUnchangedDigestIsOK(t *testing.T) {
+	manifest := []byte(`{"schemaVersion":2,"layers":[]}`)
+	digest := "sha256:" + sha256hex(manifest)
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+		w.Header().Set("Docker-Content-Digest", digest)
+		_, _ = w.Write(manifest)
+	})
+	got := chk.round(context.Background(), containers(ref, 1))
+	if len(got) != 1 || got[0].Status != "ok" || got[0].CandidateDigest != digest || got[0].Error != "" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCandidateTagGone(t *testing.T) {
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	got := chk.round(context.Background(), containers(ref, 1))
+	if len(got) != 1 || got[0].Status != "tag_gone" || got[0].CandidateDigest != "" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCandidateUnauthorizedIsNotOK(t *testing.T) {
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	got := chk.round(context.Background(), containers(ref, 1))
+	if len(got) != 1 || got[0].Status != "unknown" || !strings.Contains(got[0].Error, "credentials") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCandidateRateLimitStopsRound(t *testing.T) {
+	chk, ref, requests := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	got := chk.round(context.Background(), containers(ref, 3))
+	if len(got) != 3 {
+		t.Fatalf("got %d candidates", len(got))
+	}
+	for _, c := range got {
+		if c.Status != "unknown" || c.Error != "registry rate limit" {
+			t.Fatalf("got %+v", c)
+		}
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("registry saw %d requests, want 1", n)
+	}
+}
+
+func TestCandidateTimeoutIsUnknown(t *testing.T) {
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	})
+	chk.Registry.Timeout = 50 * time.Millisecond
+	got := chk.round(context.Background(), containers(ref, 1))
+	if len(got) != 1 || got[0].Status != "unknown" || !strings.HasPrefix(got[0].Error, "registry unreachable") {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestImageCheckOptOutMakesNoRequest(t *testing.T) {
+	chk, _, requests := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	chk.Disabled = true
+	chk.Run(context.Background())
+	chk.Check(context.Background())
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("registry saw %d requests with the opt-out, want 0", n)
+	}
+}
+
+func TestImageCheckOptOutReadFromEnvironment(t *testing.T) {
+	t.Setenv(envImageCheck, "off")
+	if !New(nil, nil, nil).Disabled {
+		t.Fatal("HAETAE_AGENT_IMAGECHECK=off did not disable the check")
+	}
+	t.Setenv(envImageCheck, "")
+	if New(nil, nil, nil).Disabled {
+		t.Fatal("an unset opt-out must leave the check on")
+	}
+}
+
+func TestCandidateLookupCapPerRound(t *testing.T) {
+	manifest := []byte(`{"schemaVersion":2,"layers":[]}`)
+	digest := "sha256:" + sha256hex(manifest)
+	chk, ref, requests := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Docker-Content-Digest", digest)
+		_, _ = w.Write(manifest)
+	})
+	got := chk.round(context.Background(), containers(ref, maxLookupsPerRound+1))
+	if n := requests.Load(); n != maxLookupsPerRound {
+		t.Fatalf("registry saw %d requests, want %d", n, maxLookupsPerRound)
+	}
+	last := got[len(got)-1]
+	if last.Status != "unknown" || last.Error != "daily lookup limit reached" {
+		t.Fatalf("last candidate %+v", last)
+	}
+}
