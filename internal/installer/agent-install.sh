@@ -614,6 +614,7 @@ restore_pre_legacy() {
 		echo "haetae-agent install: WARNING: failed to copy $PRE_LEGACY_BAK back onto haetae-agent.service" >&2
 		return 1
 	fi
+	rm -f "$PRE_LEGACY_BAK"
 	systemctl daemon-reload || true
 	systemctl enable haetae-agent || true
 	LEGACY_RESTORE_STATE="restored previous proxy-based haetae-agent.service"
