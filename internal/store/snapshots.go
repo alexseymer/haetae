@@ -14,6 +14,37 @@ import (
 	"github.com/alexseymer/haetae/internal/changes"
 )
 
+// HostRef names one active Host and its organisation.
+type HostRef struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// ListAllHosts returns every active (not revoked) Host of every organisation,
+// for background loops. Owner pool only.
+func (s *Store) ListAllHosts(ctx context.Context) ([]HostRef, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT org_id, id FROM hosts
+		WHERE revoked_at IS NULL
+		ORDER BY org_id, name, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListAllHosts: %w", err)
+	}
+	defer rows.Close()
+	var out []HostRef
+	for rows.Next() {
+		var h HostRef
+		if err := rows.Scan(&h.OrgID, &h.ID); err != nil {
+			return nil, fmt.Errorf("store: ListAllHosts: %w", err)
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: ListAllHosts: %w", err)
+	}
+	return out, nil
+}
+
 // BuildHostSnapshot reads a Host's current state from the server's own tables
 // and returns it as a change-report snapshot. Removed containers are left out.
 func (s *Store) BuildHostSnapshot(ctx context.Context, orgID, hostID uuid.UUID, now time.Time) (changes.Snapshot, error) {
