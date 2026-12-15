@@ -61,7 +61,14 @@ func seedTwoOrgs(t *testing.T) twoOrgs {
 		if err := s.InsertLogEvents(ctx, org.ID, h.ID, []store.LogEvent{ev(name+"-t", store.LevelError, 1, now)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateUser(ctx, org.ID, name+"@example.com", "a-long-enough-password", "admin"); err != nil {
+		u, err := s.CreateUser(ctx, org.ID, name+"@example.com", "a-long-enough-password", "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ForOrg(org.ID).CreateVulnException(ctx, store.VulnException{
+			OrgID: org.ID, VulnID: "CVE-2026-RLS", Reason: "seeded for isolation", CreatedBy: u.ID,
+			ExpiresAt: now.Add(time.Hour),
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return org, h
@@ -203,6 +210,8 @@ var tenantTables = []string{
 	"audit_log",
 	// Change report snapshots (0019).
 	"host_snapshots",
+	// Accepted risks (0022).
+	"vuln_exceptions",
 }
 
 // A query with no WHERE clause at all, run as the scoped role, returns only
