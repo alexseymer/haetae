@@ -698,7 +698,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
     await page.locator("#new-user-role").selectOption("member");
     await page.getByRole("button", { name: "Add user" }).click();
     await eventuallyOk("member listed", 15_000, async () => {
-      await page.getByText(MEMBER_EMAIL).waitFor({ state: "visible", timeout: 2000 });
+      await page.getByText(MEMBER_EMAIL, { exact: true }).waitFor({ state: "visible", timeout: 2000 });
     });
 
     const memberCtx = await browser.newContext({
