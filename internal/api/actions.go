@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -88,37 +89,48 @@ func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 		ApprovedAt:  &askedAt,
 	}
 
-	a.restartMu.Lock()
-	n, err := st.CountRecentRestarts(r.Context(), p.OrgID, ct.ContainerID, a.now().Add(-operator.RestartWindow))
-	if err != nil {
-		a.restartMu.Unlock()
+	stored, allowed, err := st.InsertRestartActionWithinLimit(r.Context(), p.OrgID, row, operator.RestartWindow, operator.MaxRestartsPerHour)
+	if errors.Is(err, store.ErrRestartCount) {
 		a.log.Error("restart count", "err", err)
 		a.auditRestart(r.Context(), st, p, host, ct, "failed: restart limit could not be checked", uuid.Nil)
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
-	if n >= operator.MaxRestartsPerHour {
-		a.restartMu.Unlock()
-		a.auditRestart(r.Context(), st, p, host, ct, "refused: restart limit reached", uuid.Nil)
-		writeError(w, http.StatusTooManyRequests, "restart limit reached")
-		return
-	}
-	stored, err := st.InsertAction(r.Context(), row)
-	a.restartMu.Unlock()
 	if err != nil {
 		a.log.Error("record restart", "err", err)
 		a.auditRestart(r.Context(), st, p, host, ct, "failed: could not record the action", uuid.Nil)
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	if !allowed {
+		a.auditRestart(r.Context(), st, p, host, ct, "refused: restart limit reached", uuid.Nil)
+		writeError(w, http.StatusTooManyRequests, "restart limit reached")
+		return
+	}
 
 	sendCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	// Re-read the token immediately before the command leaves (ADR 0004).
-	if err := a.recheckToken(sendCtx, p); err != nil {
-		a.finishRestart(sendCtx, st, p.OrgID, stored.ID, store.ActionRefused, "invalid API token")
-		a.auditRestart(r.Context(), st, p, host, ct, "refused: invalid API token", stored.ID)
-		writeError(w, http.StatusUnauthorized, "invalid API token")
+	// Re-read the credential immediately before the command leaves (ADR 0004).
+	recheck := a.recheckToken
+	if a.restartRecheck != nil {
+		recheck = a.restartRecheck
+	}
+	if err := recheck(sendCtx, p); err != nil {
+		switch {
+		case errors.Is(err, errSessionNoLongerValid):
+			a.finishRestart(sendCtx, st, p.OrgID, stored.ID, store.ActionRefused, "session no longer valid")
+			a.auditRestart(r.Context(), st, p, host, ct, "refused: session no longer valid", stored.ID)
+			writeError(w, http.StatusUnauthorized, "session no longer valid")
+		case errors.Is(err, store.ErrNotFound):
+			a.finishRestart(sendCtx, st, p.OrgID, stored.ID, store.ActionRefused, "invalid API token")
+			a.auditRestart(r.Context(), st, p, host, ct, "refused: invalid API token", stored.ID)
+			writeError(w, http.StatusUnauthorized, "invalid API token")
+		default:
+			a.log.Error("recheck restart credential", "err", err)
+			a.finishRestart(sendCtx, st, p.OrgID, stored.ID, store.ActionFailed, "creator could not be rechecked")
+			a.auditRestart(r.Context(), st, p, host, ct, "failed: creator could not be rechecked", stored.ID)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+		}
 		return
 	}
 	res, err := sender.Send(sendCtx, host.ID, &agentv1.Command{
@@ -146,10 +158,7 @@ func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 		auditResult = "failed: no result from the host"
 		status, clientMsg = http.StatusServiceUnavailable, "try again"
 	case res.GetError() != "":
-		msg := res.GetError()
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
+		msg := truncateBytes(res.GetError(), 300)
 		outcome, detail = store.ActionFailed, msg
 		auditResult = "failed: " + msg
 		status, clientMsg = http.StatusConflict, msg
@@ -208,4 +217,16 @@ func (a *API) auditRestart(ctx context.Context, st *store.Store, p Principal, ho
 		Result:     result,
 		Detail:     detail,
 	})
+}
+
+// truncateBytes cuts s to at most n bytes on a rune boundary.
+func truncateBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return strings.ToValidUTF8(s, "")
 }

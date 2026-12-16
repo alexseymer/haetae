@@ -5,10 +5,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -79,6 +81,10 @@ func newRestartFixture(t *testing.T, connected bool) *restartFixture {
 		{ContainerID: "busy", Name: "busy", State: "running", Health: "healthy"},
 		{ContainerID: "quiet", Name: "quiet", State: "running", Health: "healthy"},
 		{ContainerID: "idle", Name: "idle", State: "running", Health: "healthy"},
+		{ContainerID: "gate", Name: "gate", State: "running", Health: "healthy"},
+		{ContainerID: "demote", Name: "demote", State: "running", Health: "healthy"},
+		{ContainerID: "storeerr", Name: "storeerr", State: "running", Health: "healthy"},
+		{ContainerID: "edge", Name: "edge", State: "running", Health: "healthy"},
 	}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -399,6 +405,122 @@ func TestRestartEndpoint(t *testing.T) {
 		}
 		if aud[0].Trigger != audit.TriggerUI || !strings.Contains(aud[0].Result, "restart limit reached") {
 			t.Fatalf("audit %+v", aud[0])
+		}
+	})
+
+	t.Run("token creator disabled before send", func(t *testing.T) {
+		f.snd.connected = true
+		before := len(f.snd.cmds)
+		f.e.api.restartRecheck = func(ctx context.Context, p Principal) error {
+			if _, err := f.e.st.Pool().Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, f.user.ID); err != nil {
+				return err
+			}
+			return f.e.api.recheckToken(ctx, p)
+		}
+		t.Cleanup(func() {
+			f.e.api.restartRecheck = nil
+			if _, err := f.e.st.Pool().Exec(context.Background(), `UPDATE users SET disabled_at = NULL WHERE id = $1`, f.user.ID); err != nil {
+				t.Errorf("restore creator: %v", err)
+			}
+		})
+		status, raw := f.post(t, restartTok, "gate")
+		if status != http.StatusUnauthorized {
+			t.Fatalf("status %d, want 401: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "invalid API token" {
+			t.Fatalf("error %q", got)
+		}
+		if len(f.snd.cmds) != before {
+			t.Fatal("disabled creator was sent a command")
+		}
+		row := f.apiAction(t, "gate")
+		if row.Outcome != store.ActionRefused || row.Detail != "invalid API token" {
+			t.Fatalf("row %+v", row)
+		}
+		aud := f.audits(t)
+		if len(aud) == 0 || aud[0].Result != "refused: invalid API token" || aud[0].Trigger != audit.TriggerAPI {
+			t.Fatalf("audit %+v", aud)
+		}
+	})
+
+	t.Run("session admin demoted before send", func(t *testing.T) {
+		f.snd.connected = true
+		before := len(f.snd.cmds)
+		f.e.api.restartRecheck = func(ctx context.Context, p Principal) error {
+			if _, err := f.e.st.Pool().Exec(ctx, `UPDATE users SET role = 'member' WHERE id = $1`, f.user.ID); err != nil {
+				return err
+			}
+			return f.e.api.recheckToken(ctx, p)
+		}
+		t.Cleanup(func() {
+			f.e.api.restartRecheck = nil
+			if _, err := f.e.st.Pool().Exec(context.Background(), `UPDATE users SET role = 'admin' WHERE id = $1`, f.user.ID); err != nil {
+				t.Errorf("restore role: %v", err)
+			}
+		})
+		status, raw := f.post(t, f.admin, "demote")
+		if status != http.StatusUnauthorized {
+			t.Fatalf("status %d, want 401: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "session no longer valid" {
+			t.Fatalf("error %q", got)
+		}
+		if len(f.snd.cmds) != before {
+			t.Fatal("demoted session was sent a command")
+		}
+		row := f.apiAction(t, "demote")
+		if row.Outcome != store.ActionRefused || row.Detail != "session no longer valid" {
+			t.Fatalf("row %+v", row)
+		}
+		aud := f.audits(t)
+		if len(aud) == 0 || aud[0].Result != "refused: session no longer valid" || aud[0].Trigger != audit.TriggerUI {
+			t.Fatalf("audit %+v", aud)
+		}
+	})
+
+	t.Run("recheck store error", func(t *testing.T) {
+		f.snd.connected = true
+		before := len(f.snd.cmds)
+		f.e.api.restartRecheck = func(context.Context, Principal) error {
+			return errors.New("database unavailable")
+		}
+		t.Cleanup(func() { f.e.api.restartRecheck = nil })
+		status, raw := f.post(t, f.admin, "storeerr")
+		if status != http.StatusServiceUnavailable {
+			t.Fatalf("status %d, want 503: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "try again" || strings.Contains(got, "invalid API token") {
+			t.Fatalf("error %q", got)
+		}
+		if len(f.snd.cmds) != before {
+			t.Fatal("store error was sent a command")
+		}
+		row := f.apiAction(t, "storeerr")
+		if row.Outcome != store.ActionFailed || row.Detail != "creator could not be rechecked" {
+			t.Fatalf("row %+v", row)
+		}
+		aud := f.audits(t)
+		if len(aud) == 0 || aud[0].Result != "failed: creator could not be rechecked" {
+			t.Fatalf("audit %+v", aud)
+		}
+	})
+
+	t.Run("agent error truncated on a rune boundary", func(t *testing.T) {
+		f.snd.connected = true
+		msg := strings.Repeat("a", 299) + "ä extra"
+		f.snd.result = &agentv1.CommandResult{Error: msg}
+		t.Cleanup(func() { f.snd.result = nil })
+		status, raw := f.post(t, f.admin, "edge")
+		want := strings.Repeat("a", 299)
+		if status != http.StatusConflict {
+			t.Fatalf("status %d, want 409: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != want || !utf8.ValidString(got) {
+			t.Fatalf("error %q", got)
+		}
+		row := f.apiAction(t, "edge")
+		if row.Detail != want || !utf8.ValidString(row.Detail) {
+			t.Fatalf("detail %q", row.Detail)
 		}
 	})
 

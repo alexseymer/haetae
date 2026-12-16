@@ -140,27 +140,30 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 		return refuse(row, "no trusted evidence shows this container exited, restarting or unhealthy")
 	}
 
-	s.actMu.Lock()
-	n, err := s.cfg.Store.CountRecentRestarts(ctx, c.org, p.ContainerID, s.cfg.Now().Add(-RestartWindow))
-	if err != nil {
-		s.actMu.Unlock()
+	if level == LevelSuggest {
+		row.Outcome = store.ActionAwaitingApproval
+	} else {
+		// act: record before sending, so the rate limit sees this restart at once.
+		row.Outcome = store.ActionSent
+	}
+	stored, allowed, err := s.cfg.Store.InsertRestartActionWithinLimit(ctx, c.org, *row, RestartWindow, MaxRestartsPerHour)
+	if errors.Is(err, store.ErrRestartCount) {
 		s.cfg.Log.Warn("operator: restart count failed", "err", err)
 		return refuse(row, "restart limit could not be checked")
 	}
-	if n >= MaxRestartsPerHour {
-		s.actMu.Unlock()
-		return refuse(row, fmt.Sprintf("restart limit reached (%d per container per hour)", MaxRestartsPerHour))
-	}
-
-	if level == LevelSuggest {
-		s.actMu.Unlock()
-		row.Outcome = store.ActionAwaitingApproval
-		stored, err := s.cfg.Store.InsertAction(ctx, *row)
-		if err != nil {
-			s.cfg.Log.Warn("operator: audit insert failed", "err", err)
+	if err != nil {
+		s.cfg.Log.Warn("operator: audit insert failed", "err", err)
+		if level == LevelSuggest {
 			d.Outcome, d.Detail = OutcomeRefused, "could not record the proposal"
 			return d
 		}
+		d.Outcome, d.Detail = OutcomeRefused, "could not record the action"
+		return d
+	}
+	if !allowed {
+		return refuse(row, fmt.Sprintf("restart limit reached (%d per container per hour)", MaxRestartsPerHour))
+	}
+	if level == LevelSuggest {
 		trig := c.trigger
 		if trig == "" {
 			trig = audit.TriggerChat
@@ -172,16 +175,6 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 			Detail: map[string]any{"action_id": stored.ID.String(), "origin": store.ActionOriginProposed},
 		})
 		d.Outcome, d.ApprovalID = OutcomeAwaitingApproval, stored.ID
-		return d
-	}
-
-	// act: record before sending, so the rate limit sees this restart at once.
-	row.Outcome = store.ActionSent
-	stored, err := s.cfg.Store.InsertAction(ctx, *row)
-	s.actMu.Unlock()
-	if err != nil {
-		s.cfg.Log.Warn("operator: audit insert failed", "err", err)
-		d.Outcome, d.Detail = OutcomeRefused, "could not record the action"
 		return d
 	}
 	outcome, detail := s.sendRestart(ctx, hostID, p.ContainerID, agentv1.Authorization_AUTHORIZATION_AUTO)
@@ -344,23 +337,15 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		return ErrNoLongerNeeded
 	}
 
-	s.actMu.Lock()
-	n, err := s.cfg.Store.CountRecentRestarts(ctx, orgID, act.ContainerID, s.cfg.Now().Add(-RestartWindow))
-	if err != nil {
-		s.actMu.Unlock()
-		return err
-	}
-	if n >= MaxRestartsPerHour {
-		s.actMu.Unlock()
-		return refuse("restart limit reached")
-	}
-	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID, approvedBy, s.cfg.Now().Add(-approvalTTL))
-	s.actMu.Unlock()
+	claimed, allowed, err := s.cfg.Store.ClaimApprovedRestartWithinLimit(ctx, orgID, approvalID, approvedBy, act.ContainerID, s.cfg.Now().Add(-approvalTTL), RestartWindow, MaxRestartsPerHour)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrAlreadyHandled
 		}
 		return err
+	}
+	if !allowed {
+		return refuse("restart limit reached")
 	}
 	// One approval entry linked to H1's approved_by (actor_id); no duplicate columns.
 	approver := approvedBy

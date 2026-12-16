@@ -205,3 +205,31 @@ func TestWriteAllowed(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteAllowedNamesEveryAdminClass checks the session classes that used to
+// share a default, and that a class with no case is refused.
+func TestWriteAllowedNamesEveryAdminClass(t *testing.T) {
+	const pattern = "POST /api/write-allowed-class-probe"
+	session := func(role string) Principal { return Principal{UserID: uuid.New(), Role: role} }
+	token := func(scope string) Principal { return Principal{TokenID: uuid.New(), Scope: scope, Role: "admin"} }
+	t.Cleanup(func() { delete(writeClasses, pattern) })
+
+	writeClasses[pattern] = classUpdate
+	if !writeAllowed(session("admin"), http.MethodPost, pattern) {
+		t.Fatal("administrator refused classUpdate")
+	}
+	if writeAllowed(session("member"), http.MethodPost, pattern) || writeAllowed(session("viewer"), http.MethodPost, pattern) {
+		t.Fatal("non-administrator allowed classUpdate")
+	}
+	if !writeAllowed(token("update"), http.MethodPost, pattern) || !writeAllowed(token("admin"), http.MethodPost, pattern) {
+		t.Fatal("update or admin token refused classUpdate")
+	}
+	if writeAllowed(token("restart"), http.MethodPost, pattern) {
+		t.Fatal("restart token allowed classUpdate")
+	}
+
+	writeClasses[pattern] = writeClass(0)
+	if writeAllowed(session("admin"), http.MethodPost, pattern) {
+		t.Fatal("unknown class allowed an administrator")
+	}
+}

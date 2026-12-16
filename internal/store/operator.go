@@ -351,13 +351,117 @@ func (s *Store) RefuseAwaitingAction(ctx context.Context, orgID, id uuid.UUID, d
 // (outcome sent, succeeded or failed) for the container since the given time.
 func (s *Store) CountRecentRestarts(ctx context.Context, orgID uuid.UUID, containerID string, since time.Time) (int, error) {
 	var n int
-	err := s.pool.QueryRow(ctx, `
-		SELECT count(*) FROM ai_actions
-		WHERE org_id = $1 AND container_id = $2 AND kind = 'restart_container'
-		  AND outcome IN ('sent','succeeded','failed') AND created_at >= $3`,
-		orgID, containerID, since).Scan(&n)
+	err := s.pool.QueryRow(ctx, restartCountSQL, orgID, containerID, since).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: CountRecentRestarts: %w", err)
 	}
 	return n, nil
+}
+
+// ErrRestartCount is wrapped when a restart limit could not be read.
+// No ai_actions row was written.
+var ErrRestartCount = errors.New("store: CountRecentRestarts")
+
+const restartCountSQL = `
+	SELECT count(*) FROM ai_actions
+	WHERE org_id = $1 AND container_id = $2 AND kind = 'restart_container'
+	  AND outcome IN ('sent','succeeded','failed') AND created_at >= $3`
+
+// lockRestartSlot begins one transaction, takes an advisory lock on
+// (org, container) and counts dispatched restarts in the window.
+// allowed is false when the count is already at max: the transaction is
+// rolled back and tx is nil. On success the caller writes and commits tx,
+// so the count and the write cannot race. A hash collision only queues an
+// unrelated pair; it cannot admit an extra restart.
+// A ForOrg store runs the transaction as haetae_app with app.org_id set.
+func (s *Store) lockRestartSlot(ctx context.Context, orgID uuid.UUID, containerID string, window time.Duration, max int) (tx pgx.Tx, allowed bool, err error) {
+	tx, err = s.pool.Begin(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrRestartCount, err)
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, orgID.String(), containerID); err != nil {
+		rollback(tx)
+		return nil, false, fmt.Errorf("%w: %w", ErrRestartCount, err)
+	}
+	var n int
+	since := time.Now().Add(-window)
+	if err = tx.QueryRow(ctx, restartCountSQL, orgID, containerID, since).Scan(&n); err != nil {
+		rollback(tx)
+		return nil, false, fmt.Errorf("%w: %w", ErrRestartCount, err)
+	}
+	if n >= max {
+		rollback(tx)
+		return nil, false, nil
+	}
+	return tx, true, nil
+}
+
+// InsertRestartActionWithinLimit counts dispatched restarts of row's container
+// inside window and inserts row when the count is below max. The count and
+// the insert are one transaction. allowed is false when the limit is already
+// reached; nothing is inserted then. A count failure wraps ErrRestartCount
+// and writes nothing.
+func (s *Store) InsertRestartActionWithinLimit(ctx context.Context, orgID uuid.UUID, row AIAction, window time.Duration, max int) (AIAction, bool, error) {
+	row.OrgID = orgID
+	tx, allowed, err := s.lockRestartSlot(ctx, orgID, row.ContainerID, window, max)
+	if err != nil || !allowed {
+		return AIAction{}, false, err
+	}
+	defer rollback(tx)
+	if row.EvidenceIDs == nil {
+		row.EvidenceIDs = []uuid.UUID{}
+	}
+	if row.Kind == "" {
+		row.Kind = "restart_container"
+	}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO ai_actions (
+			org_id, host_id, container_id, kind, level, origin, outcome, reason,
+			evidence_ids, detail, approved_by, approved_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		RETURNING id, created_at`,
+		row.OrgID, row.HostID, row.ContainerID, row.Kind, row.Level, row.Origin, row.Outcome, row.Reason,
+		row.EvidenceIDs, row.Detail, row.ApprovedBy, row.ApprovedAt,
+	).Scan(&row.ID, &row.CreatedAt)
+	if err != nil {
+		return AIAction{}, false, fmt.Errorf("store: InsertAction: %w", err)
+	}
+	if err := commit(tx); err != nil {
+		return AIAction{}, false, fmt.Errorf("store: InsertAction: %w", err)
+	}
+	return row, true, nil
+}
+
+// ClaimApprovedRestartWithinLimit counts dispatched restarts of containerID
+// inside window and, when under max, claims the awaiting proposal the same
+// way ClaimApprovedAction does. The count and the claim are one transaction
+// under the same (org, container) lock as InsertRestartActionWithinLimit.
+// allowed is false when the limit is already reached; the proposal is left
+// awaiting. ErrNotFound means the proposal was no longer claimable.
+func (s *Store) ClaimApprovedRestartWithinLimit(ctx context.Context, orgID, id, approvedBy uuid.UUID, containerID string, notBefore time.Time, window time.Duration, max int) (AIAction, bool, error) {
+	if approvedBy == uuid.Nil {
+		return AIAction{}, false, fmt.Errorf("store: ClaimApprovedAction: approvedBy required")
+	}
+	tx, allowed, err := s.lockRestartSlot(ctx, orgID, containerID, window, max)
+	if err != nil || !allowed {
+		return AIAction{}, false, err
+	}
+	defer rollback(tx)
+	a, err := scanAIAction(tx.QueryRow(ctx, `
+		UPDATE ai_actions SET outcome = 'sent', origin = 'approved',
+			approved_by = $3, approved_at = now()
+		WHERE org_id = $1 AND id = $2 AND outcome = 'awaiting_approval'
+		  AND created_at >= $4
+		  AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND org_id = $1 AND disabled_at IS NULL)
+		RETURNING `+aiActionCols, orgID, id, approvedBy, notBefore))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AIAction{}, false, ErrNotFound
+	}
+	if err != nil {
+		return AIAction{}, false, fmt.Errorf("store: ClaimApprovedAction: %w", err)
+	}
+	if err := commit(tx); err != nil {
+		return AIAction{}, false, fmt.Errorf("store: ClaimApprovedAction: %w", err)
+	}
+	return a, true, nil
 }

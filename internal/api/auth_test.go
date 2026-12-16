@@ -285,7 +285,8 @@ func TestBearerAuditTriggerFollowsCredential(t *testing.T) {
 
 // TestRecheckTokenFollowsTheCreator: a token is refused at the moment of a
 // command when its creator is disabled, demoted (for scope admin) or the
-// token is revoked, and a session principal is never refused here.
+// token is revoked. A cookie session is refused when its user is disabled
+// or no longer an administrator.
 func TestRecheckTokenFollowsTheCreator(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -335,8 +336,27 @@ func TestRecheckTokenFollowsTheCreator(t *testing.T) {
 			}
 		})
 	}
-	if err := (&API{}).recheckToken(ctx, Principal{UserID: uuid.New()}); err != nil {
-		t.Fatalf("session principal: %v, want nil (no store read)", err)
+	e := newEnv(t)
+	org, _ := e.addOrgWithUser("Acme", "session@acme.test", "admin")
+	u, err := e.st.UserByEmail(ctx, "session@acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := Principal{UserID: u.ID, OrgID: org.ID, Role: "admin"}
+	if err := e.api.recheckToken(ctx, session); err != nil {
+		t.Fatalf("admin session: %v", err)
+	}
+	if _, err := e.st.Pool().Exec(ctx, `UPDATE users SET role = 'member' WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.recheckToken(ctx, session); !errors.Is(err, errSessionNoLongerValid) {
+		t.Fatalf("demoted session: %v, want session no longer valid", err)
+	}
+	if _, err := e.st.Pool().Exec(ctx, `UPDATE users SET role = 'admin', disabled_at = now() WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.recheckToken(ctx, session); !errors.Is(err, errSessionNoLongerValid) {
+		t.Fatalf("disabled session: %v, want session no longer valid", err)
 	}
 }
 
