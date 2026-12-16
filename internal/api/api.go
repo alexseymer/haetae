@@ -204,6 +204,7 @@ func (a *API) Handler() http.Handler {
 	a.route(mux, "POST /api/password", a.authenticate(http.HandlerFunc(a.handlePassword)))
 	a.route(mux, "GET /api/users", a.authenticate(http.HandlerFunc(a.handleListUsers)))
 	a.route(mux, "POST /api/users", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handleCreateUser))))
+	a.route(mux, "PATCH /api/users/{id}", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePatchUser))))
 	a.registerData(mux)
 	a.registerProjects(mux)
 	a.registerAlerts(mux)
@@ -462,6 +463,7 @@ var writeClasses = map[string]writeClass{
 	"POST /api/tokens":                              classSessionAdmin, // administrator session only (I-03)
 	"DELETE /api/tokens/{id}":                       classSessionAdmin, // administrator session only (I-03)
 	"POST /api/users":                               classAdmin,
+	"PATCH /api/users/{id}":                         classAdmin,
 	"PUT /api/settings/alerts":                      classAdmin,
 	"POST /api/mutes":                               classAdmin,
 	"DELETE /api/mutes/{id}":                        classAdmin,

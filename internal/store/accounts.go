@@ -18,6 +18,10 @@ var (
 	ErrEmailTaken = errors.New("store: email already in use")
 	// ErrAlreadySetUp is returned by SetupFirstUser once any user exists.
 	ErrAlreadySetUp = errors.New("store: already set up")
+	// ErrLastAdmin is returned when a change would leave an organisation with
+	// no active administrator. The users_one_admin trigger raises the same
+	// condition for the application role; UpdateUser maps it here.
+	ErrLastAdmin = errors.New("store: last administrator")
 )
 
 const setupLockKey int64 = 7245
@@ -165,11 +169,156 @@ func (s *Store) ListUsers(ctx context.Context, orgID uuid.UUID) ([]User, error) 
 	return out, rows.Err()
 }
 
-// ChangePassword replaces a user's password hash and ends all the user's other
-// sessions in one transaction, so a password change cannot succeed while old
-// sessions stay alive. keep is the token hash of the session making the
-// change; an empty keep ends every session of the user. Server role only; the
-// caller has checked who is asking.
+// UpdateUser changes a user's role, or disables or re-enables them. role and
+// disabled are optional; at least one is required. Disabling sets disabled_at
+// to now when it was unset, and enabling clears it. The row is never deleted.
+//
+// One transaction locks the organisation's active administrator rows and the
+// target row, and refuses with ErrLastAdmin when the change would leave none.
+// The users_one_admin trigger enforces the same rule for the application role
+// and is mapped back to ErrLastAdmin.
+//
+// Sessions and API tokens are not changed here. The application role cannot
+// see those tables, so the handler ends sessions and revokes tokens on the
+// owner pool after a disable commits. Enabling does not restore tokens.
+func (s *Store) UpdateUser(ctx context.Context, orgID, id uuid.UUID, role *string, disabled *bool, now time.Time) (User, error) {
+	if role == nil && disabled == nil {
+		return User{}, fmt.Errorf("store: UpdateUser: nothing to change")
+	}
+	if role != nil {
+		switch *role {
+		case "admin", "member", "viewer":
+		default:
+			return User{}, fmt.Errorf("store: UpdateUser: invalid role")
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("store: UpdateUser: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	curRole, curDisabled, admins, err := lockUserForUpdate(ctx, tx, orgID, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return User{}, fmt.Errorf("store: UpdateUser: %w", ErrNotFound)
+		}
+		return User{}, fmt.Errorf("store: UpdateUser: %w", err)
+	}
+	newRole := curRole
+	if role != nil {
+		newRole = *role
+	}
+	newDisabled := curDisabled != nil
+	if disabled != nil {
+		newDisabled = *disabled
+	}
+	wasActive := curRole == "admin" && curDisabled == nil
+	staysActive := newRole == "admin" && !newDisabled
+	// last-admin check
+	if wasActive && !staysActive && admins < 2 {
+		return User{}, fmt.Errorf("store: UpdateUser: %w", ErrLastAdmin)
+	}
+
+	var roleVal any
+	if role != nil {
+		roleVal = *role
+	}
+	var disabledVal any
+	if disabled != nil {
+		disabledVal = *disabled
+	}
+	u, err := scanPublicUser(tx.QueryRow(ctx, `
+		UPDATE users
+		SET role = COALESCE($3::text, role),
+		    disabled_at = CASE
+		      WHEN $4::boolean IS NULL THEN disabled_at
+		      WHEN $4::boolean THEN COALESCE(disabled_at, $5)
+		      ELSE NULL
+		    END
+		WHERE org_id = $1 AND id = $2
+		RETURNING `+publicUserCols, orgID, id, roleVal, disabledVal, now))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, fmt.Errorf("store: UpdateUser: %w", ErrNotFound)
+		}
+		if lastAdminViolation(err) {
+			return User{}, fmt.Errorf("store: UpdateUser: %w", ErrLastAdmin)
+		}
+		return User{}, fmt.Errorf("store: UpdateUser: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if lastAdminViolation(err) {
+			return User{}, fmt.Errorf("store: UpdateUser: %w", ErrLastAdmin)
+		}
+		return User{}, fmt.Errorf("store: UpdateUser: %w", err)
+	}
+	return u, nil
+}
+
+// lockUserForUpdate locks the target user and every active administrator of
+// the organisation, in id order, and returns the target's current role and
+// disabled_at plus the number of active administrators.
+func lockUserForUpdate(ctx context.Context, tx pgx.Tx, orgID, id uuid.UUID) (string, *time.Time, int, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id, role, disabled_at FROM users
+		WHERE org_id = $1 AND (id = $2 OR (role = 'admin' AND disabled_at IS NULL))
+		ORDER BY id
+		FOR UPDATE`, orgID, id)
+	if err != nil {
+		return "", nil, 0, err
+	}
+	defer rows.Close()
+	var (
+		found       bool
+		curRole     string
+		curDisabled *time.Time
+		admins      int
+	)
+	for rows.Next() {
+		var (
+			rowID      uuid.UUID
+			role       string
+			disabledAt *time.Time
+		)
+		if err := rows.Scan(&rowID, &role, &disabledAt); err != nil {
+			return "", nil, 0, err
+		}
+		if role == "admin" && disabledAt == nil {
+			admins++
+		}
+		if rowID == id {
+			found = true
+			curRole = role
+			curDisabled = disabledAt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, 0, err
+	}
+	if !found {
+		return "", nil, 0, ErrNotFound
+	}
+	return curRole, curDisabled, admins, nil
+}
+
+// lastAdminViolation reports whether err is the users_one_admin trigger.
+func lastAdminViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	if pgErr.ConstraintName == "users_one_admin" {
+		return true
+	}
+	return pgErr.Code == "23514" && strings.Contains(pgErr.Message, "last administrator")
+}
+
+// ChangePassword replaces a user's password hash, ends all the user's other
+// sessions and revokes the user's API tokens in one transaction, so a password
+// change cannot succeed while old sessions or tokens stay alive. keep is the
+// token hash of the session making the change; an empty keep ends every
+// session of the user. Server role only; the caller has checked who is asking.
 func (s *Store) ChangePassword(ctx context.Context, orgID, userID uuid.UUID, passwordHash string, keep []byte) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -189,6 +338,14 @@ func (s *Store) ChangePassword(ctx context.Context, orgID, userID uuid.UUID, pas
 		keep = nil
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR token_hash <> $2)`, userID, keep); err != nil {
+		return fmt.Errorf("store: ChangePassword: %w", err)
+	}
+	// Same statement as RevokeUserAPITokens, inside this transaction: the
+	// password change and the revocation commit or roll back together.
+	// RevokeUserAPITokens uses its own connection, so it cannot join this tx.
+	if _, err := tx.Exec(ctx, `
+		UPDATE api_tokens SET revoked_at = $3
+		WHERE org_id = $1 AND created_by = $2 AND revoked_at IS NULL`, orgID, userID, time.Now().UTC()); err != nil {
 		return fmt.Errorf("store: ChangePassword: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
