@@ -246,7 +246,7 @@ async function signIn(email, password) {
 /** Re-enter as admin if a prior scenario left us signed out. */
 async function ensureAdminSession(password = ADMIN_PASSWORD) {
   // Host detail and settings also show the account control when signed in.
-  const account = page.getByRole("button", { name: ADMIN_EMAIL });
+  const account = page.getByRole("button", { name: ADMIN_EMAIL, exact: true });
   if ((await account.count()) > 0 && (await account.first().isVisible())) {
     return;
   }
@@ -404,7 +404,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
   });
 
   it("2. sign out, wrong password, sign in", async () => {
-    await page.getByRole("button", { name: ADMIN_EMAIL }).click();
+    await page.getByRole("button", { name: ADMIN_EMAIL, exact: true }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await eventuallyOk("login page", 15_000, async () => {
@@ -680,7 +680,7 @@ describe("haetae web e2e", { concurrency: 1 }, () => {
       });
     });
 
-    await page.getByRole("button", { name: ADMIN_EMAIL }).click();
+    await page.getByRole("button", { name: ADMIN_EMAIL, exact: true }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).waitFor({ state: "visible" });
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await eventuallyOk("login after password change", 15_000, async () => {
