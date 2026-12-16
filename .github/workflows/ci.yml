@@ -41,7 +41,9 @@ jobs:
 
   integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # test/install alone takes about 9.5 minutes here, and the whole job 14 to
+    # 20 minutes; a 20 minute limit cancelled it without a failing test.
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17-alpine
