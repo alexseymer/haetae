@@ -17,12 +17,14 @@ BEGIN
   IF current_user <> 'haetae_app' THEN
     RETURN NULL;
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM users
+  -- FOR SHARE conflicts with the row lock of a concurrent role or
+  -- disabled_at update, so two transactions cannot both pass on a stale view.
+  PERFORM 1 FROM users
     WHERE org_id = NEW.org_id
       AND role = 'admin'
       AND disabled_at IS NULL
-  ) THEN
+    FOR SHARE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'the last administrator cannot be demoted or disabled'
       USING ERRCODE = '23514', CONSTRAINT = 'users_one_admin';
   END IF;

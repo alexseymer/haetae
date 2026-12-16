@@ -384,6 +384,23 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	actor := p.UserID
+	// The audit log redacts the email in Target, so the user id goes in
+	// Detail, as for user_create.
+	detail := map[string]any{"user_id": u.ID.String()}
+	if in.Role != nil {
+		detail["role"] = u.Role
+	}
+	if in.Disabled != nil {
+		detail["disabled"] = *in.Disabled
+	}
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: now, ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionUserUpdate,
+		Target: u.Email, Result: "ok", Detail: detail,
+	})
+	// The change is committed and audited before the cleanup below, so a
+	// failed cleanup cannot leave a disable that the audit log does not show.
 	if in.Disabled != nil && *in.Disabled {
 		// Sessions and API tokens are invisible to the application role
 		// (migrations 0005 and 0024). The user row is already committed;
@@ -400,20 +417,5 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	actor := p.UserID
-	// The audit log redacts the email in Target, so the user id goes in
-	// Detail, as for user_create.
-	detail := map[string]any{"user_id": u.ID.String()}
-	if in.Role != nil {
-		detail["role"] = u.Role
-	}
-	if in.Disabled != nil {
-		detail["disabled"] = *in.Disabled
-	}
-	a.recordAudit(r.Context(), st, audit.Entry{
-		OrgID: p.OrgID, At: now, ActorKind: audit.ActorUser, ActorID: &actor,
-		Trigger: auditTrigger(p), ActionKind: audit.ActionUserUpdate,
-		Target: u.Email, Result: "ok", Detail: detail,
-	})
 	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
 }
