@@ -24,7 +24,13 @@ func TestHelperProcess(t *testing.T) {
 	mode := os.Getenv("HELPER_MODE")
 	switch mode {
 	case "env":
-		if err := os.WriteFile(os.Getenv("HELPER_ENVFILE"), []byte(strings.Join(os.Environ(), "\n")+"\n"), 0o600); err != nil {
+		payload := strings.Join(os.Environ(), "\n") + "\n"
+		if tmp := os.Getenv("TMPDIR"); tmp != "" {
+			if st, err := os.Stat(tmp); err == nil {
+				payload += fmt.Sprintf("TMPDIR_MODE=%o\n", st.Mode().Perm())
+			}
+		}
+		if err := os.WriteFile(os.Getenv("HELPER_ENVFILE"), []byte(payload), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -765,7 +771,7 @@ func helperEnvValue(t *testing.T, path, key string) string {
 	return vals[0]
 }
 
-func runAndReadTMPDIR(t *testing.T, tempDir string) string {
+func runAndReadTMPDIR(t *testing.T, tempDir string) (dir, mode string) {
 	t.Helper()
 	envFile := filepath.Join(t.TempDir(), "helper.env")
 	l := NewLauncher()
@@ -779,24 +785,36 @@ func runAndReadTMPDIR(t *testing.T, tempDir string) string {
 	if res.Status != StatusOK {
 		t.Fatalf("status=%s err=%s", res.Status, res.Error)
 	}
-	return helperEnvValue(t, envFile, "TMPDIR")
+	return helperEnvValue(t, envFile, "TMPDIR"), helperEnvValue(t, envFile, "TMPDIR_MODE")
 }
 
 func TestLauncherTempDirOverridesTMPDIR(t *testing.T) {
 	t.Setenv("TMPDIR", "/tmp")
 	scratch := filepath.Join(t.TempDir(), "scan-tmp")
-	if got := runAndReadTMPDIR(t, scratch); got != scratch {
-		t.Fatalf("helper TMPDIR = %q, want %q", got, scratch)
+	foreign := filepath.Join(scratch, "other-dir")
+	if err := os.MkdirAll(foreign, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runAndReadTMPDIR(t, scratch)
+	if filepath.Dir(got) != scratch || !strings.HasPrefix(filepath.Base(got), "run-") {
+		t.Fatalf("helper TMPDIR = %q, want %s/run-*", got, scratch)
+	}
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Fatalf("run dir %s after launch: %v, want removed", got, err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Fatalf("foreign dir: %v", err)
 	}
 }
 
 func TestLauncherTempDirMode(t *testing.T) {
-	l := launcherFor(t, "ok", "oom_kill 0\n", "1")
 	scratch := filepath.Join(t.TempDir(), "scan-tmp")
-	l.TempDir = scratch
-	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
-	if res.Status != StatusOK {
-		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	got, mode := runAndReadTMPDIR(t, scratch)
+	if mode != "700" {
+		t.Fatalf("run dir mode = %q, want 700", mode)
+	}
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Fatalf("run dir %s after launch: %v, want removed", got, err)
 	}
 	st, err := os.Stat(scratch)
 	if err != nil {
@@ -816,7 +834,10 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	old := filepath.Join(scratch, "haetae-inventory-old")
 	fresh := filepath.Join(scratch, "haetae-inventory-new")
 	other := filepath.Join(scratch, "other-dir")
-	for _, d := range []string{old, fresh, other} {
+	oldRun := filepath.Join(scratch, "run-old")
+	freshRun := filepath.Join(scratch, "run-new")
+	buried := filepath.Join(other, "run-buried")
+	for _, d := range []string{old, fresh, other, oldRun, freshRun, buried} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -825,12 +846,18 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(old, "layer.tar"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	past := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(old, past, past); err != nil {
+	if err := os.WriteFile(filepath.Join(oldRun, "layer.tar"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(other, past, past); err != nil {
+	note := filepath.Join(scratch, "run-oldfile")
+	if err := os.WriteFile(note, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	for _, d := range []string{old, other, oldRun, buried, note} {
+		if err := os.Chtimes(d, past, past); err != nil {
+			t.Fatal(err)
+		}
 	}
 	l.TempDir = scratch
 	res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
@@ -840,17 +867,72 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("stale scratch dir = %v, want removed", err)
 	}
+	if _, err := os.Stat(oldRun); !os.IsNotExist(err) {
+		t.Fatalf("stale run dir = %v, want removed", err)
+	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("fresh scratch dir: %v", err)
 	}
+	if _, err := os.Stat(freshRun); err != nil {
+		t.Fatalf("fresh run dir: %v", err)
+	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("non-matching dir: %v", err)
+	}
+	if _, err := os.Stat(buried); err != nil {
+		t.Fatalf("nested run dir: %v", err)
+	}
+	if _, err := os.Stat(note); err != nil {
+		t.Fatalf("non-directory run-* entry: %v", err)
+	}
+}
+
+func TestLauncherRunDirRemovedAfterFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		mode   string
+		events string
+		want   string
+	}{
+		{name: "failed", mode: "fail", events: "oom_kill 0\n", want: StatusFailed},
+		{name: "oom", mode: "ok", events: "oom_kill 1\n", want: StatusOOM},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := launcherFor(t, tc.mode, tc.events, "5000")
+			if tc.want == StatusOOM {
+				l.MemBytes = 64 << 20
+			}
+			scratch := filepath.Join(t.TempDir(), "scan-tmp")
+			foreign := filepath.Join(scratch, "other-dir")
+			if err := os.MkdirAll(foreign, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			l.TempDir = scratch
+			res := l.Run(context.Background(), imageReq(t, "alpine:3.20"))
+			if res.Status != tc.want {
+				t.Fatalf("status=%s err=%s", res.Status, res.Error)
+			}
+			if res.Doc != nil {
+				t.Fatal("failed run returned a document")
+			}
+			matches, err := filepath.Glob(filepath.Join(scratch, "run-*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(matches) != 0 {
+				t.Fatalf("run dirs left after %s: %v", tc.name, matches)
+			}
+			if _, err := os.Stat(foreign); err != nil {
+				t.Fatalf("foreign dir: %v", err)
+			}
+		})
 	}
 }
 
 func TestLauncherWithoutTempDirPassesTMPDIR(t *testing.T) {
 	t.Setenv("TMPDIR", "/tmp")
-	if got := runAndReadTMPDIR(t, ""); got != "/tmp" {
+	if got, _ := runAndReadTMPDIR(t, ""); got != "/tmp" {
 		t.Fatalf("helper TMPDIR = %q, want /tmp", got)
 	}
 }

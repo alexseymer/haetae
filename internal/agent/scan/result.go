@@ -3,6 +3,7 @@ package scan
 import (
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 // Status values for an inventory run (proto SbomReport.status).
@@ -70,12 +71,60 @@ func parseHelperJSON(raw []byte) (*HelperDocument, error) {
 	return &doc, nil
 }
 
+// clipError bounds a scan failure reason to maxErrorLen bytes.
+// Messages that fit are returned unchanged (after trimming). Longer messages
+// keep the leading third and the trailing two thirds, joined by " ... ",
+// so a cause such as "no space left on device" at the end survives.
+// Cuts fall on rune boundaries; the result is never longer than maxErrorLen.
 func clipError(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxErrorLen {
 		return s
 	}
-	return s[:maxErrorLen]
+	const sep = " ... "
+	if maxErrorLen <= len(sep) {
+		return prefixBytes(s, maxErrorLen)
+	}
+	budget := maxErrorLen - len(sep)
+	headBudget := budget / 3
+	tailBudget := budget - headBudget
+	return prefixBytes(s, headBudget) + sep + suffixBytes(s, tailBudget)
+}
+
+// prefixBytes returns the longest prefix of s with at most n bytes that ends
+// on a rune boundary.
+func prefixBytes(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	i := 0
+	for i < len(s) {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if size <= 0 || i+size > n {
+			break
+		}
+		i += size
+	}
+	return s[:i]
+}
+
+// suffixBytes returns the longest suffix of s with at most n bytes that
+// starts on a rune boundary.
+func suffixBytes(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	i := len(s)
+	got := 0
+	for i > 0 && got < n {
+		_, size := utf8.DecodeLastRuneInString(s[:i])
+		if size <= 0 || got+size > n {
+			break
+		}
+		i -= size
+		got += size
+	}
+	return s[i:]
 }
 
 func appendLimitedFalse(toolVersion string) string {
