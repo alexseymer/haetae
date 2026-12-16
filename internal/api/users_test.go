@@ -337,3 +337,55 @@ func sameDetail(got, want map[string]any) bool {
 	}
 	return true
 }
+
+// TestUsersShowDisabled: the user list and the PATCH answer say whether a
+// user is disabled, so a client can show Disable or Enable (I-06).
+func TestUsersShowDisabled(t *testing.T) {
+	e := newEnv(t)
+	_, admin := e.addOrgWithUser("Acme", "admin@example.com", "admin")
+	var created struct {
+		User userJSON `json:"user"`
+	}
+	if s := admin.post("/api/users", map[string]string{
+		"email": "member@example.com", "password": "another long passphrase", "role": "member",
+	}, &created); s != http.StatusCreated {
+		t.Fatalf("create member: %d", s)
+	}
+	if created.User.Disabled {
+		t.Fatal("a new user is disabled")
+	}
+	disabledOf := func() bool {
+		t.Helper()
+		var list struct {
+			Users []userJSON `json:"users"`
+		}
+		if s := admin.get("/api/users", &list); s != http.StatusOK {
+			t.Fatalf("list users: %d", s)
+		}
+		for _, u := range list.Users {
+			if u.ID == created.User.ID {
+				return u.Disabled
+			}
+		}
+		t.Fatal("member not in the list")
+		return false
+	}
+	if disabledOf() {
+		t.Fatal("list shows a new user as disabled")
+	}
+	for _, want := range []bool{true, false} {
+		status, body := patchUser(t, admin, created.User.ID, map[string]any{"disabled": want})
+		if status != http.StatusOK {
+			t.Fatalf("patch disabled=%v: %d %s", want, status, body)
+		}
+		var out struct {
+			User userJSON `json:"user"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || out.User.Disabled != want {
+			t.Fatalf("patch answer disabled = %v (%v), want %v: %s", out.User.Disabled, err, want, body)
+		}
+		if got := disabledOf(); got != want {
+			t.Fatalf("list disabled = %v, want %v", got, want)
+		}
+	}
+}

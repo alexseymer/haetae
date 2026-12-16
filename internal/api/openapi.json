@@ -489,11 +489,12 @@
                     "user": {
                       "type": "object",
                       "additionalProperties": false,
-                      "required": ["id", "email", "role"],
+                      "required": ["id", "email", "role", "disabled"],
                       "properties": {
                         "id": { "type": "string" },
                         "email": { "type": "string" },
-                        "role": { "type": "string" }
+                        "role": { "type": "string" },
+                        "disabled": { "type": "boolean" }
                       }
                     }
                   }
