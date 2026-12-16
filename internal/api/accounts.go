@@ -16,9 +16,10 @@ import (
 )
 
 type userJSON struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	ID       string `json:"id"`
+	Email    string `json:"email"`
+	Role     string `json:"role"`
+	Disabled bool   `json:"disabled"`
 }
 
 func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +138,7 @@ func (a *API) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if !a.startSession(w, r, u) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}, "orgName": org.Name})
+	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{ID: u.ID.String(), Email: u.Email, Role: u.Role, Disabled: u.DisabledAt != nil}, "orgName": org.Name})
 }
 
 func tooManyAttempts(w http.ResponseWriter, retry time.Duration) {
@@ -205,7 +206,7 @@ func (a *API) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.startSession(w, r, u) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
+	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{ID: u.ID.String(), Email: u.Email, Role: u.Role, Disabled: u.DisabledAt != nil}})
 }
 
 func (a *API) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +231,7 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":    userJSON{p.UserID.String(), p.Email, p.Role},
+		"user":    userJSON{ID: p.UserID.String(), Email: p.Email, Role: p.Role},
 		"orgName": org.Name,
 	})
 }
@@ -295,7 +296,7 @@ func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]userJSON, 0, len(users))
 	for _, u := range users {
-		out = append(out, userJSON{u.ID.String(), u.Email, u.Role})
+		out = append(out, userJSON{ID: u.ID.String(), Email: u.Email, Role: u.Role, Disabled: u.DisabledAt != nil})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
@@ -345,7 +346,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Target: u.Email, Result: "ok",
 		Detail: map[string]any{"user_id": u.ID.String(), "role": u.Role},
 	})
-	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
+	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{ID: u.ID.String(), Email: u.Email, Role: u.Role, Disabled: u.DisabledAt != nil}})
 }
 
 func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
@@ -417,5 +418,5 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
+	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{ID: u.ID.String(), Email: u.Email, Role: u.Role, Disabled: u.DisabledAt != nil}})
 }
