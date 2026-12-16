@@ -655,16 +655,60 @@ func TestNoTCPListener(t *testing.T) {
 
 	afterTCP := listenInodes("/proc/self/net/tcp")
 	afterTCP6 := listenInodes("/proc/self/net/tcp6")
+	// /proc/self/net/tcp lists the whole network namespace. Other test
+	// programs run in parallel and open listeners of their own, so only a
+	// listener whose socket this process holds counts.
+	own := ownSocketInodes()
 	for ino := range afterTCP {
-		if !beforeTCP[ino] {
+		if !beforeTCP[ino] && own[ino] {
 			t.Fatalf("new TCP LISTEN inode %s after proxy start", ino)
 		}
 	}
 	for ino := range afterTCP6 {
-		if !beforeTCP6[ino] {
+		if !beforeTCP6[ino] && own[ino] {
 			t.Fatalf("new TCP6 LISTEN inode %s after proxy start", ino)
 		}
 	}
+}
+
+// TestOwnListenerIsSeen is the negative control of TestNoTCPListener: a
+// listener this process opens must be found by the same measurement.
+func TestOwnListenerIsSeen(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux /proc only")
+	}
+	before := listenInodes("/proc/self/net/tcp")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	own := ownSocketInodes()
+	for ino := range listenInodes("/proc/self/net/tcp") {
+		if !before[ino] && own[ino] {
+			return
+		}
+	}
+	t.Fatal("a TCP listener opened by this process was not seen")
+}
+
+// ownSocketInodes returns the inodes of the sockets this process holds open.
+func ownSocketInodes() map[string]bool {
+	out := map[string]bool{}
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return out
+	}
+	for _, e := range ents {
+		link, err := os.Readlink("/proc/self/fd/" + e.Name())
+		if err != nil {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(link, "socket:["); ok {
+			out[strings.TrimSuffix(rest, "]")] = true
+		}
+	}
+	return out
 }
 
 func listenInodes(path string) map[string]bool {
