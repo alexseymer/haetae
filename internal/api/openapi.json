@@ -25,7 +25,7 @@
         "name": "X-Haetae-Request",
         "in": "header",
         "required": true,
-        "description": "Required on every request that is not GET. Send the value 1.",
+        "description": "Required on every request that is not GET, HEAD or OPTIONS. Send the value 1.",
         "schema": {
           "type": "string",
           "const": "1"
@@ -1217,6 +1217,22 @@
       "get": {
         "operationId": "hostChanges",
         "summary": "Compares a Host's snapshot with its state now.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Compare with the newest snapshot taken before this time (RFC 3339). Default: now.",
+            "schema": { "type": "string", "format": "date-time" }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "text returns plain text; anything else returns JSON.",
+            "schema": { "type": "string", "enum": ["json", "text"] }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The change report. JSON by default; plain text when format=text.",

@@ -16,7 +16,7 @@ These routes are public: `GET /healthz`, `GET /api/status`, `POST /api/setup`, `
 
 ## The CSRF header
 
-Every request whose method is not GET must send two things:
+Every request whose method is not GET, HEAD or OPTIONS must send two things:
 
 - the header `X-Haetae-Request: 1`
 - a body whose `Content-Type` starts with `application/json`
