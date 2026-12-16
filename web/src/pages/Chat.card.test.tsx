@@ -19,7 +19,7 @@ function Seed({ user, children }: { user: User; children: ReactNode }) {
   return children;
 }
 
-const admin: User = { id: "1", email: "a@b.c", role: "admin" };
+const admin: User = { id: "1", email: "a@b.c", role: "admin", disabled: false };
 const hostId = "550e8400-e29b-41d4-a716-446655440000";
 const incId = "650e8400-e29b-41d4-a716-446655440000";
 

@@ -36,8 +36,8 @@ function renderSettings(user: User, fetchImpl: typeof fetch) {
   );
 }
 
-const admin: User = { id: "1", email: "a@b.c", role: "admin" };
-const member: User = { id: "2", email: "m@b.c", role: "member" };
+const admin: User = { id: "1", email: "a@b.c", role: "admin", disabled: false };
+const member: User = { id: "2", email: "m@b.c", role: "member", disabled: false };
 
 const settingsBody = {
   timeZone: "UTC",

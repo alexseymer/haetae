@@ -20,7 +20,7 @@ function Seed({ user, children }: { user: User; children: ReactNode }) {
   return children;
 }
 
-const admin: User = { id: "1", email: "a@b.c", role: "admin" };
+const admin: User = { id: "1", email: "a@b.c", role: "admin", disabled: false };
 const hostId = "550e8400-e29b-41d4-a716-446655440000";
 
 const proposal = {
@@ -109,7 +109,7 @@ describe("operator messages in chat", () => {
   it("members see the proposal without buttons and are told to ask an admin", async () => {
     setup(
       always({ messages: [proposal], next: "p1" }),
-      { id: "2", email: "m@b.c", role: "member" },
+      { id: "2", email: "m@b.c", role: "member", disabled: false },
     );
     expect(await screen.findByText(/Haetae proposes/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();

@@ -31,11 +31,13 @@ import {
 } from "../lib/alertSettings";
 import { AuditSettingsSection } from "./AuditSettings";
 import { StorageSection } from "./settings/StorageSection";
+import { TokensSection } from "./settings/TokensSection";
+import { UsersSection } from "./settings/UsersSection";
 import { OperatorSettingsSection } from "./OperatorSettings";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { INTROS } from "../lib/help";
 
-type SettingsTab = "account" | "alerts" | "chat" | "operator" | "audit" | "storage";
+type SettingsTab = "account" | "alerts" | "chat" | "operator" | "audit" | "storage" | "tokens";
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "account", label: "Account" },
@@ -44,6 +46,7 @@ const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "operator", label: "AI operator" },
   { id: "audit", label: "Audit log" },
   { id: "storage", label: "Storage" },
+  { id: "tokens", label: "API tokens" },
 ];
 
 const LINKABLE: Array<{ id: LinkableChannel; label: string }> = [
@@ -439,34 +442,12 @@ export function SettingsPage() {
             </form>
           </section>
 
-          <section className="card" style={{ marginBottom: "1.5rem" }}>
-            <h2>Users</h2>
-            {usersError ? (
-              <div className="app-error" role="alert" aria-live="assertive">
-                {usersError}
-              </div>
-            ) : null}
-            <div className="table-wrap">
-              <table className="data">
-                <thead>
-                  <tr>
-                    <th>Email</th>
-                    <th>Role</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td>{u.email}</td>
-                      <td>
-                        <Badge variant="info">{u.role}</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <UsersSection
+            users={users}
+            error={usersError}
+            isAdmin={isAdmin}
+            onChanged={loadUsers}
+          />
 
           {isAdmin ? (
             <section className="card">
@@ -789,6 +770,19 @@ export function SettingsPage() {
             How large the Haetae database is and which tables take the most space. Administrators only.
           </p>
           <StorageSection isAdmin={isAdmin} />
+        </div>
+      ) : null}
+
+      {tab === "tokens" ? (
+        <div
+          role="tabpanel"
+          id="panel-settings-tokens"
+          aria-labelledby="tab-settings-tokens"
+        >
+          <p className="tab-intro">
+            API tokens a script can use. The secret is shown once. Administrators only.
+          </p>
+          <TokensSection isAdmin={isAdmin} />
         </div>
       ) : null}
 

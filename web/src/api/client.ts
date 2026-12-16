@@ -55,6 +55,11 @@ import type {
   SetupRequest,
   SetupResponse,
   StatusResponse,
+  APITokenList,
+  CreateTokenRequest,
+  CreatedAPIToken,
+  UpdateUserRequest,
+  User,
   UsersResponse,
 } from "./types";
 
@@ -173,6 +178,17 @@ export const api = {
 
   createUser: (body: CreateUserRequest) =>
     request<UserLike>("/api/users", { method: "POST", body }),
+
+  updateUser: (id: string, body: UpdateUserRequest) =>
+    request<{ user: User }>(`/api/users/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+
+  listTokens: () => request<APITokenList>("/api/tokens"),
+
+  createToken: (body: CreateTokenRequest) =>
+    request<CreatedAPIToken>("/api/tokens", { method: "POST", body }),
+
+  revokeToken: (id: string) =>
+    request<void>(`/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE", body: {} }),
 
   hosts: () => request<HostsResponse>("/api/hosts"),
 
@@ -399,4 +415,5 @@ interface UserLike {
   id: string;
   email: string;
   role: string;
+  disabled: boolean;
 }

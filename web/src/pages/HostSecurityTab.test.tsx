@@ -19,8 +19,8 @@ function Seed({ user, children }: { user: User; children: ReactNode }) {
   return children;
 }
 
-const admin: User = { id: "1", email: "a@b.c", role: "admin" };
-const member: User = { id: "2", email: "m@b.c", role: "member" };
+const admin: User = { id: "1", email: "a@b.c", role: "admin", disabled: false };
+const member: User = { id: "2", email: "m@b.c", role: "member", disabled: false };
 
 function payload(over: {
   scanStatus?: string;
