@@ -56,7 +56,8 @@ type Launcher struct {
 	// PidsMax defaults to 64.
 	PidsMax int
 	// TempDir is scratch space of the helper; must be on disk, not tmpfs,
-	// because tmpfs counts against the cgroup limit.
+	// because tmpfs counts against the cgroup limit. Each run uses its own
+	// run-* subdirectory and removes it when the helper has exited.
 	TempDir string
 	// LookPath is os/exec.LookPath; tests replace it.
 	LookPath func(string) (string, error)
@@ -221,8 +222,20 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 			}, false, true
 		}
 		l.scratchOnce.Do(l.sweepStaleScratch)
+		// One directory per run so an OOM-killed helper cannot leave
+		// haetae-inventory-* scratch behind in TempDir. MkdirTemp uses
+		// mode 0700.
+		runDir, err := os.MkdirTemp(l.TempDir, "run-*")
+		if err != nil {
+			return LaunchResult{
+				Status:  StatusFailed,
+				Error:   clipError(fmt.Sprintf("inventory scratch dir: %v", err)),
+				Limited: true,
+			}, false, true
+		}
+		defer func() { _ = os.RemoveAll(runDir) }()
 		// Replace any TMPDIR inherited from the agent.
-		env = withEnv(env, "TMPDIR", l.TempDir)
+		env = withEnv(env, "TMPDIR", runDir)
 	}
 	// newCmd is called again if starting inside the cgroup fails, since an
 	// exec.Cmd cannot be started twice.
@@ -395,28 +408,31 @@ func (l *Launcher) now() time.Time {
 	return time.Now()
 }
 
-// sweepStaleScratch removes haetae-inventory-* directories in TempDir that
-// are older than one hour. Best effort: errors are ignored. Nothing whose
-// name does not match haetae-inventory-* is removed.
+// sweepStaleScratch removes direct child directories of TempDir named
+// haetae-inventory-* or run-* that are older than one hour. Best effort:
+// errors are ignored. Files and any other name are left in place. This is
+// the backstop for an agent crash; a finished run removes its own run-*
+// directory immediately.
 func (l *Launcher) sweepStaleScratch() {
-	const prefix = "haetae-inventory-"
 	root := filepath.Clean(l.TempDir)
-	matches, err := filepath.Glob(filepath.Join(root, prefix+"*"))
-	if err != nil {
-		return
-	}
 	cutoff := l.now().Add(-time.Hour)
-	for _, m := range matches {
-		base := filepath.Base(m)
-		if !strings.HasPrefix(base, prefix) || filepath.Dir(m) != root {
+	for _, prefix := range []string{"haetae-inventory-", "run-"} {
+		matches, err := filepath.Glob(filepath.Join(root, prefix+"*"))
+		if err != nil {
 			continue
 		}
-		st, err := os.Stat(m)
-		if err != nil || !st.IsDir() {
-			continue
-		}
-		if st.ModTime().Before(cutoff) {
-			_ = os.RemoveAll(m)
+		for _, m := range matches {
+			base := filepath.Base(m)
+			if !strings.HasPrefix(base, prefix) || filepath.Dir(m) != root {
+				continue
+			}
+			st, err := os.Stat(m)
+			if err != nil || !st.IsDir() {
+				continue
+			}
+			if st.ModTime().Before(cutoff) {
+				_ = os.RemoveAll(m)
+			}
 		}
 	}
 }
