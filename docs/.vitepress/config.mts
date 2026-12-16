@@ -109,7 +109,8 @@ export default withMermaid(
             { text: 'Watching vulnerabilities', link: '/guides/watching-vulnerabilities' },
             { text: 'Chat commands', link: '/guides/chat-commands' },
             { text: 'Signal', link: '/guides/signal' },
-            { text: 'Webhook and ntfy', link: '/guides/webhook-and-ntfy' }
+            { text: 'Webhook and ntfy', link: '/guides/webhook-and-ntfy' },
+            { text: 'MCP', link: '/guides/mcp' }
           ]
         },
         {

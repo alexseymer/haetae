@@ -74,6 +74,10 @@ export const pageMeta: Record<string, { title: string; description: string }> = 
     title: 'Webhook and ntfy',
     description: 'Send Haetae messages to your own webhook or an ntfy topic: configuration, the signed payload, how to verify it and what is sent.'
   },
+  'guides/mcp.md': {
+    title: 'MCP',
+    description: 'A read-only MCP server that calls the Haetae API with a read token: setup, environment and the six tools.'
+  },
   'concepts/index.md': {
     title: 'Concepts in plain words',
     description: 'Host, agent, container, incident, autonomy levels, evidence, redaction and untrusted log text explained simply.'
