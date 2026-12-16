@@ -105,6 +105,15 @@ func (s *stubCLI) serveSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no flush", http.StatusInternalServerError)
 		return
 	}
+	// This connection's wake-up channel exists before the test is told that the
+	// stream is ready. A push after that signal then always closes the channel
+	// this handler waits on. Creating it after the signal let a fast push close
+	// the previous channel; the event stayed in sseEvents and Run never saw it.
+	s.sseMu.Lock()
+	s.sseWait = make(chan struct{})
+	wait := s.sseWait
+	s.sseMu.Unlock()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
@@ -113,11 +122,6 @@ func (s *stubCLI) serveSSE(w http.ResponseWriter, r *http.Request) {
 	case s.sseReady <- struct{}{}:
 	default:
 	}
-
-	s.sseMu.Lock()
-	s.sseWait = make(chan struct{})
-	wait := s.sseWait
-	s.sseMu.Unlock()
 
 	select {
 	case <-r.Context().Done():
