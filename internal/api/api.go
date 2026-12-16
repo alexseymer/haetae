@@ -195,6 +195,7 @@ func (a *API) Handler() http.Handler {
 	// Public.
 	a.route(mux, "GET /healthz", http.HandlerFunc(a.handleHealth))
 	a.route(mux, "GET /api/status", http.HandlerFunc(a.handleStatus))
+	a.route(mux, "GET /api/openapi.json", http.HandlerFunc(a.handleOpenAPI))
 	a.route(mux, "POST /api/setup", http.HandlerFunc(a.handleSetup))
 	a.route(mux, "POST /api/login", http.HandlerFunc(a.handleLogin))
 

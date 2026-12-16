@@ -1,0 +1,1330 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Haetae API",
+    "version": "1"
+  },
+  "security": [
+    { "session": [] },
+    { "bearer": [] }
+  ],
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "haetae_session"
+      },
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "CsrfHeader": {
+        "name": "X-Haetae-Request",
+        "in": "header",
+        "required": true,
+        "description": "Required on every request that is not GET. Send the value 1.",
+        "schema": {
+          "type": "string",
+          "const": "1"
+        }
+      }
+    },
+    "schemas": {
+      "DateTime": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "NullableDateTime": {
+        "anyOf": [
+          { "$ref": "#/components/schemas/DateTime" },
+          { "type": "null" }
+        ]
+      },
+      "HostContainers": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["running", "total"],
+        "properties": {
+          "running": { "type": "integer" },
+          "total": { "type": "integer" }
+        }
+      },
+      "Host": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "name", "hostname", "os", "kernel", "arch", "dockerVersion",
+          "agentVersion", "mode", "connected", "lastSeen", "enrolledAt",
+          "certExpiresAt", "containers"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "hostname": { "type": "string" },
+          "os": { "type": "string" },
+          "kernel": { "type": "string" },
+          "arch": { "type": "string" },
+          "dockerVersion": { "type": "string" },
+          "agentVersion": { "type": "string" },
+          "mode": { "type": "string" },
+          "connected": { "type": "boolean" },
+          "lastSeen": { "$ref": "#/components/schemas/NullableDateTime" },
+          "enrolledAt": { "$ref": "#/components/schemas/DateTime" },
+          "certExpiresAt": { "$ref": "#/components/schemas/NullableDateTime" },
+          "containers": { "$ref": "#/components/schemas/HostContainers" }
+        }
+      },
+      "HostList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["hosts"],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Host" }
+          }
+        }
+      },
+      "LogStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["linesIn", "linesSkipped", "eventsOut", "redactionFailures", "linesDropped"],
+        "properties": {
+          "linesIn": { "type": "integer" },
+          "linesSkipped": { "type": "integer" },
+          "eventsOut": { "type": "integer" },
+          "redactionFailures": { "type": "integer" },
+          "linesDropped": { "type": "integer" }
+        }
+      },
+      "HostDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host", "logStats"],
+        "properties": {
+          "host": { "$ref": "#/components/schemas/Host" },
+          "logStats": {
+            "description": "Null when the Host has no stored log statistics.",
+            "anyOf": [
+              { "$ref": "#/components/schemas/LogStats" },
+              { "type": "null" }
+            ]
+          }
+        }
+      },
+      "ContainerPort": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ip", "private", "public", "proto"],
+        "properties": {
+          "ip": { "type": "string" },
+          "private": { "type": "integer" },
+          "public": { "type": "integer" },
+          "proto": { "type": "string" }
+        }
+      },
+      "Container": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "name", "stack", "managed", "service", "image", "imageVersion",
+          "state", "status", "health", "restartCount", "oomKilled", "exitCode",
+          "ports", "createdAt", "startedAt"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "stack": { "type": "string" },
+          "managed": { "type": "boolean" },
+          "service": { "type": "string" },
+          "image": { "type": "string" },
+          "imageVersion": { "type": "string" },
+          "state": { "type": "string" },
+          "status": { "type": "string" },
+          "health": { "type": "string" },
+          "restartCount": { "type": "integer" },
+          "oomKilled": { "type": "boolean" },
+          "exitCode": { "type": "integer" },
+          "ports": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ContainerPort" }
+          },
+          "createdAt": { "$ref": "#/components/schemas/NullableDateTime" },
+          "startedAt": { "$ref": "#/components/schemas/NullableDateTime" }
+        }
+      },
+      "ContainerList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["containers"],
+        "properties": {
+          "containers": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Container" }
+          }
+        }
+      },
+      "Incident": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "orgId", "hostId", "title", "severity", "state", "openedAt",
+          "updatedAt", "resolvedAt", "hostName", "alertCount"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "orgId": { "type": "string" },
+          "hostId": { "type": "string" },
+          "title": { "type": "string" },
+          "severity": { "type": "string" },
+          "state": { "type": "string" },
+          "openedAt": { "$ref": "#/components/schemas/DateTime" },
+          "updatedAt": { "$ref": "#/components/schemas/DateTime" },
+          "resolvedAt": { "$ref": "#/components/schemas/NullableDateTime" },
+          "hostName": { "type": "string" },
+          "alertCount": { "type": "integer" }
+        }
+      },
+      "IncidentList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["incidents"],
+        "properties": {
+          "incidents": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Incident" }
+          }
+        }
+      },
+      "Alert": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "orgId", "hostId", "incidentId", "rule", "container", "severity",
+          "state", "dedupeKey", "summary", "evidence", "firstAt", "lastAt", "resolvedAt"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "orgId": { "type": "string" },
+          "hostId": { "type": "string" },
+          "incidentId": { "type": "string" },
+          "rule": { "type": "string" },
+          "container": { "type": "string" },
+          "severity": { "type": "string" },
+          "state": { "type": "string" },
+          "dedupeKey": { "type": "string" },
+          "summary": { "type": "string" },
+          "evidence": {
+            "description": "JSON object stored with the alert. Empty evidence is encoded as {}.",
+            "type": "object",
+            "additionalProperties": true
+          },
+          "firstAt": { "$ref": "#/components/schemas/DateTime" },
+          "lastAt": { "$ref": "#/components/schemas/DateTime" },
+          "resolvedAt": { "$ref": "#/components/schemas/NullableDateTime" }
+        }
+      },
+      "AlertList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alerts"],
+        "properties": {
+          "alerts": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Alert" }
+          }
+        }
+      },
+      "ImageUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "containerId", "containerName", "image", "runningDigest", "candidateDigest",
+          "candidateCreated", "decision", "reason", "decidedAt", "drift"
+        ],
+        "properties": {
+          "containerId": { "type": "string" },
+          "containerName": { "type": "string" },
+          "image": { "type": "string" },
+          "runningDigest": { "type": "string" },
+          "candidateDigest": { "type": "string" },
+          "candidateCreated": { "$ref": "#/components/schemas/NullableDateTime" },
+          "decision": { "type": "string" },
+          "reason": { "type": "string" },
+          "decidedAt": { "$ref": "#/components/schemas/DateTime" },
+          "drift": { "type": "string" }
+        }
+      },
+      "ImageUpdateList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["updates"],
+        "properties": {
+          "updates": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ImageUpdate" }
+          }
+        }
+      },
+      "Change": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "detail", "deployed"],
+        "properties": {
+          "kind": { "type": "string" },
+          "stack": { "type": "string" },
+          "container": { "type": "string" },
+          "detail": { "type": "string" },
+          "deployed": { "type": "boolean" }
+        }
+      },
+      "HostChanges": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["baseline", "changes"],
+            "properties": {
+              "baseline": { "type": "boolean", "const": true },
+              "changes": {
+                "type": "array",
+                "maxItems": 0,
+                "items": { "$ref": "#/components/schemas/Change" }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host_id", "from", "to", "baseline", "changes"],
+            "properties": {
+              "host_id": { "type": "string" },
+              "from": { "$ref": "#/components/schemas/DateTime" },
+              "to": { "$ref": "#/components/schemas/DateTime" },
+              "baseline": { "type": "boolean", "const": false },
+              "changes": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/Change" }
+              }
+            }
+          }
+        ]
+      },
+      "APIToken": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "scope", "createdBy", "createdAt", "expiresAt", "revokedAt", "lastUsedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "scope": { "type": "string" },
+          "createdBy": { "type": "string" },
+          "createdAt": { "$ref": "#/components/schemas/DateTime" },
+          "expiresAt": { "$ref": "#/components/schemas/DateTime" },
+          "revokedAt": { "$ref": "#/components/schemas/NullableDateTime" },
+          "lastUsedAt": { "$ref": "#/components/schemas/NullableDateTime" }
+        }
+      },
+      "APITokenList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tokens"],
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/APIToken" }
+          }
+        }
+      },
+      "CreatedAPIToken": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["token", "id", "name", "scope", "expiresAt"],
+        "properties": {
+          "token": { "type": "string", "description": "The secret. Returned only by this response." },
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "scope": { "type": "string" },
+          "expiresAt": { "$ref": "#/components/schemas/DateTime" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "summary": "Reports whether the database answers.",
+        "security": [],
+        "responses": {
+          "200": { "description": "The database answered." }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "openAPI",
+        "summary": "Serves this OpenAPI document.",
+        "security": [],
+        "responses": {
+          "200": { "description": "The OpenAPI document." }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "operationId": "status",
+        "summary": "Tells whether setup is still required, and the server version.",
+        "security": [],
+        "responses": {
+          "200": { "description": "Setup state and version." }
+        }
+      }
+    },
+    "/api/setup": {
+      "post": {
+        "operationId": "setup",
+        "summary": "Creates the organisation and the first administrator.",
+        "security": [],
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The organisation and administrator were created." }
+        }
+      }
+    },
+    "/api/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Signs in with email and password and sets the session cookie.",
+        "security": [],
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "Signed in." }
+        }
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "Ends the browser session and clears the session cookie.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "Signed out." }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "operationId": "me",
+        "summary": "Returns the signed-in user and the organisation name.",
+        "responses": {
+          "200": { "description": "The signed-in user." }
+        }
+      }
+    },
+    "/api/password": {
+      "post": {
+        "operationId": "password",
+        "summary": "Changes the password of the signed-in user.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The password was changed." }
+        }
+      }
+    },
+    "/api/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "Lists the users of the organisation.",
+        "responses": {
+          "200": { "description": "The users." }
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "summary": "Creates a user in the organisation.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The user was created." }
+        }
+      }
+    },
+    "/api/hosts": {
+      "get": {
+        "operationId": "hosts",
+        "summary": "Lists enrolled Hosts and how many containers are running.",
+        "responses": {
+          "200": {
+            "description": "The Hosts.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HostList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hosts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "host",
+        "summary": "Returns one Host and its log statistics.",
+        "responses": {
+          "200": {
+            "description": "The Host. Log statistics are null when none are stored.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HostDetail" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHost",
+        "summary": "Revokes a Host so its agent is refused, without touching containers on the Host.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The Host is revoked." }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "containers",
+        "summary": "Lists the containers on a Host.",
+        "responses": {
+          "200": {
+            "description": "The containers.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ContainerList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers/{cid}/metrics": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "cid",
+          "in": "path",
+          "required": true,
+          "description": "Container id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "containerMetrics",
+        "summary": "Returns one metric series for a container.",
+        "responses": {
+          "200": { "description": "The series." }
+        }
+      }
+    },
+    "/api/hosts/{id}/metrics": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostMetrics",
+        "summary": "Returns one metric series for a Host.",
+        "responses": {
+          "200": { "description": "The series." }
+        }
+      }
+    },
+    "/api/hosts/{id}/logs": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostLogs",
+        "summary": "Lists stored Log-Events for a Host.",
+        "responses": {
+          "200": { "description": "The Log-Events." }
+        }
+      }
+    },
+    "/api/hosts/enrollment": {
+      "post": {
+        "operationId": "enrollment",
+        "summary": "Creates a one-time enrollment token for a Host.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The enrollment token and install command." }
+        }
+      }
+    },
+    "/api/hosts/{id}/projects": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "createProject",
+        "summary": "Creates a Stack on a Host.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The Stack was created." }
+        }
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "summary": "Lists Stacks.",
+        "responses": {
+          "200": { "description": "The Stacks." }
+        }
+      }
+    },
+    "/api/projects/{pid}": {
+      "parameters": [
+        {
+          "name": "pid",
+          "in": "path",
+          "required": true,
+          "description": "Stack id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "getProject",
+        "summary": "Returns one Stack.",
+        "responses": {
+          "200": { "description": "The Stack." }
+        }
+      },
+      "patch": {
+        "operationId": "patchProject",
+        "summary": "Updates a Stack.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The updated Stack." }
+        }
+      },
+      "delete": {
+        "operationId": "deleteProject",
+        "summary": "Removes a Stack from its Host and deletes the record.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The Stack was removed." }
+        }
+      }
+    },
+    "/api/projects/{pid}/deploy": {
+      "parameters": [
+        {
+          "name": "pid",
+          "in": "path",
+          "required": true,
+          "description": "Stack id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "startDeploy",
+        "summary": "Starts a deploy of a Stack.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "202": { "description": "The deploy was accepted." }
+        }
+      }
+    },
+    "/api/projects/{pid}/deploys": {
+      "parameters": [
+        {
+          "name": "pid",
+          "in": "path",
+          "required": true,
+          "description": "Stack id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "listDeploys",
+        "summary": "Lists deploys of a Stack.",
+        "responses": {
+          "200": { "description": "The deploys." }
+        }
+      }
+    },
+    "/api/deploys/{did}": {
+      "parameters": [
+        {
+          "name": "did",
+          "in": "path",
+          "required": true,
+          "description": "Deploy id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "getDeploy",
+        "summary": "Returns one deploy.",
+        "responses": {
+          "200": { "description": "The deploy." }
+        }
+      }
+    },
+    "/api/deploys/{did}/logs": {
+      "parameters": [
+        {
+          "name": "did",
+          "in": "path",
+          "required": true,
+          "description": "Deploy id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "deployLogs",
+        "summary": "Returns the log of a deploy.",
+        "responses": {
+          "200": { "description": "The deploy log." }
+        }
+      }
+    },
+    "/api/deploys/{did}/rollback": {
+      "parameters": [
+        {
+          "name": "did",
+          "in": "path",
+          "required": true,
+          "description": "Deploy id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "rollback",
+        "summary": "Starts a rollback of a deploy.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "202": { "description": "The rollback was accepted." }
+        }
+      }
+    },
+    "/api/hosts/{id}/security": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostSecurity",
+        "summary": "Returns misconfigurations and the Finding counts for a Host.",
+        "responses": {
+          "200": { "description": "The security view." }
+        }
+      }
+    },
+    "/api/hosts/{id}/vulnerabilities": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostVulnerabilities",
+        "summary": "Returns Findings per container on a Host.",
+        "responses": {
+          "200": { "description": "The Findings." }
+        }
+      }
+    },
+    "/api/hosts/{id}/vulnerabilities/history": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostVulnerabilityHistory",
+        "summary": "Returns the daily open Finding counts of a Host.",
+        "responses": {
+          "200": { "description": "The daily counts." }
+        }
+      }
+    },
+    "/api/vuln-exceptions": {
+      "get": {
+        "operationId": "listVulnExceptions",
+        "summary": "Lists accepted risks.",
+        "responses": {
+          "200": { "description": "The accepted risks." }
+        }
+      },
+      "post": {
+        "operationId": "createVulnException",
+        "summary": "Records an accepted risk for a Finding.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The accepted risk was recorded." }
+        }
+      }
+    },
+    "/api/vuln-exceptions/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Accepted-risk id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "revokeVulnException",
+        "summary": "Ends an accepted risk.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The accepted risk was ended." }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers/{cid}/scan": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "cid",
+          "in": "path",
+          "required": true,
+          "description": "Container id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "forceScan",
+        "summary": "Asks the agent to scan one container now.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "202": { "description": "The scan was accepted." }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers/{cid}/sbom": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "cid",
+          "in": "path",
+          "required": true,
+          "description": "Container id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "containerSBOM",
+        "summary": "Serves the stored SBOM of a container image as CycloneDX JSON.",
+        "responses": {
+          "200": { "description": "The CycloneDX document." }
+        }
+      }
+    },
+    "/api/hosts/{id}/outbound": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostOutbound",
+        "summary": "Lists recent outbound connections from a Host.",
+        "responses": {
+          "200": { "description": "The connections." }
+        }
+      }
+    },
+    "/api/hosts/{id}/image-updates": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostImageUpdates",
+        "summary": "Lists image-update decisions for the containers on a Host.",
+        "responses": {
+          "200": {
+            "description": "The image-update decisions.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ImageUpdateList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/updates": {
+      "get": {
+        "operationId": "getUpdateSettings",
+        "summary": "Returns whether the organisation pulls image updates on its own.",
+        "responses": {
+          "200": { "description": "The update setting." }
+        }
+      },
+      "put": {
+        "operationId": "putUpdateSettings",
+        "summary": "Sets whether the organisation pulls image updates on its own.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The saved update setting." }
+        }
+      }
+    },
+    "/api/settings/storage": {
+      "get": {
+        "operationId": "storage",
+        "summary": "Returns the size of the database and its largest tables.",
+        "responses": {
+          "200": { "description": "The storage figures." }
+        }
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "operationId": "listTokens",
+        "summary": "Lists the organisation's API tokens. The secret is not included.",
+        "responses": {
+          "200": {
+            "description": "The tokens.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/APITokenList" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createToken",
+        "summary": "Creates an API token and returns the secret once.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": {
+            "description": "The token was created. The secret is in this response only.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreatedAPIToken" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tokens/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Token id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "revokeToken",
+        "summary": "Revokes an API token.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The token is revoked." }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers/{cid}/restart": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "cid",
+          "in": "path",
+          "required": true,
+          "description": "Container id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "restart",
+        "summary": "Restarts one container on a Host.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The container was restarted." }
+        }
+      }
+    },
+    "/api/incidents": {
+      "get": {
+        "operationId": "listIncidents",
+        "summary": "Lists Incidents.",
+        "responses": {
+          "200": {
+            "description": "The Incidents.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/IncidentList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/incidents/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Incident id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "getIncident",
+        "summary": "Returns one Incident and its Alerts.",
+        "responses": {
+          "200": { "description": "The Incident and its Alerts." }
+        }
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "operationId": "listAlerts",
+        "summary": "Lists Alerts.",
+        "responses": {
+          "200": {
+            "description": "The Alerts.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AlertList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/alerts": {
+      "get": {
+        "operationId": "getAlertSettings",
+        "summary": "Returns the organisation's alert settings.",
+        "responses": {
+          "200": { "description": "The alert settings." }
+        }
+      },
+      "put": {
+        "operationId": "putAlertSettings",
+        "summary": "Saves the organisation's alert settings.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The saved alert settings." }
+        }
+      }
+    },
+    "/api/mutes": {
+      "get": {
+        "operationId": "listMutes",
+        "summary": "Lists active alert mutes.",
+        "responses": {
+          "200": { "description": "The mutes." }
+        }
+      },
+      "post": {
+        "operationId": "createMute",
+        "summary": "Mutes alert notifications until a time.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "201": { "description": "The mute was created." }
+        }
+      }
+    },
+    "/api/mutes/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Mute id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteMute",
+        "summary": "Removes an alert mute.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The mute was removed." }
+        }
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "operationId": "listAudit",
+        "summary": "Lists audit entries.",
+        "responses": {
+          "200": { "description": "The audit entries." }
+        }
+      }
+    },
+    "/api/hosts/{id}/changes": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "hostChanges",
+        "summary": "Compares a Host's snapshot with its state now.",
+        "responses": {
+          "200": {
+            "description": "The change report. JSON by default; plain text when format=text.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HostChanges" }
+              },
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/channels": {
+      "get": {
+        "operationId": "chatChannels",
+        "summary": "Lists the chat channels the server has configured.",
+        "responses": {
+          "200": { "description": "The channels." }
+        }
+      }
+    },
+    "/api/chat/messages": {
+      "get": {
+        "operationId": "listChatMessages",
+        "summary": "Lists chat messages.",
+        "responses": {
+          "200": { "description": "The messages." }
+        }
+      },
+      "post": {
+        "operationId": "postChatMessage",
+        "summary": "Sends a chat message and returns the reply.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The reply." }
+        }
+      }
+    },
+    "/api/chat/actions": {
+      "post": {
+        "operationId": "chatAction",
+        "summary": "Runs a button action on a chat message.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The reply." }
+        }
+      }
+    },
+    "/api/chat/accounts": {
+      "get": {
+        "operationId": "listChatAccounts",
+        "summary": "Lists linked chat accounts.",
+        "responses": {
+          "200": { "description": "The accounts." }
+        }
+      }
+    },
+    "/api/chat/accounts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Chat account id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteChatAccount",
+        "summary": "Unlinks a chat account.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "204": { "description": "The account was unlinked." }
+        }
+      }
+    },
+    "/api/chat/link": {
+      "post": {
+        "operationId": "chatLink",
+        "summary": "Starts linking a chat channel to the signed-in user.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The link was started." }
+        }
+      }
+    },
+    "/api/chat/link/confirm": {
+      "post": {
+        "operationId": "chatLinkConfirm",
+        "summary": "Completes an email link for the signed-in user.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The link was confirmed." }
+        }
+      }
+    },
+    "/api/settings/operator": {
+      "get": {
+        "operationId": "getOperatorSettings",
+        "summary": "Returns the AI operator settings of the organisation.",
+        "responses": {
+          "200": { "description": "The operator settings." }
+        }
+      },
+      "put": {
+        "operationId": "putOperatorSettings",
+        "summary": "Saves the AI operator settings of the organisation.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The saved operator settings." }
+        }
+      }
+    },
+    "/api/settings/operator/test": {
+      "post": {
+        "operationId": "testOperator",
+        "summary": "Checks that the AI operator can reach its provider.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The result of the check." }
+        }
+      }
+    },
+    "/api/actions": {
+      "get": {
+        "operationId": "listActions",
+        "summary": "Lists actions recorded for the organisation.",
+        "responses": {
+          "200": { "description": "The actions." }
+        }
+      }
+    },
+    "/api/hosts/{id}/logs/summary": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "logSummary",
+        "summary": "Asks for a Digest of a Host's logs.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The log Digest." }
+        }
+      }
+    },
+    "/api/security/digest": {
+      "post": {
+        "operationId": "securityDigest",
+        "summary": "Asks for a Digest of Findings.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The security Digest." }
+        }
+      }
+    }
+  }
+}

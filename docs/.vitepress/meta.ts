@@ -93,6 +93,10 @@ export const pageMeta: Record<string, { title: string; description: string }> = 
   'reference/doctor.md': {
     title: 'haetae-agent doctor',
     description: 'A read-only health check of one host with no account and no network: checks, exit codes and the JSON format.'
+  },
+  'reference/api.md': {
+    title: 'API',
+    description: 'How to call the HTTP API: the session cookie, a bearer token, the CSRF header and where the OpenAPI document is.'
   }
 }
 
