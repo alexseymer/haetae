@@ -452,6 +452,61 @@
         }
       }
     },
+    "/api/users/{id}": {
+      "patch": {
+        "operationId": "patchUser",
+        "summary": "Changes a user's role or disables or enables the user; an administrator only.",
+        "parameters": [
+          { "$ref": "#/components/parameters/CsrfHeader" },
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+                  "disabled": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The user after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["user"],
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["id", "email", "role"],
+                      "properties": {
+                        "id": { "type": "string" },
+                        "email": { "type": "string" },
+                        "role": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Neither role nor disabled was given, or the role is not admin, member or viewer." },
+          "404": { "description": "No such user in this organisation." },
+          "409": { "description": "The change would leave the organisation without an active administrator." }
+        }
+      }
+    },
     "/api/hosts": {
       "get": {
         "operationId": "hosts",
