@@ -350,7 +350,8 @@ func TestScopeIsFailClosed(t *testing.T) {
 }
 
 // The restricted role has no access to secrets at all: not to sessions, not to
-// password hashes, not to enrollment token hashes, and it cannot change users.
+// password hashes, not to enrollment token hashes, and it cannot delete users.
+// Migration 0028 grants UPDATE of role and disabled_at; that is checked below.
 func TestRestrictedRoleCannotReachSecrets(t *testing.T) {
 	o := seedTwoOrgs(t)
 	ctx := context.Background()
@@ -376,7 +377,6 @@ func TestRestrictedRoleCannotReachSecrets(t *testing.T) {
 		"SELECT * FROM users",
 		"SELECT token_hash FROM enrollment_tokens",
 		"SELECT * FROM enrollment_tokens",
-		"UPDATE users SET role = 'admin'",
 		"UPDATE users SET password_hash = 'x'",
 		"DELETE FROM users",
 		"DELETE FROM sessions",
@@ -388,6 +388,14 @@ func TestRestrictedRoleCannotReachSecrets(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("%s: want permission denied, got %v", stmt, err)
 		}
+	}
+	// 0028: role and disabled_at are writable. Setting the only user to admin
+	// leaves an active administrator, so the last-admin trigger allows it.
+	if err := a.ExecForTest(ctx, "UPDATE users SET role = 'admin'"); err != nil {
+		t.Fatalf("updating role: %v", err)
+	}
+	if err := a.ExecForTest(ctx, "UPDATE users SET disabled_at = disabled_at"); err != nil {
+		t.Fatalf("updating disabled_at: %v", err)
 	}
 
 	// What it may read is the safe columns.

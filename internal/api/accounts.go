@@ -347,3 +347,75 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
 }
+
+func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		Role     *string `json:"role"`
+		Disabled *bool   `json:"disabled"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Role == nil && in.Disabled == nil {
+		writeError(w, http.StatusBadRequest, "set a role or disabled")
+		return
+	}
+	if in.Role != nil && *in.Role != "admin" && *in.Role != "member" && *in.Role != "viewer" {
+		writeError(w, http.StatusBadRequest, "role must be admin, member or viewer")
+		return
+	}
+	st, p := a.scoped(r)
+	now := a.now()
+	u, err := st.UpdateUser(r.Context(), p.OrgID, id, in.Role, in.Disabled, now)
+	if errors.Is(err, store.ErrLastAdmin) {
+		writeError(w, http.StatusConflict, "the last administrator cannot be demoted or disabled")
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err != nil {
+		a.log.Error("update user", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	actor := p.UserID
+	// The audit log redacts the email in Target, so the user id goes in
+	// Detail, as for user_create.
+	detail := map[string]any{"user_id": u.ID.String()}
+	if in.Role != nil {
+		detail["role"] = u.Role
+	}
+	if in.Disabled != nil {
+		detail["disabled"] = *in.Disabled
+	}
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: now, ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionUserUpdate,
+		Target: u.Email, Result: "ok", Detail: detail,
+	})
+	// The change is committed and audited before the cleanup below, so a
+	// failed cleanup cannot leave a disable that the audit log does not show.
+	if in.Disabled != nil && *in.Disabled {
+		// Sessions and API tokens are invisible to the application role
+		// (migrations 0005 and 0024). The user row is already committed;
+		// ending sessions and revoking tokens runs on the owner pool.
+		// Enabling does not restore tokens.
+		if err := a.st.DeleteUserSessions(r.Context(), u.ID, nil); err != nil {
+			a.log.Error("delete user sessions", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+			return
+		}
+		if err := a.st.RevokeUserAPITokens(r.Context(), p.OrgID, u.ID, now); err != nil {
+			a.log.Error("revoke user api tokens", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": userJSON{u.ID.String(), u.Email, u.Role}})
+}

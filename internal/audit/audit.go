@@ -47,6 +47,7 @@ const (
 	ActionProjectCreate   = "project_create"
 	ActionProjectDelete   = "project_delete"
 	ActionUserCreate      = "user_create"
+	ActionUserUpdate      = "user_update"
 	ActionChatLink        = "chat_link"
 	ActionChatLinkConfirm = "chat_link_confirm"
 	ActionChatUnlink      = "chat_unlink"
