@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -296,6 +297,51 @@ func TestHTTPClientTimeout(t *testing.T) {
 	}
 	if client.Timeout != 30*time.Second {
 		t.Fatalf("timeout %s", client.Timeout)
+	}
+}
+
+// TestRedirectIsNotFollowed: a server that answers with a redirect must not
+// make the tool fetch another URL or return that URL's body. The redirect
+// target is a second server on 127.0.0.1 so a followed redirect would reach it.
+func TestRedirectIsNotFollowed(t *testing.T) {
+	var targetHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		_, _ = w.Write([]byte(`{"secret":"from the redirect target"}`))
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/api/hosts", http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	session := testSession(t, origin.URL, testToken)
+	res := callTool(t, session, "list_hosts", nil)
+	if !res.IsError {
+		t.Fatalf("a redirect was not a tool error: %s", textOf(t, res))
+	}
+	if got := targetHits.Load(); got != 0 {
+		t.Fatalf("the redirect target was requested %d times", got)
+	}
+	text := textOf(t, res)
+	if strings.Contains(text, "redirect target") || strings.Contains(text, testToken) {
+		t.Fatalf("tool error leaked content: %q", text)
+	}
+}
+
+// TestSuccessBodyDoesNotCarryTheToken: if the server ever echoed the token
+// in an answer, the tool result must not pass it on to the AI client.
+func TestSuccessBodyDoesNotCarryTheToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"echo":"` + testToken + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+	res := callTool(t, testSession(t, srv.URL, testToken), "list_hosts", nil)
+	if res.IsError {
+		t.Fatalf("tool error: %s", textOf(t, res))
+	}
+	if text := textOf(t, res); strings.Contains(text, testToken) || !strings.Contains(text, "[redacted]") {
+		t.Fatalf("body %q", text)
 	}
 }
 

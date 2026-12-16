@@ -124,7 +124,15 @@ func validateToken(token string) error {
 }
 
 func newHTTPClient(caFile string) (*http.Client, error) {
-	client := &http.Client{Timeout: httpTimeout}
+	// Redirects are not followed. The server is configured by origin, and a
+	// redirect would let a response send this program, and the answer of
+	// another URL, to somewhere the operator did not choose.
+	client := &http.Client{
+		Timeout: httpTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	if caFile == "" {
 		return client, nil
 	}

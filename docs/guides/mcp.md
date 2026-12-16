@@ -12,7 +12,7 @@ An administrator creates the token. The secret is shown once and is not shown ag
 
 In Settings, open **API tokens**. Enter a name, choose scope `read`, and a lifetime from 1 to 90 days. Leave the lifetime empty for 30 days. Copy the secret from the field that says it is shown once.
 
-The same operation is [`POST /api/tokens`](../reference/api), while signed in as an administrator in the browser. A token cannot create a token, so this call uses the browser session, including the CSRF header. The body is:
+The same operation is [`POST /api/tokens`](../reference/api), while signed in as an administrator in the browser. A token cannot create a token, so this call uses the browser session and the CSRF header `X-Haetae-Request: 1`. The body is:
 
 ```json
 {"name":"mcp","scope":"read","ttlDays":30}

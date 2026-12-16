@@ -148,7 +148,7 @@ func (c *apiClient) do(ctx context.Context, method, path string, query url.Value
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", apiError(resp.StatusCode, body, c.token)
 	}
-	return string(body), nil
+	return redactToken(string(body), c.token), nil
 }
 
 func (c *apiClient) endpoint(path string, query url.Values) string {
