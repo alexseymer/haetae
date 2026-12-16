@@ -169,7 +169,13 @@ func TestWriteAllowed(t *testing.T) {
 		{"read token reads", token("read"), http.MethodGet, users, true},
 		{"read token member route", token("read"), http.MethodPost, member, false},
 		{"read token admin route", token("read"), http.MethodPost, users, false},
-		{"restart token restart route", token("restart"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", false},
+		{"restart token restart route", token("restart"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", true},
+		{"admin session restart route", session("admin"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", true},
+		{"member session restart route", session("member"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", false},
+		{"viewer session restart route", session("viewer"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", false},
+		{"read token restart route", token("read"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", false},
+		{"update token restart route", token("update"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", false},
+		{"admin token restart route", token("admin"), http.MethodPost, "POST /api/hosts/{id}/containers/{cid}/restart", true},
 		{"restart token member route", token("restart"), http.MethodPost, member, false},
 		{"restart token admin route", token("restart"), http.MethodPost, users, false},
 		{"update token admin route", token("update"), http.MethodPost, users, false},
@@ -197,5 +203,33 @@ func TestWriteAllowed(t *testing.T) {
 				t.Fatalf("writeAllowed(%s %s) = %v, want %v", tc.method, tc.pattern, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestWriteAllowedNamesEveryAdminClass checks the session classes that used to
+// share a default, and that a class with no case is refused.
+func TestWriteAllowedNamesEveryAdminClass(t *testing.T) {
+	const pattern = "POST /api/write-allowed-class-probe"
+	session := func(role string) Principal { return Principal{UserID: uuid.New(), Role: role} }
+	token := func(scope string) Principal { return Principal{TokenID: uuid.New(), Scope: scope, Role: "admin"} }
+	t.Cleanup(func() { delete(writeClasses, pattern) })
+
+	writeClasses[pattern] = classUpdate
+	if !writeAllowed(session("admin"), http.MethodPost, pattern) {
+		t.Fatal("administrator refused classUpdate")
+	}
+	if writeAllowed(session("member"), http.MethodPost, pattern) || writeAllowed(session("viewer"), http.MethodPost, pattern) {
+		t.Fatal("non-administrator allowed classUpdate")
+	}
+	if !writeAllowed(token("update"), http.MethodPost, pattern) || !writeAllowed(token("admin"), http.MethodPost, pattern) {
+		t.Fatal("update or admin token refused classUpdate")
+	}
+	if writeAllowed(token("restart"), http.MethodPost, pattern) {
+		t.Fatal("restart token allowed classUpdate")
+	}
+
+	writeClasses[pattern] = writeClass(0)
+	if writeAllowed(session("admin"), http.MethodPost, pattern) {
+		t.Fatal("unknown class allowed an administrator")
 	}
 }

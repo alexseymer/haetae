@@ -20,8 +20,10 @@ const (
 	// ActionRestartContainer is the only action kind the operator has.
 	ActionRestartContainer = "restart_container"
 
-	maxRestartsPerHour = 3
-	restartWindow      = time.Hour
+	// MaxRestartsPerHour is how many restarts of one container the operator
+	// and a restart through the API together may dispatch per RestartWindow.
+	MaxRestartsPerHour = 3
+	RestartWindow      = time.Hour
 	// approvalTTL is how long an approval button stays valid.
 	approvalTTL = 24 * time.Hour
 )
@@ -138,27 +140,30 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 		return refuse(row, "no trusted evidence shows this container exited, restarting or unhealthy")
 	}
 
-	s.actMu.Lock()
-	n, err := s.cfg.Store.CountRecentRestarts(ctx, c.org, p.ContainerID, s.cfg.Now().Add(-restartWindow))
-	if err != nil {
-		s.actMu.Unlock()
+	if level == LevelSuggest {
+		row.Outcome = store.ActionAwaitingApproval
+	} else {
+		// act: record before sending, so the rate limit sees this restart at once.
+		row.Outcome = store.ActionSent
+	}
+	stored, allowed, err := s.cfg.Store.InsertRestartActionWithinLimit(ctx, c.org, *row, RestartWindow, MaxRestartsPerHour)
+	if errors.Is(err, store.ErrRestartCount) {
 		s.cfg.Log.Warn("operator: restart count failed", "err", err)
 		return refuse(row, "restart limit could not be checked")
 	}
-	if n >= maxRestartsPerHour {
-		s.actMu.Unlock()
-		return refuse(row, fmt.Sprintf("restart limit reached (%d per container per hour)", maxRestartsPerHour))
-	}
-
-	if level == LevelSuggest {
-		s.actMu.Unlock()
-		row.Outcome = store.ActionAwaitingApproval
-		stored, err := s.cfg.Store.InsertAction(ctx, *row)
-		if err != nil {
-			s.cfg.Log.Warn("operator: audit insert failed", "err", err)
+	if err != nil {
+		s.cfg.Log.Warn("operator: audit insert failed", "err", err)
+		if level == LevelSuggest {
 			d.Outcome, d.Detail = OutcomeRefused, "could not record the proposal"
 			return d
 		}
+		d.Outcome, d.Detail = OutcomeRefused, "could not record the action"
+		return d
+	}
+	if !allowed {
+		return refuse(row, fmt.Sprintf("restart limit reached (%d per container per hour)", MaxRestartsPerHour))
+	}
+	if level == LevelSuggest {
 		trig := c.trigger
 		if trig == "" {
 			trig = audit.TriggerChat
@@ -170,16 +175,6 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 			Detail: map[string]any{"action_id": stored.ID.String(), "origin": store.ActionOriginProposed},
 		})
 		d.Outcome, d.ApprovalID = OutcomeAwaitingApproval, stored.ID
-		return d
-	}
-
-	// act: record before sending, so the rate limit sees this restart at once.
-	row.Outcome = store.ActionSent
-	stored, err := s.cfg.Store.InsertAction(ctx, *row)
-	s.actMu.Unlock()
-	if err != nil {
-		s.cfg.Log.Warn("operator: audit insert failed", "err", err)
-		d.Outcome, d.Detail = OutcomeRefused, "could not record the action"
 		return d
 	}
 	outcome, detail := s.sendRestart(ctx, hostID, p.ContainerID, agentv1.Authorization_AUTHORIZATION_AUTO)
@@ -200,18 +195,20 @@ func (s *Service) decide(ctx context.Context, c *conv, p ProposedAction) ActionD
 	return d
 }
 
-// protectedRestartDetail returns a refuse reason when the container is one the
-// operator must never restart. Only the DEFAULT ingress name
-// (ingress.DefaultContainerName / haetae-caddy) is known to the server. A
-// renamed ingress (HAETAE_AGENT_CADDY_NAME), a link alias in Names[0], and the
-// agent's own container are protected only by the agent-side restartGuard;
-// that guard is authoritative for those cases.
-func protectedRestartDetail(ct store.Container) string {
-	name := strings.TrimPrefix(ct.Name, "/")
+// RefuseRestartTarget returns a refuse reason when name is the default ingress
+// container. Only that name (ingress.DefaultContainerName / haetae-caddy, with
+// or without a leading slash) is known to the server. A renamed ingress and
+// the agent's own container are refused by the agent's restartGuard.
+func RefuseRestartTarget(name string) string {
+	name = strings.TrimPrefix(name, "/")
 	if name == ingress.DefaultContainerName {
 		return "refused: the ingress container is managed by the agent"
 	}
 	return ""
+}
+
+func protectedRestartDetail(ct store.Container) string {
+	return RefuseRestartTarget(ct.Name)
 }
 
 func (s *Service) notifyAutoAction(ctx context.Context, org, actionID uuid.UUID, ct store.Container) {
@@ -340,23 +337,15 @@ func (s *Service) ExecuteApproved(ctx context.Context, orgID, approvalID, approv
 		return ErrNoLongerNeeded
 	}
 
-	s.actMu.Lock()
-	n, err := s.cfg.Store.CountRecentRestarts(ctx, orgID, act.ContainerID, s.cfg.Now().Add(-restartWindow))
-	if err != nil {
-		s.actMu.Unlock()
-		return err
-	}
-	if n >= maxRestartsPerHour {
-		s.actMu.Unlock()
-		return refuse("restart limit reached")
-	}
-	claimed, err := s.cfg.Store.ClaimApprovedAction(ctx, orgID, approvalID, approvedBy, s.cfg.Now().Add(-approvalTTL))
-	s.actMu.Unlock()
+	claimed, allowed, err := s.cfg.Store.ClaimApprovedRestartWithinLimit(ctx, orgID, approvalID, approvedBy, act.ContainerID, s.cfg.Now().Add(-approvalTTL), RestartWindow, MaxRestartsPerHour)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrAlreadyHandled
 		}
 		return err
+	}
+	if !allowed {
+		return refuse("restart limit reached")
 	}
 	// One approval entry linked to H1's approved_by (actor_id); no duplicate columns.
 	approver := approvedBy

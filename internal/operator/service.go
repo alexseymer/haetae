@@ -57,9 +57,6 @@ type Config struct {
 // Service implements Operator.
 type Service struct {
 	cfg Config
-	// actMu serialises the rate-limit check and the audit insert of restarts,
-	// so concurrent proposals cannot exceed the per-container limit.
-	actMu sync.Mutex
 
 	failMu   sync.Mutex
 	failLast map[string]time.Time // class -> last logged failure

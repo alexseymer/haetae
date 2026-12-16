@@ -97,6 +97,57 @@ func TestPolicyTable(t *testing.T) {
 	}
 }
 
+// TestUserAuthorizedRestart: a restart with exactly AUTHORIZATION_USER is a
+// user action (allowed at report, including under --max-autonomy report) in
+// modes deploy and restart. Observe still refuses, because the host mode
+// check runs first. UNSPECIFIED stays refused. The same authorization on
+// pull_image changes nothing.
+func TestUserAuthorizedRestart(t *testing.T) {
+	user := agentv1.Authorization_AUTHORIZATION_USER
+	unspec := agentv1.Authorization_AUTHORIZATION_UNSPECIFIED
+	auto := agentv1.Authorization_AUTHORIZATION_AUTO
+	cases := []struct {
+		name           string
+		announced, cap string
+		mode           Mode
+		kind           string
+		auth           agentv1.Authorization
+		want           string
+	}{
+		{name: "report deploy", announced: "report", mode: ModeDeploy, kind: "restart_container", auth: user},
+		{name: "max-autonomy report deploy", announced: "act", cap: "report", mode: ModeDeploy, kind: "restart_container", auth: user},
+		{name: "report restart mode", announced: "report", mode: ModeRestart, kind: "restart_container", auth: user},
+		{name: "max-autonomy report restart mode", announced: "act", cap: "report", mode: ModeRestart, kind: "restart_container", auth: user},
+		{name: "observe", announced: "act", cap: "act", mode: ModeObserve, kind: "restart_container", auth: user, want: "refused: host mode is observe"},
+		{name: "unspecified", announced: "act", cap: "act", mode: ModeDeploy, kind: "restart_container", auth: unspec, want: "operator command needs an authorization"},
+		{name: "auto at report stays operator", announced: "report", mode: ModeDeploy, kind: "restart_container", auth: auto, want: "does not allow restart_container"},
+		{name: "pull_image user auth", announced: "report", cap: "report", mode: ModeDeploy, kind: "pull_image", auth: user},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewPolicy(tc.cap, nil)
+			p.SetServerLevel(tc.announced)
+			p.SetMode(tc.mode)
+			got := p.Check(kindCommand(tc.kind, tc.auth))
+			if tc.want == "" {
+				if got != "" {
+					t.Fatalf("got %q, want allowed", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want substring %q", got, tc.want)
+			}
+		})
+	}
+	p := NewPolicy("report", nil)
+	p.SetServerLevel("report")
+	p.SetMode(ModeDeploy)
+	if a, b := p.Check(kindCommand("pull_image", user)), p.Check(kindCommand("pull_image", unspec)); a != b {
+		t.Fatalf("pull_image AUTHORIZATION_USER %q, unspecified %q; the authorization must not change pull_image", a, b)
+	}
+}
+
 func TestParseMaxAutonomy(t *testing.T) {
 	for _, ok := range []string{"report", "suggest", "act"} {
 		if _, err := ParseMaxAutonomy(ok); err != nil {

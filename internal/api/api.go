@@ -127,6 +127,11 @@ type API struct {
 	opTestLast map[uuid.UUID]time.Time // org -> last connection test
 	scanMu     sync.Mutex
 	scanLast   map[string]time.Time // host|container → last forced scan
+
+	// restartRecheck, when set, replaces the credential recheck on the restart
+	// path. Tests use it to revoke a session or token after authenticate and
+	// before the command, or to inject a store failure. Production leaves it nil.
+	restartRecheck func(context.Context, Principal) error
 }
 
 // New returns an API.
@@ -204,6 +209,7 @@ func (a *API) Handler() http.Handler {
 	a.registerAlerts(mux)
 	a.registerChat(mux)
 	a.registerSecurity(mux)
+	a.registerRestart(mux)
 	a.registerChanges(mux)
 	a.registerOperator(mux)
 	a.registerDigest(mux)
@@ -352,12 +358,29 @@ func (a *API) bearerPrincipal(w http.ResponseWriter, r *http.Request) (Principal
 	}, true
 }
 
-// recheckToken re-reads the token of a token principal immediately before a
-// handler sends a command (ADR 0004), so a creator disabled or demoted, or a
-// token revoked, after authenticate does not get the command out. It is a
-// no-op for a cookie session and reads through the query authenticate uses.
+// errSessionNoLongerValid is a cookie session whose user is missing, disabled,
+// or no longer an administrator. It is not a store outage and not an API token.
+var errSessionNoLongerValid = errors.New("session no longer valid")
+
+// recheckToken re-reads the credential immediately before a handler sends a
+// command (ADR 0004). A token is refused when it is revoked or expired, or its
+// creator is disabled or no longer an administrator for a scope that needs one
+// (store.ErrNotFound). A cookie session is re-read in its organisation and
+// refused with errSessionNoLongerValid unless the user is still an enabled
+// administrator. Any other error is a store failure; the caller decides the
+// status.
 func (a *API) recheckToken(ctx context.Context, p Principal) error {
 	if p.TokenID == uuid.Nil {
+		role, err := a.st.ForOrg(p.OrgID).UserRole(ctx, p.OrgID, p.UserID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return errSessionNoLongerValid
+			}
+			return err
+		}
+		if role != "admin" {
+			return errSessionNoLongerValid
+		}
 		return nil
 	}
 	tp, err := a.st.APITokenByHash(ctx, p.tokenHash, a.now())
@@ -432,36 +455,37 @@ const (
 // routes (setup, login) do not pass through authenticate; they are listed
 // as member only so that every pattern has a class.
 var writeClasses = map[string]writeClass{
-	"POST /api/setup":                            classMember,
-	"POST /api/login":                            classMember,
-	"POST /api/logout":                           classSessionOnly,
-	"POST /api/password":                         classSessionOnly,
-	"POST /api/tokens":                           classSessionAdmin, // administrator session only (I-03)
-	"DELETE /api/tokens/{id}":                    classSessionAdmin, // administrator session only (I-03)
-	"POST /api/users":                            classAdmin,
-	"PUT /api/settings/alerts":                   classAdmin,
-	"POST /api/mutes":                            classAdmin,
-	"DELETE /api/mutes/{id}":                     classAdmin,
-	"POST /api/chat/messages":                    classMember,
-	"POST /api/chat/actions":                     classAdmin,
-	"DELETE /api/chat/accounts/{id}":             classViewerOK,
-	"POST /api/chat/link":                        classMember,
-	"POST /api/chat/link/confirm":                classMember,
-	"DELETE /api/hosts/{id}":                     classAdmin,
-	"POST /api/hosts/enrollment":                 classAdmin,
-	"POST /api/hosts/{id}/logs/summary":          classMember,
-	"POST /api/security/digest":                  classMember,
-	"PUT /api/settings/operator":                 classAdmin,
-	"POST /api/settings/operator/test":           classAdmin,
-	"POST /api/hosts/{id}/projects":              classAdmin,
-	"PATCH /api/projects/{pid}":                  classAdmin,
-	"DELETE /api/projects/{pid}":                 classAdmin,
-	"POST /api/projects/{pid}/deploy":            classAdmin,
-	"POST /api/deploys/{did}/rollback":           classAdmin,
-	"POST /api/vuln-exceptions":                  classAdmin,
-	"DELETE /api/vuln-exceptions/{id}":           classAdmin,
-	"POST /api/hosts/{id}/containers/{cid}/scan": classAdmin,
-	"PUT /api/settings/updates":                  classAdmin,
+	"POST /api/setup":                               classMember,
+	"POST /api/login":                               classMember,
+	"POST /api/logout":                              classSessionOnly,
+	"POST /api/password":                            classSessionOnly,
+	"POST /api/tokens":                              classSessionAdmin, // administrator session only (I-03)
+	"DELETE /api/tokens/{id}":                       classSessionAdmin, // administrator session only (I-03)
+	"POST /api/users":                               classAdmin,
+	"PUT /api/settings/alerts":                      classAdmin,
+	"POST /api/mutes":                               classAdmin,
+	"DELETE /api/mutes/{id}":                        classAdmin,
+	"POST /api/chat/messages":                       classMember,
+	"POST /api/chat/actions":                        classAdmin,
+	"DELETE /api/chat/accounts/{id}":                classViewerOK,
+	"POST /api/chat/link":                           classMember,
+	"POST /api/chat/link/confirm":                   classMember,
+	"DELETE /api/hosts/{id}":                        classAdmin,
+	"POST /api/hosts/enrollment":                    classAdmin,
+	"POST /api/hosts/{id}/logs/summary":             classMember,
+	"POST /api/security/digest":                     classMember,
+	"PUT /api/settings/operator":                    classAdmin,
+	"POST /api/settings/operator/test":              classAdmin,
+	"POST /api/hosts/{id}/projects":                 classAdmin,
+	"PATCH /api/projects/{pid}":                     classAdmin,
+	"DELETE /api/projects/{pid}":                    classAdmin,
+	"POST /api/projects/{pid}/deploy":               classAdmin,
+	"POST /api/deploys/{did}/rollback":              classAdmin,
+	"POST /api/vuln-exceptions":                     classAdmin,
+	"DELETE /api/vuln-exceptions/{id}":              classAdmin,
+	"POST /api/hosts/{id}/containers/{cid}/scan":    classAdmin,
+	"POST /api/hosts/{id}/containers/{cid}/restart": classRestart,
+	"PUT /api/settings/updates":                     classAdmin,
 }
 
 // writeAllowed reports whether a principal may make a request with this
@@ -485,8 +509,10 @@ func writeAllowed(p Principal, method, pattern string) bool {
 			return p.Role == "admin"
 		case classMember:
 			return p.Role == "admin" || p.Role == "member"
-		default:
+		case classRestart, classUpdate, classAdmin:
 			return p.Role == "admin"
+		default:
+			return false
 		}
 	}
 	// API token: its scope; the creator's admin role is checked by the store.

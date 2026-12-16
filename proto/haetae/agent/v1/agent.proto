@@ -138,6 +138,7 @@ message Command {
   }
   // How the command was authorised. UNSPECIFIED is a user-initiated command
   // (deploy API, settings); operator commands are APPROVED or AUTO.
+  // USER is a restart a person asked for through the API.
   Authorization authorization = 9;
 }
 
@@ -145,10 +146,12 @@ enum Authorization {
   AUTHORIZATION_UNSPECIFIED = 0;
   AUTHORIZATION_APPROVED = 1; // after a verified account pressed an approval button
   AUTHORIZATION_AUTO = 2;     // the operator acted on its own at level act
+  AUTHORIZATION_USER = 3;     // a person restarted a container through the API
 }
 
-// RestartContainer restarts one container. It is the only operator action
-// in v1; it never removes a container, an image or a volume.
+// RestartContainer restarts one container. The operator sends it as APPROVED
+// or AUTO; the API sends it as USER. It never removes a container, an image
+// or a volume.
 message RestartContainer {
   string container_id = 1;
 }
