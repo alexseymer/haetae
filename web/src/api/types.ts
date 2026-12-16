@@ -4,6 +4,7 @@ export interface User {
   id: string;
   email: string;
   role: Role;
+  disabled: boolean;
 }
 
 export interface StatusResponse {
@@ -50,6 +51,42 @@ export interface CreateUserRequest {
   email: string;
   password: string;
   role: Role;
+}
+
+export interface UpdateUserRequest {
+  role?: Role;
+  disabled?: boolean;
+}
+
+export type TokenScope = "read" | "restart" | "update" | "admin";
+
+export interface APIToken {
+  id: string;
+  name: string;
+  scope: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface APITokenList {
+  tokens: APIToken[];
+}
+
+export interface CreateTokenRequest {
+  name: string;
+  scope: TokenScope;
+  ttlDays: number;
+}
+
+export interface CreatedAPIToken {
+  token: string;
+  id: string;
+  name: string;
+  scope: string;
+  expiresAt: string;
 }
 
 export interface PortMapping {

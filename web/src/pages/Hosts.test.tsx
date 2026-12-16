@@ -35,7 +35,7 @@ function renderHosts(user: User, fetchImpl: typeof fetch) {
   );
 }
 
-const admin: User = { id: "1", email: "a@b.c", role: "admin" };
+const admin: User = { id: "1", email: "a@b.c", role: "admin", disabled: false };
 
 describe("HostsPage", () => {
   it("renders online and offline hosts", async () => {
@@ -112,7 +112,7 @@ describe("HostsPage", () => {
     expect(screen.getByRole("dialog", { name: "Add host" })).toBeInTheDocument();
     unmount();
 
-    renderHosts({ id: "2", email: "m@b.c", role: "member" }, empty());
+    renderHosts({ id: "2", email: "m@b.c", role: "member", disabled: false }, empty());
     expect(await screen.findByText(/Ask an admin to add the first host/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add your first host" })).not.toBeInTheDocument();
     expect(screen.queryByText("Getting started")).not.toBeInTheDocument();

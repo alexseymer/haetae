@@ -18,7 +18,7 @@ let seedRole: User["role"] = "admin";
 function Seed({ children }: { children: ReactNode }) {
   const { setSession } = useAuth();
   useEffect(() => {
-    setSession({ id: "1", email: "a@b.c", role: seedRole } satisfies User, "Acme");
+    setSession({ id: "1", email: "a@b.c", role: seedRole, disabled: false } satisfies User, "Acme");
   }, [setSession]);
   return children;
 }

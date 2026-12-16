@@ -128,7 +128,7 @@ function renderProject(user: User) {
 
 describe("ProjectPage", () => {
   it("shows write actions for admins and a11y roles", async () => {
-    renderProject({ id: "1", email: "a@b.c", role: "admin" });
+    renderProject({ id: "1", email: "a@b.c", role: "admin", disabled: false });
     expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deploy now" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
@@ -140,7 +140,7 @@ describe("ProjectPage", () => {
   });
 
   it("hides write buttons for members", async () => {
-    renderProject({ id: "2", email: "m@b.c", role: "member" });
+    renderProject({ id: "2", email: "m@b.c", role: "member", disabled: false });
     expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deploy now" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
@@ -150,7 +150,7 @@ describe("ProjectPage", () => {
 
   it("confirms remove with volume-preserving copy", async () => {
     const user = userEvent.setup();
-    renderProject({ id: "1", email: "a@b.c", role: "admin" });
+    renderProject({ id: "1", email: "a@b.c", role: "admin", disabled: false });
     await screen.findByRole("heading", { name: "shop" });
     await user.click(screen.getByRole("button", { name: "Remove" }));
     expect(
@@ -181,7 +181,7 @@ describe("ProjectPage", () => {
     render(
       <MemoryRouter initialEntries={["/projects/p1"]}>
         <AuthProvider>
-          <Seed user={{ id: "1", email: "a@b.c", role: "admin" }}>
+          <Seed user={{ id: "1", email: "a@b.c", role: "admin", disabled: false }}>
             <Routes>
               <Route path="/projects/:id" element={<ProjectPage />} />
             </Routes>

@@ -10,7 +10,7 @@ import { Layout } from "./Layout";
 function Seed({ children }: { children: ReactNode }) {
   const { setSession } = useAuth();
   useEffect(() => {
-    setSession({ id: "1", email: "ada@example.com", role: "admin" }, "Acme Ops");
+    setSession({ id: "1", email: "ada@example.com", role: "admin", disabled: false }, "Acme Ops");
   }, [setSession]);
   return children;
 }

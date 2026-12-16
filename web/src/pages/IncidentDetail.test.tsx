@@ -13,7 +13,7 @@ afterEach(() => {
 function Seed({ children }: { children: ReactNode }) {
   const { setSession } = useAuth();
   useEffect(() => {
-    setSession({ id: "1", email: "a@b.c", role: "admin" } satisfies User, "Acme");
+    setSession({ id: "1", email: "a@b.c", role: "admin", disabled: false } satisfies User, "Acme");
   }, [setSession]);
   return children;
 }
