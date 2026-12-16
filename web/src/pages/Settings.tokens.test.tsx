@@ -109,6 +109,8 @@ describe("Settings tokens and users", () => {
     expect(field).toHaveAttribute("readonly");
     expect(screen.getByText("Shown once. Store it now.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    // A second token cannot replace a secret that was not stored yet.
+    expect(screen.getByRole("button", { name: "Create token" })).toBeDisabled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     const post = calls.find((c) => c.method === "POST" && c.url === "/api/tokens");
@@ -119,6 +121,7 @@ describe("Settings tokens and users", () => {
       expect(screen.queryByLabelText("API token")).not.toBeInTheDocument();
     });
     expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create token" })).toBeEnabled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 

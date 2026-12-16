@@ -30,9 +30,9 @@ describe("expiryLabel", () => {
 describe("scopeLabel", () => {
   it("gives one sentence per scope", () => {
     expect(scopeLabel("read")).toBe("Read everything, change nothing.");
-    expect(scopeLabel("restart")).toBe("Read and restart one container.");
-    expect(scopeLabel("update")).toBe("Read, restart and apply image updates.");
-    expect(scopeLabel("admin")).toBe("Everything an administrator can do through the API.");
+    expect(scopeLabel("restart")).toBe("Read, and restart containers.");
+    expect(scopeLabel("update")).toBe("Read, and apply image updates.");
+    expect(scopeLabel("admin")).toBe("Every administrator route except managing tokens, signing out and changing a password.");
   });
 
   it("does not invent a capability for an unknown scope", () => {

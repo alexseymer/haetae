@@ -20,11 +20,11 @@ export function scopeLabel(scope: string): string {
     case "read":
       return "Read everything, change nothing.";
     case "restart":
-      return "Read and restart one container.";
+      return "Read, and restart containers.";
     case "update":
-      return "Read, restart and apply image updates.";
+      return "Read, and apply image updates.";
     case "admin":
-      return "Everything an administrator can do through the API.";
+      return "Every administrator route except managing tokens, signing out and changing a password.";
     default:
       return "This scope is not recognised.";
   }

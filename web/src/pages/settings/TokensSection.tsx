@@ -232,7 +232,10 @@ export function TokensSection({ isAdmin }: { isAdmin: boolean }) {
               {formError}
             </div>
           ) : null}
-          <button type="submit" className="btn" disabled={submitting}>
+          {secret ? (
+            <p className="field-hint">Dismiss the new token above before you create another one.</p>
+          ) : null}
+          <button type="submit" className="btn" disabled={submitting || secret !== null}>
             {submitting ? "Creating…" : "Create token"}
           </button>
         </form>
