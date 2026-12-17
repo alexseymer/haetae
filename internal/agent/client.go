@@ -111,6 +111,12 @@ func Enroll(ctx context.Context, serverURL, token, caPin, dir string) (*Identity
 	return id, nil
 }
 
+// UpdateHandler runs one update_service command. The apply logic is a later
+// task; until a handler is set, dispatch refuses the command as unsupported.
+type UpdateHandler interface {
+	Handle(ctx context.Context, cmd *agentv1.Command) *agentv1.CommandResult
+}
+
 // RunOptions connects the session to the rest of the agent. All fields are
 // optional.
 type RunOptions struct {
@@ -128,6 +134,9 @@ type RunOptions struct {
 	Handler func(ctx context.Context, cmd *agentv1.Command) *agentv1.CommandResult
 	// Deploys handles Deploy and RemoveProject commands when set.
 	Deploys *deploy.Manager
+	// Updates runs update_service commands when set.
+	// Without it the command is refused as unsupported.
+	Updates UpdateHandler
 	// Watcher receives WatchSet updates when set.
 	Watcher *deploy.Watcher
 	// Policy enforces the autonomy level. Nil means a default policy: level
@@ -362,9 +371,9 @@ func receiveCommands(ctx context.Context, cancel context.CancelFunc, stream *con
 	}
 }
 
-// dispatch runs a command: Deploy/Remove through Deploys, Ping itself, the
-// rest through the handler. Kinds none of them know are refused, so this
-// stays the agent's command allowlist.
+// dispatch runs a command: Deploy/Remove through Deploys, UpdateService
+// through Updates, Ping itself, the rest through the handler. Kinds none of
+// them know are refused, so this stays the agent's command allowlist.
 func dispatch(ctx context.Context, cmd *agentv1.Command, opts RunOptions) *agentv1.CommandResult {
 	policy := opts.Policy
 	if policy == nil {
@@ -406,6 +415,12 @@ func dispatch(ctx context.Context, cmd *agentv1.Command, opts RunOptions) *agent
 			res.Error = err.Error()
 		}
 		return res
+	}
+	if _, ok := cmd.GetKind().(*agentv1.Command_UpdateService); ok {
+		if opts.Updates == nil {
+			return &agentv1.CommandResult{CommandId: cmd.GetId(), Error: "unsupported command"}
+		}
+		return opts.Updates.Handle(ctx, cmd)
 	}
 	if _, ok := cmd.GetKind().(*agentv1.Command_Ping); !ok && opts.Handler != nil {
 		if res := opts.Handler(ctx, cmd); res != nil {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"testing"
 
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
@@ -14,6 +15,43 @@ func TestExecuteRefusesUnknownCommands(t *testing.T) {
 	unknown := execute(&agentv1.Command{Id: "2"})
 	if unknown.GetError() != "unsupported command" || unknown.GetCommandId() != "2" {
 		t.Fatalf("unknown command result = %v", unknown)
+	}
+}
+
+func TestDispatchUpdateServiceNilHandlerUnsupported(t *testing.T) {
+	cmd := &agentv1.Command{
+		Id:   "u1",
+		Kind: &agentv1.Command_UpdateService{UpdateService: &agentv1.UpdateService{RunId: "run-1"}},
+	}
+	r := dispatch(context.Background(), cmd, RunOptions{})
+	if r.GetError() != "unsupported command" || r.GetCommandId() != "u1" {
+		t.Fatalf("nil Updates result = %+v", r)
+	}
+}
+
+type fakeUpdateHandler struct {
+	got *agentv1.Command
+	res *agentv1.CommandResult
+}
+
+func (f *fakeUpdateHandler) Handle(_ context.Context, cmd *agentv1.Command) *agentv1.CommandResult {
+	f.got = cmd
+	return f.res
+}
+
+func TestDispatchUpdateServiceReachesHandler(t *testing.T) {
+	cmd := &agentv1.Command{
+		Id:   "u2",
+		Kind: &agentv1.Command_UpdateService{UpdateService: &agentv1.UpdateService{RunId: "run-2"}},
+	}
+	want := &agentv1.CommandResult{CommandId: "from-handler"}
+	fake := &fakeUpdateHandler{res: want}
+	r := dispatch(context.Background(), cmd, RunOptions{Updates: fake})
+	if r != want {
+		t.Fatalf("result = %+v, want the handler result", r)
+	}
+	if fake.got != cmd {
+		t.Fatalf("handler received %p, want the exact command %p", fake.got, cmd)
 	}
 }
 
