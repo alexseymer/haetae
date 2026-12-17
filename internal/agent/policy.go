@@ -16,8 +16,9 @@ const (
 )
 
 // Command classes. "user" commands are allowed at every level: user- or
-// setting-initiated ones (deploy, remove_project, scans, pull_image, ping) and
-// the read-only diagnostics the operator may issue (query_logs).
+// setting-initiated ones (deploy, remove_project, scans, pull_image,
+// update_service, ping) and the read-only diagnostics the operator may
+// issue (query_logs).
 // restart_container stays operator-gated, except a restart whose authorization
 // is exactly AUTHORIZATION_USER: a person asked, so that one command is class
 // user. AUTHORIZATION_UNSPECIFIED stays refused, and no other kind changes class.
@@ -161,6 +162,7 @@ var commandClasses = map[string]string{
 	"scan_container":    ClassUser,
 	"scan_image":        ClassUser,
 	"pull_image":        ClassUser,
+	"update_service":    ClassUser,
 	"restart_container": ClassOperator,
 }
 

@@ -36,6 +36,8 @@ func kindCommand(kind string, auth agentv1.Authorization) *agentv1.Command {
 		c.Kind = &agentv1.Command_PullImage{PullImage: &agentv1.PullImage{}}
 	case "restart_container":
 		c.Kind = &agentv1.Command_RestartContainer{RestartContainer: &agentv1.RestartContainer{ContainerId: "0123456789ab"}}
+	case "update_service":
+		c.Kind = &agentv1.Command_UpdateService{UpdateService: &agentv1.UpdateService{}}
 	}
 	return c
 }
@@ -359,8 +361,8 @@ func TestModeRefusesWrites(t *testing.T) {
 	// The refusals are written out here, not read from modeAllows, so that
 	// a change to the table cannot also change the expectation.
 	refused := map[Mode][]string{
-		ModeObserve: {"restart_container", "pull_image", "deploy", "remove_project"},
-		ModeRestart: {"deploy", "remove_project"},
+		ModeObserve: {"restart_container", "pull_image", "deploy", "remove_project", "update_service"},
+		ModeRestart: {"deploy", "remove_project", "update_service"},
 		ModeDeploy:  nil,
 	}
 	for _, mode := range []Mode{ModeObserve, ModeRestart, ModeDeploy} {
@@ -393,6 +395,28 @@ func TestModeRefusalOverridesAutonomy(t *testing.T) {
 	got := p.Check(kindCommand("restart_container", agentv1.Authorization_AUTHORIZATION_AUTO))
 	if !strings.Contains(got, "host mode is observe") {
 		t.Fatalf("got %q, want the host mode refusal", got)
+	}
+}
+
+// update_service is a user command, so report level allows it, and only
+// host mode deploy does. Observe and restart refuse it before the class.
+func TestUpdateServiceAllowedOnlyInDeploy(t *testing.T) {
+	cmd := kindCommand("update_service", agentv1.Authorization_AUTHORIZATION_UNSPECIFIED)
+	deploy := NewPolicy("", nil)
+	deploy.SetServerLevel(LevelReport)
+	deploy.SetMode(ModeDeploy)
+	if got := deploy.Check(cmd); got != "" {
+		t.Fatalf("deploy at report: %q", got)
+	}
+	for _, mode := range []Mode{ModeObserve, ModeRestart} {
+		p := NewPolicy("", nil)
+		p.SetServerLevel(LevelReport)
+		p.SetMode(mode)
+		got := p.Check(cmd)
+		want := "refused: host mode is " + string(mode)
+		if got != want {
+			t.Errorf("mode %s: got %q, want %q", mode, got, want)
+		}
 	}
 }
 

@@ -216,6 +216,75 @@ func (DeployPhase) EnumDescriptor() ([]byte, []int) {
 	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
+// UpdatePhase is one step of an update_service run. The server records
+// unknown itself when no terminal event arrives; the agent never sends it.
+type UpdatePhase int32
+
+const (
+	UpdatePhase_UPDATE_PHASE_UNSPECIFIED     UpdatePhase = 0
+	UpdatePhase_UPDATE_PHASE_PULLING         UpdatePhase = 1
+	UpdatePhase_UPDATE_PHASE_STARTING        UpdatePhase = 2
+	UpdatePhase_UPDATE_PHASE_HEALTHY         UpdatePhase = 3
+	UpdatePhase_UPDATE_PHASE_ROLLING_BACK    UpdatePhase = 4
+	UpdatePhase_UPDATE_PHASE_ROLLED_BACK     UpdatePhase = 5
+	UpdatePhase_UPDATE_PHASE_ROLLBACK_FAILED UpdatePhase = 6
+	UpdatePhase_UPDATE_PHASE_FAILED          UpdatePhase = 7
+	UpdatePhase_UPDATE_PHASE_REFUSED         UpdatePhase = 8
+)
+
+// Enum value maps for UpdatePhase.
+var (
+	UpdatePhase_name = map[int32]string{
+		0: "UPDATE_PHASE_UNSPECIFIED",
+		1: "UPDATE_PHASE_PULLING",
+		2: "UPDATE_PHASE_STARTING",
+		3: "UPDATE_PHASE_HEALTHY",
+		4: "UPDATE_PHASE_ROLLING_BACK",
+		5: "UPDATE_PHASE_ROLLED_BACK",
+		6: "UPDATE_PHASE_ROLLBACK_FAILED",
+		7: "UPDATE_PHASE_FAILED",
+		8: "UPDATE_PHASE_REFUSED",
+	}
+	UpdatePhase_value = map[string]int32{
+		"UPDATE_PHASE_UNSPECIFIED":     0,
+		"UPDATE_PHASE_PULLING":         1,
+		"UPDATE_PHASE_STARTING":        2,
+		"UPDATE_PHASE_HEALTHY":         3,
+		"UPDATE_PHASE_ROLLING_BACK":    4,
+		"UPDATE_PHASE_ROLLED_BACK":     5,
+		"UPDATE_PHASE_ROLLBACK_FAILED": 6,
+		"UPDATE_PHASE_FAILED":          7,
+		"UPDATE_PHASE_REFUSED":         8,
+	}
+)
+
+func (x UpdatePhase) Enum() *UpdatePhase {
+	p := new(UpdatePhase)
+	*p = x
+	return p
+}
+
+func (x UpdatePhase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UpdatePhase) Descriptor() protoreflect.EnumDescriptor {
+	return file_haetae_agent_v1_agent_proto_enumTypes[3].Descriptor()
+}
+
+func (UpdatePhase) Type() protoreflect.EnumType {
+	return &file_haetae_agent_v1_agent_proto_enumTypes[3]
+}
+
+func (x UpdatePhase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UpdatePhase.Descriptor instead.
+func (UpdatePhase) EnumDescriptor() ([]byte, []int) {
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{3}
+}
+
 type EnrollRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
@@ -450,6 +519,7 @@ type ConnectRequest struct {
 	//	*ConnectRequest_OutboundBatch
 	//	*ConnectRequest_ImageCandidates
 	//	*ConnectRequest_RenewCertificate
+	//	*ConnectRequest_UpdateEvent
 	Msg           isConnectRequest_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -618,6 +688,15 @@ func (x *ConnectRequest) GetRenewCertificate() *RenewCertificateRequest {
 	return nil
 }
 
+func (x *ConnectRequest) GetUpdateEvent() *UpdateEvent {
+	if x != nil {
+		if x, ok := x.Msg.(*ConnectRequest_UpdateEvent); ok {
+			return x.UpdateEvent
+		}
+	}
+	return nil
+}
+
 type isConnectRequest_Msg interface {
 	isConnectRequest_Msg()
 }
@@ -678,6 +757,10 @@ type ConnectRequest_RenewCertificate struct {
 	RenewCertificate *RenewCertificateRequest `protobuf:"bytes,14,opt,name=renew_certificate,json=renewCertificate,proto3,oneof"`
 }
 
+type ConnectRequest_UpdateEvent struct {
+	UpdateEvent *UpdateEvent `protobuf:"bytes,15,opt,name=update_event,json=updateEvent,proto3,oneof"`
+}
+
 func (*ConnectRequest_Hello) isConnectRequest_Msg() {}
 
 func (*ConnectRequest_Heartbeat) isConnectRequest_Msg() {}
@@ -705,6 +788,8 @@ func (*ConnectRequest_OutboundBatch) isConnectRequest_Msg() {}
 func (*ConnectRequest_ImageCandidates) isConnectRequest_Msg() {}
 
 func (*ConnectRequest_RenewCertificate) isConnectRequest_Msg() {}
+
+func (*ConnectRequest_UpdateEvent) isConnectRequest_Msg() {}
 
 type ConnectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1166,6 +1251,7 @@ type Command struct {
 	//	*Command_ScanImage
 	//	*Command_PullImage
 	//	*Command_RestartContainer
+	//	*Command_UpdateService
 	Kind isCommand_Kind `protobuf_oneof:"kind"`
 	// How the command was authorised. UNSPECIFIED is a user-initiated command
 	// (deploy API, settings); operator commands are APPROVED or AUTO.
@@ -1291,6 +1377,15 @@ func (x *Command) GetRestartContainer() *RestartContainer {
 	return nil
 }
 
+func (x *Command) GetUpdateService() *UpdateService {
+	if x != nil {
+		if x, ok := x.Kind.(*Command_UpdateService); ok {
+			return x.UpdateService
+		}
+	}
+	return nil
+}
+
 func (x *Command) GetAuthorization() Authorization {
 	if x != nil {
 		return x.Authorization
@@ -1334,6 +1429,10 @@ type Command_RestartContainer struct {
 	RestartContainer *RestartContainer `protobuf:"bytes,10,opt,name=restart_container,json=restartContainer,proto3,oneof"`
 }
 
+type Command_UpdateService struct {
+	UpdateService *UpdateService `protobuf:"bytes,11,opt,name=update_service,json=updateService,proto3,oneof"`
+}
+
 func (*Command_Ping) isCommand_Kind() {}
 
 func (*Command_QueryLogs) isCommand_Kind() {}
@@ -1349,6 +1448,8 @@ func (*Command_ScanImage) isCommand_Kind() {}
 func (*Command_PullImage) isCommand_Kind() {}
 
 func (*Command_RestartContainer) isCommand_Kind() {}
+
+func (*Command_UpdateService) isCommand_Kind() {}
 
 // RestartContainer restarts one container. The operator sends it as APPROVED
 // or AUTO; the API sends it as USER. It never removes a container, an image
@@ -3553,6 +3654,163 @@ func (x *PullImage) GetMinAgeHours() uint32 {
 	return 0
 }
 
+// UpdateService moves one Compose service onto candidate_digest and rolls
+// back to the previous image if the service does not become healthy. It
+// never removes volumes. image_ref is the name in the Compose file and is
+// never retagged.
+type UpdateService struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	RunId           string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`                               // update_runs.id on the server
+	ContainerId     string                 `protobuf:"bytes,2,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`             // a container of the service, to find it
+	ImageRef        string                 `protobuf:"bytes,3,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`                      // name in the Compose file, never retagged
+	RunningDigest   string                 `protobuf:"bytes,4,opt,name=running_digest,json=runningDigest,proto3" json:"running_digest,omitempty"`       // sha256:… the container runs now
+	CandidateDigest string                 `protobuf:"bytes,5,opt,name=candidate_digest,json=candidateDigest,proto3" json:"candidate_digest,omitempty"` // sha256:… to move the service to
+	HealthSeconds   uint32                 `protobuf:"varint,6,opt,name=health_seconds,json=healthSeconds,proto3" json:"health_seconds,omitempty"`      // 0 means 120
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UpdateService) Reset() {
+	*x = UpdateService{}
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateService) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateService) ProtoMessage() {}
+
+func (x *UpdateService) ProtoReflect() protoreflect.Message {
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateService.ProtoReflect.Descriptor instead.
+func (*UpdateService) Descriptor() ([]byte, []int) {
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *UpdateService) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *UpdateService) GetContainerId() string {
+	if x != nil {
+		return x.ContainerId
+	}
+	return ""
+}
+
+func (x *UpdateService) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
+	}
+	return ""
+}
+
+func (x *UpdateService) GetRunningDigest() string {
+	if x != nil {
+		return x.RunningDigest
+	}
+	return ""
+}
+
+func (x *UpdateService) GetCandidateDigest() string {
+	if x != nil {
+		return x.CandidateDigest
+	}
+	return ""
+}
+
+func (x *UpdateService) GetHealthSeconds() uint32 {
+	if x != nil {
+		return x.HealthSeconds
+	}
+	return 0
+}
+
+// UpdateEvent reports a phase change. detail is redacted on the host.
+type UpdateEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Phase         UpdatePhase            `protobuf:"varint,2,opt,name=phase,proto3,enum=haetae.agent.v1.UpdatePhase" json:"phase,omitempty"`
+	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	AtUnixMs      int64                  `protobuf:"varint,4,opt,name=at_unix_ms,json=atUnixMs,proto3" json:"at_unix_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateEvent) Reset() {
+	*x = UpdateEvent{}
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateEvent) ProtoMessage() {}
+
+func (x *UpdateEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateEvent.ProtoReflect.Descriptor instead.
+func (*UpdateEvent) Descriptor() ([]byte, []int) {
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *UpdateEvent) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *UpdateEvent) GetPhase() UpdatePhase {
+	if x != nil {
+		return x.Phase
+	}
+	return UpdatePhase_UPDATE_PHASE_UNSPECIFIED
+}
+
+func (x *UpdateEvent) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *UpdateEvent) GetAtUnixMs() int64 {
+	if x != nil {
+		return x.AtUnixMs
+	}
+	return 0
+}
+
 type SbomPackage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -3565,7 +3823,7 @@ type SbomPackage struct {
 
 func (x *SbomPackage) Reset() {
 	*x = SbomPackage{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[42]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3577,7 +3835,7 @@ func (x *SbomPackage) String() string {
 func (*SbomPackage) ProtoMessage() {}
 
 func (x *SbomPackage) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[42]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3590,7 +3848,7 @@ func (x *SbomPackage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SbomPackage.ProtoReflect.Descriptor instead.
 func (*SbomPackage) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{42}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SbomPackage) GetName() string {
@@ -3648,7 +3906,7 @@ type SbomReport struct {
 
 func (x *SbomReport) Reset() {
 	*x = SbomReport{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[43]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3660,7 +3918,7 @@ func (x *SbomReport) String() string {
 func (*SbomReport) ProtoMessage() {}
 
 func (x *SbomReport) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[43]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3673,7 +3931,7 @@ func (x *SbomReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SbomReport.ProtoReflect.Descriptor instead.
 func (*SbomReport) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{43}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SbomReport) GetScanId() string {
@@ -3802,7 +4060,7 @@ type Misconfig struct {
 
 func (x *Misconfig) Reset() {
 	*x = Misconfig{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[44]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3814,7 +4072,7 @@ func (x *Misconfig) String() string {
 func (*Misconfig) ProtoMessage() {}
 
 func (x *Misconfig) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[44]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3827,7 +4085,7 @@ func (x *Misconfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Misconfig.ProtoReflect.Descriptor instead.
 func (*Misconfig) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{44}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *Misconfig) GetContainerId() string {
@@ -3869,7 +4127,7 @@ type ConntrackStatus struct {
 
 func (x *ConntrackStatus) Reset() {
 	*x = ConntrackStatus{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3881,7 +4139,7 @@ func (x *ConntrackStatus) String() string {
 func (*ConntrackStatus) ProtoMessage() {}
 
 func (x *ConntrackStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3894,7 +4152,7 @@ func (x *ConntrackStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConntrackStatus.ProtoReflect.Descriptor instead.
 func (*ConntrackStatus) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{45}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ConntrackStatus) GetState() string {
@@ -3931,7 +4189,7 @@ type SecurityReport struct {
 
 func (x *SecurityReport) Reset() {
 	*x = SecurityReport{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4201,7 @@ func (x *SecurityReport) String() string {
 func (*SecurityReport) ProtoMessage() {}
 
 func (x *SecurityReport) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4214,7 @@ func (x *SecurityReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityReport.ProtoReflect.Descriptor instead.
 func (*SecurityReport) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{46}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SecurityReport) GetTakenUnixMs() int64 {
@@ -3993,7 +4251,7 @@ type OutboundConn struct {
 
 func (x *OutboundConn) Reset() {
 	*x = OutboundConn{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4005,7 +4263,7 @@ func (x *OutboundConn) String() string {
 func (*OutboundConn) ProtoMessage() {}
 
 func (x *OutboundConn) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4018,7 +4276,7 @@ func (x *OutboundConn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutboundConn.ProtoReflect.Descriptor instead.
 func (*OutboundConn) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{47}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *OutboundConn) GetContainerId() string {
@@ -4068,7 +4326,7 @@ type OutboundBatch struct {
 
 func (x *OutboundBatch) Reset() {
 	*x = OutboundBatch{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4080,7 +4338,7 @@ func (x *OutboundBatch) String() string {
 func (*OutboundBatch) ProtoMessage() {}
 
 func (x *OutboundBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4093,7 +4351,7 @@ func (x *OutboundBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutboundBatch.ProtoReflect.Descriptor instead.
 func (*OutboundBatch) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{48}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *OutboundBatch) GetWindowStartUnixMs() int64 {
@@ -4139,7 +4397,7 @@ type ImageCandidate struct {
 
 func (x *ImageCandidate) Reset() {
 	*x = ImageCandidate{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4151,7 +4409,7 @@ func (x *ImageCandidate) String() string {
 func (*ImageCandidate) ProtoMessage() {}
 
 func (x *ImageCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4164,7 +4422,7 @@ func (x *ImageCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCandidate.ProtoReflect.Descriptor instead.
 func (*ImageCandidate) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{49}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ImageCandidate) GetContainerId() string {
@@ -4225,7 +4483,7 @@ type ImageCandidates struct {
 
 func (x *ImageCandidates) Reset() {
 	*x = ImageCandidates{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4237,7 +4495,7 @@ func (x *ImageCandidates) String() string {
 func (*ImageCandidates) ProtoMessage() {}
 
 func (x *ImageCandidates) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4250,7 +4508,7 @@ func (x *ImageCandidates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCandidates.ProtoReflect.Descriptor instead.
 func (*ImageCandidates) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{50}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ImageCandidates) GetCandidates() []*ImageCandidate {
@@ -4280,7 +4538,7 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x04arch\x18\x04 \x01(\tR\x04arch\x12%\n" +
 	"\x0edocker_version\x18\x05 \x01(\tR\rdockerVersion\x12#\n" +
 	"\ragent_version\x18\x06 \x01(\tR\fagentVersion\x12\x12\n" +
-	"\x04mode\x18\a \x01(\tR\x04mode\"\xa4\a\n" +
+	"\x04mode\x18\a \x01(\tR\x04mode\"\xe7\a\n" +
 	"\x0eConnectRequest\x12.\n" +
 	"\x05hello\x18\x01 \x01(\v2\x16.haetae.agent.v1.HelloH\x00R\x05hello\x12:\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1a.haetae.agent.v1.HeartbeatH\x00R\theartbeat\x128\n" +
@@ -4298,7 +4556,8 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fsecurity_report\x18\v \x01(\v2\x1f.haetae.agent.v1.SecurityReportH\x00R\x0esecurityReport\x12G\n" +
 	"\x0eoutbound_batch\x18\f \x01(\v2\x1e.haetae.agent.v1.OutboundBatchH\x00R\routboundBatch\x12M\n" +
 	"\x10image_candidates\x18\r \x01(\v2 .haetae.agent.v1.ImageCandidatesH\x00R\x0fimageCandidates\x12W\n" +
-	"\x11renew_certificate\x18\x0e \x01(\v2(.haetae.agent.v1.RenewCertificateRequestH\x00R\x10renewCertificateB\x05\n" +
+	"\x11renew_certificate\x18\x0e \x01(\v2(.haetae.agent.v1.RenewCertificateRequestH\x00R\x10renewCertificate\x12A\n" +
+	"\fupdate_event\x18\x0f \x01(\v2\x1c.haetae.agent.v1.UpdateEventH\x00R\vupdateEventB\x05\n" +
 	"\x03msg\"\xf7\x02\n" +
 	"\x0fConnectResponse\x124\n" +
 	"\awelcome\x18\x01 \x01(\v2\x18.haetae.agent.v1.WelcomeH\x00R\awelcome\x124\n" +
@@ -4322,7 +4581,7 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\bautonomy\x18\x02 \x01(\tR\bautonomy\"-\n" +
 	"\tHeartbeat\x12 \n" +
 	"\fsent_unix_ms\x18\x01 \x01(\x03R\n" +
-	"sentUnixMs\"\xe2\x04\n" +
+	"sentUnixMs\"\xab\x05\n" +
 	"\aCommand\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x04ping\x18\x02 \x01(\v2\x15.haetae.agent.v1.PingH\x00R\x04ping\x12;\n" +
@@ -4336,7 +4595,8 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"pull_image\x18\b \x01(\v2\x1a.haetae.agent.v1.PullImageH\x00R\tpullImage\x12P\n" +
 	"\x11restart_container\x18\n" +
-	" \x01(\v2!.haetae.agent.v1.RestartContainerH\x00R\x10restartContainer\x12D\n" +
+	" \x01(\v2!.haetae.agent.v1.RestartContainerH\x00R\x10restartContainer\x12G\n" +
+	"\x0eupdate_service\x18\v \x01(\v2\x1e.haetae.agent.v1.UpdateServiceH\x00R\rupdateService\x12D\n" +
 	"\rauthorization\x18\t \x01(\x0e2\x1e.haetae.agent.v1.AuthorizationR\rauthorizationB\x06\n" +
 	"\x04kind\"5\n" +
 	"\x10RestartContainer\x12!\n" +
@@ -4525,7 +4785,20 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x06digest\x18\x02 \x01(\tR\x06digest\x12\x1f\n" +
 	"\vallow_young\x18\x03 \x01(\bR\n" +
 	"allowYoung\x12\"\n" +
-	"\rmin_age_hours\x18\x04 \x01(\rR\vminAgeHours\"c\n" +
+	"\rmin_age_hours\x18\x04 \x01(\rR\vminAgeHours\"\xdf\x01\n" +
+	"\rUpdateService\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12!\n" +
+	"\fcontainer_id\x18\x02 \x01(\tR\vcontainerId\x12\x1b\n" +
+	"\timage_ref\x18\x03 \x01(\tR\bimageRef\x12%\n" +
+	"\x0erunning_digest\x18\x04 \x01(\tR\rrunningDigest\x12)\n" +
+	"\x10candidate_digest\x18\x05 \x01(\tR\x0fcandidateDigest\x12%\n" +
+	"\x0ehealth_seconds\x18\x06 \x01(\rR\rhealthSeconds\"\x8e\x01\n" +
+	"\vUpdateEvent\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x122\n" +
+	"\x05phase\x18\x02 \x01(\x0e2\x1c.haetae.agent.v1.UpdatePhaseR\x05phase\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x1c\n" +
+	"\n" +
+	"at_unix_ms\x18\x04 \x01(\x03R\batUnixMs\"c\n" +
 	"\vSbomPackage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
@@ -4615,7 +4888,17 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x19DEPLOY_PHASE_ROLLING_BACK\x10\b\x12\x1c\n" +
 	"\x18DEPLOY_PHASE_ROLLED_BACK\x10\t\x12 \n" +
 	"\x1cDEPLOY_PHASE_ROLLBACK_FAILED\x10\n" +
-	"2\xb2\x01\n" +
+	"*\x8c\x02\n" +
+	"\vUpdatePhase\x12\x1c\n" +
+	"\x18UPDATE_PHASE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14UPDATE_PHASE_PULLING\x10\x01\x12\x19\n" +
+	"\x15UPDATE_PHASE_STARTING\x10\x02\x12\x18\n" +
+	"\x14UPDATE_PHASE_HEALTHY\x10\x03\x12\x1d\n" +
+	"\x19UPDATE_PHASE_ROLLING_BACK\x10\x04\x12\x1c\n" +
+	"\x18UPDATE_PHASE_ROLLED_BACK\x10\x05\x12 \n" +
+	"\x1cUPDATE_PHASE_ROLLBACK_FAILED\x10\x06\x12\x17\n" +
+	"\x13UPDATE_PHASE_FAILED\x10\a\x12\x18\n" +
+	"\x14UPDATE_PHASE_REFUSED\x10\b2\xb2\x01\n" +
 	"\x13AgentGatewayService\x12I\n" +
 	"\x06Enroll\x12\x1e.haetae.agent.v1.EnrollRequest\x1a\x1f.haetae.agent.v1.EnrollResponse\x12P\n" +
 	"\aConnect\x12\x1f.haetae.agent.v1.ConnectRequest\x1a .haetae.agent.v1.ConnectResponse(\x010\x01BCZAgithub.com/alexseymer/haetae/internal/gen/haetae/agent/v1;agentv1b\x06proto3"
@@ -4632,128 +4915,134 @@ func file_haetae_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_haetae_agent_v1_agent_proto_rawDescData
 }
 
-var file_haetae_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_haetae_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
+var file_haetae_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_haetae_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_haetae_agent_v1_agent_proto_goTypes = []any{
 	(Authorization)(0),               // 0: haetae.agent.v1.Authorization
 	(LogLevel)(0),                    // 1: haetae.agent.v1.LogLevel
 	(DeployPhase)(0),                 // 2: haetae.agent.v1.DeployPhase
-	(*EnrollRequest)(nil),            // 3: haetae.agent.v1.EnrollRequest
-	(*EnrollResponse)(nil),           // 4: haetae.agent.v1.EnrollResponse
-	(*HostInfo)(nil),                 // 5: haetae.agent.v1.HostInfo
-	(*ConnectRequest)(nil),           // 6: haetae.agent.v1.ConnectRequest
-	(*ConnectResponse)(nil),          // 7: haetae.agent.v1.ConnectResponse
-	(*Policy)(nil),                   // 8: haetae.agent.v1.Policy
-	(*RenewCertificateRequest)(nil),  // 9: haetae.agent.v1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil), // 10: haetae.agent.v1.RenewCertificateResponse
-	(*Hello)(nil),                    // 11: haetae.agent.v1.Hello
-	(*Welcome)(nil),                  // 12: haetae.agent.v1.Welcome
-	(*Heartbeat)(nil),                // 13: haetae.agent.v1.Heartbeat
-	(*Command)(nil),                  // 14: haetae.agent.v1.Command
-	(*RestartContainer)(nil),         // 15: haetae.agent.v1.RestartContainer
-	(*Ping)(nil),                     // 16: haetae.agent.v1.Ping
-	(*QueryLogs)(nil),                // 17: haetae.agent.v1.QueryLogs
-	(*CommandResult)(nil),            // 18: haetae.agent.v1.CommandResult
-	(*LogLines)(nil),                 // 19: haetae.agent.v1.LogLines
-	(*LogLine)(nil),                  // 20: haetae.agent.v1.LogLine
-	(*StateSnapshot)(nil),            // 21: haetae.agent.v1.StateSnapshot
-	(*ContainerState)(nil),           // 22: haetae.agent.v1.ContainerState
-	(*PortMapping)(nil),              // 23: haetae.agent.v1.PortMapping
-	(*MetricsBatch)(nil),             // 24: haetae.agent.v1.MetricsBatch
-	(*HostMetricSample)(nil),         // 25: haetae.agent.v1.HostMetricSample
-	(*ContainerMetricSample)(nil),    // 26: haetae.agent.v1.ContainerMetricSample
-	(*LogBatch)(nil),                 // 27: haetae.agent.v1.LogBatch
-	(*LogEvent)(nil),                 // 28: haetae.agent.v1.LogEvent
-	(*TemplateCandidate)(nil),        // 29: haetae.agent.v1.TemplateCandidate
-	(*LogStats)(nil),                 // 30: haetae.agent.v1.LogStats
-	(*GreenSet)(nil),                 // 31: haetae.agent.v1.GreenSet
-	(*Deploy)(nil),                   // 32: haetae.agent.v1.Deploy
-	(*Version)(nil),                  // 33: haetae.agent.v1.Version
-	(*GitSource)(nil),                // 34: haetae.agent.v1.GitSource
-	(*InlineCompose)(nil),            // 35: haetae.agent.v1.InlineCompose
-	(*RemoveProject)(nil),            // 36: haetae.agent.v1.RemoveProject
-	(*DeployEvent)(nil),              // 37: haetae.agent.v1.DeployEvent
-	(*DeployLog)(nil),                // 38: haetae.agent.v1.DeployLog
-	(*BranchUpdate)(nil),             // 39: haetae.agent.v1.BranchUpdate
-	(*WatchSet)(nil),                 // 40: haetae.agent.v1.WatchSet
-	(*WatchedBranch)(nil),            // 41: haetae.agent.v1.WatchedBranch
-	(*ScanContainer)(nil),            // 42: haetae.agent.v1.ScanContainer
-	(*ScanImage)(nil),                // 43: haetae.agent.v1.ScanImage
-	(*PullImage)(nil),                // 44: haetae.agent.v1.PullImage
-	(*SbomPackage)(nil),              // 45: haetae.agent.v1.SbomPackage
-	(*SbomReport)(nil),               // 46: haetae.agent.v1.SbomReport
-	(*Misconfig)(nil),                // 47: haetae.agent.v1.Misconfig
-	(*ConntrackStatus)(nil),          // 48: haetae.agent.v1.ConntrackStatus
-	(*SecurityReport)(nil),           // 49: haetae.agent.v1.SecurityReport
-	(*OutboundConn)(nil),             // 50: haetae.agent.v1.OutboundConn
-	(*OutboundBatch)(nil),            // 51: haetae.agent.v1.OutboundBatch
-	(*ImageCandidate)(nil),           // 52: haetae.agent.v1.ImageCandidate
-	(*ImageCandidates)(nil),          // 53: haetae.agent.v1.ImageCandidates
+	(UpdatePhase)(0),                 // 3: haetae.agent.v1.UpdatePhase
+	(*EnrollRequest)(nil),            // 4: haetae.agent.v1.EnrollRequest
+	(*EnrollResponse)(nil),           // 5: haetae.agent.v1.EnrollResponse
+	(*HostInfo)(nil),                 // 6: haetae.agent.v1.HostInfo
+	(*ConnectRequest)(nil),           // 7: haetae.agent.v1.ConnectRequest
+	(*ConnectResponse)(nil),          // 8: haetae.agent.v1.ConnectResponse
+	(*Policy)(nil),                   // 9: haetae.agent.v1.Policy
+	(*RenewCertificateRequest)(nil),  // 10: haetae.agent.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil), // 11: haetae.agent.v1.RenewCertificateResponse
+	(*Hello)(nil),                    // 12: haetae.agent.v1.Hello
+	(*Welcome)(nil),                  // 13: haetae.agent.v1.Welcome
+	(*Heartbeat)(nil),                // 14: haetae.agent.v1.Heartbeat
+	(*Command)(nil),                  // 15: haetae.agent.v1.Command
+	(*RestartContainer)(nil),         // 16: haetae.agent.v1.RestartContainer
+	(*Ping)(nil),                     // 17: haetae.agent.v1.Ping
+	(*QueryLogs)(nil),                // 18: haetae.agent.v1.QueryLogs
+	(*CommandResult)(nil),            // 19: haetae.agent.v1.CommandResult
+	(*LogLines)(nil),                 // 20: haetae.agent.v1.LogLines
+	(*LogLine)(nil),                  // 21: haetae.agent.v1.LogLine
+	(*StateSnapshot)(nil),            // 22: haetae.agent.v1.StateSnapshot
+	(*ContainerState)(nil),           // 23: haetae.agent.v1.ContainerState
+	(*PortMapping)(nil),              // 24: haetae.agent.v1.PortMapping
+	(*MetricsBatch)(nil),             // 25: haetae.agent.v1.MetricsBatch
+	(*HostMetricSample)(nil),         // 26: haetae.agent.v1.HostMetricSample
+	(*ContainerMetricSample)(nil),    // 27: haetae.agent.v1.ContainerMetricSample
+	(*LogBatch)(nil),                 // 28: haetae.agent.v1.LogBatch
+	(*LogEvent)(nil),                 // 29: haetae.agent.v1.LogEvent
+	(*TemplateCandidate)(nil),        // 30: haetae.agent.v1.TemplateCandidate
+	(*LogStats)(nil),                 // 31: haetae.agent.v1.LogStats
+	(*GreenSet)(nil),                 // 32: haetae.agent.v1.GreenSet
+	(*Deploy)(nil),                   // 33: haetae.agent.v1.Deploy
+	(*Version)(nil),                  // 34: haetae.agent.v1.Version
+	(*GitSource)(nil),                // 35: haetae.agent.v1.GitSource
+	(*InlineCompose)(nil),            // 36: haetae.agent.v1.InlineCompose
+	(*RemoveProject)(nil),            // 37: haetae.agent.v1.RemoveProject
+	(*DeployEvent)(nil),              // 38: haetae.agent.v1.DeployEvent
+	(*DeployLog)(nil),                // 39: haetae.agent.v1.DeployLog
+	(*BranchUpdate)(nil),             // 40: haetae.agent.v1.BranchUpdate
+	(*WatchSet)(nil),                 // 41: haetae.agent.v1.WatchSet
+	(*WatchedBranch)(nil),            // 42: haetae.agent.v1.WatchedBranch
+	(*ScanContainer)(nil),            // 43: haetae.agent.v1.ScanContainer
+	(*ScanImage)(nil),                // 44: haetae.agent.v1.ScanImage
+	(*PullImage)(nil),                // 45: haetae.agent.v1.PullImage
+	(*UpdateService)(nil),            // 46: haetae.agent.v1.UpdateService
+	(*UpdateEvent)(nil),              // 47: haetae.agent.v1.UpdateEvent
+	(*SbomPackage)(nil),              // 48: haetae.agent.v1.SbomPackage
+	(*SbomReport)(nil),               // 49: haetae.agent.v1.SbomReport
+	(*Misconfig)(nil),                // 50: haetae.agent.v1.Misconfig
+	(*ConntrackStatus)(nil),          // 51: haetae.agent.v1.ConntrackStatus
+	(*SecurityReport)(nil),           // 52: haetae.agent.v1.SecurityReport
+	(*OutboundConn)(nil),             // 53: haetae.agent.v1.OutboundConn
+	(*OutboundBatch)(nil),            // 54: haetae.agent.v1.OutboundBatch
+	(*ImageCandidate)(nil),           // 55: haetae.agent.v1.ImageCandidate
+	(*ImageCandidates)(nil),          // 56: haetae.agent.v1.ImageCandidates
 }
 var file_haetae_agent_v1_agent_proto_depIdxs = []int32{
-	5,  // 0: haetae.agent.v1.EnrollRequest.host:type_name -> haetae.agent.v1.HostInfo
-	11, // 1: haetae.agent.v1.ConnectRequest.hello:type_name -> haetae.agent.v1.Hello
-	13, // 2: haetae.agent.v1.ConnectRequest.heartbeat:type_name -> haetae.agent.v1.Heartbeat
-	18, // 3: haetae.agent.v1.ConnectRequest.result:type_name -> haetae.agent.v1.CommandResult
-	21, // 4: haetae.agent.v1.ConnectRequest.state:type_name -> haetae.agent.v1.StateSnapshot
-	24, // 5: haetae.agent.v1.ConnectRequest.metrics:type_name -> haetae.agent.v1.MetricsBatch
-	27, // 6: haetae.agent.v1.ConnectRequest.logs:type_name -> haetae.agent.v1.LogBatch
-	37, // 7: haetae.agent.v1.ConnectRequest.deploy_event:type_name -> haetae.agent.v1.DeployEvent
-	38, // 8: haetae.agent.v1.ConnectRequest.deploy_log:type_name -> haetae.agent.v1.DeployLog
-	39, // 9: haetae.agent.v1.ConnectRequest.branch_update:type_name -> haetae.agent.v1.BranchUpdate
-	46, // 10: haetae.agent.v1.ConnectRequest.sbom_report:type_name -> haetae.agent.v1.SbomReport
-	49, // 11: haetae.agent.v1.ConnectRequest.security_report:type_name -> haetae.agent.v1.SecurityReport
-	51, // 12: haetae.agent.v1.ConnectRequest.outbound_batch:type_name -> haetae.agent.v1.OutboundBatch
-	53, // 13: haetae.agent.v1.ConnectRequest.image_candidates:type_name -> haetae.agent.v1.ImageCandidates
-	9,  // 14: haetae.agent.v1.ConnectRequest.renew_certificate:type_name -> haetae.agent.v1.RenewCertificateRequest
-	12, // 15: haetae.agent.v1.ConnectResponse.welcome:type_name -> haetae.agent.v1.Welcome
-	14, // 16: haetae.agent.v1.ConnectResponse.command:type_name -> haetae.agent.v1.Command
-	31, // 17: haetae.agent.v1.ConnectResponse.green:type_name -> haetae.agent.v1.GreenSet
-	40, // 18: haetae.agent.v1.ConnectResponse.watch:type_name -> haetae.agent.v1.WatchSet
-	8,  // 19: haetae.agent.v1.ConnectResponse.policy:type_name -> haetae.agent.v1.Policy
-	10, // 20: haetae.agent.v1.ConnectResponse.renew_certificate:type_name -> haetae.agent.v1.RenewCertificateResponse
-	5,  // 21: haetae.agent.v1.Hello.host:type_name -> haetae.agent.v1.HostInfo
-	16, // 22: haetae.agent.v1.Command.ping:type_name -> haetae.agent.v1.Ping
-	17, // 23: haetae.agent.v1.Command.query_logs:type_name -> haetae.agent.v1.QueryLogs
-	32, // 24: haetae.agent.v1.Command.deploy:type_name -> haetae.agent.v1.Deploy
-	36, // 25: haetae.agent.v1.Command.remove_project:type_name -> haetae.agent.v1.RemoveProject
-	42, // 26: haetae.agent.v1.Command.scan_container:type_name -> haetae.agent.v1.ScanContainer
-	43, // 27: haetae.agent.v1.Command.scan_image:type_name -> haetae.agent.v1.ScanImage
-	44, // 28: haetae.agent.v1.Command.pull_image:type_name -> haetae.agent.v1.PullImage
-	15, // 29: haetae.agent.v1.Command.restart_container:type_name -> haetae.agent.v1.RestartContainer
-	0,  // 30: haetae.agent.v1.Command.authorization:type_name -> haetae.agent.v1.Authorization
-	19, // 31: haetae.agent.v1.CommandResult.log_lines:type_name -> haetae.agent.v1.LogLines
-	20, // 32: haetae.agent.v1.LogLines.lines:type_name -> haetae.agent.v1.LogLine
-	22, // 33: haetae.agent.v1.StateSnapshot.containers:type_name -> haetae.agent.v1.ContainerState
-	23, // 34: haetae.agent.v1.ContainerState.ports:type_name -> haetae.agent.v1.PortMapping
-	25, // 35: haetae.agent.v1.MetricsBatch.host:type_name -> haetae.agent.v1.HostMetricSample
-	26, // 36: haetae.agent.v1.MetricsBatch.containers:type_name -> haetae.agent.v1.ContainerMetricSample
-	28, // 37: haetae.agent.v1.LogBatch.events:type_name -> haetae.agent.v1.LogEvent
-	29, // 38: haetae.agent.v1.LogBatch.candidates:type_name -> haetae.agent.v1.TemplateCandidate
-	30, // 39: haetae.agent.v1.LogBatch.stats:type_name -> haetae.agent.v1.LogStats
-	1,  // 40: haetae.agent.v1.LogEvent.level:type_name -> haetae.agent.v1.LogLevel
-	1,  // 41: haetae.agent.v1.TemplateCandidate.level:type_name -> haetae.agent.v1.LogLevel
-	34, // 42: haetae.agent.v1.Deploy.git:type_name -> haetae.agent.v1.GitSource
-	35, // 43: haetae.agent.v1.Deploy.inline:type_name -> haetae.agent.v1.InlineCompose
-	33, // 44: haetae.agent.v1.Deploy.last_healthy:type_name -> haetae.agent.v1.Version
-	34, // 45: haetae.agent.v1.Version.git:type_name -> haetae.agent.v1.GitSource
-	35, // 46: haetae.agent.v1.Version.inline:type_name -> haetae.agent.v1.InlineCompose
-	2,  // 47: haetae.agent.v1.DeployEvent.phase:type_name -> haetae.agent.v1.DeployPhase
-	41, // 48: haetae.agent.v1.WatchSet.branches:type_name -> haetae.agent.v1.WatchedBranch
-	45, // 49: haetae.agent.v1.SbomReport.packages:type_name -> haetae.agent.v1.SbomPackage
-	47, // 50: haetae.agent.v1.SecurityReport.misconfigs:type_name -> haetae.agent.v1.Misconfig
-	48, // 51: haetae.agent.v1.SecurityReport.conntrack:type_name -> haetae.agent.v1.ConntrackStatus
-	50, // 52: haetae.agent.v1.OutboundBatch.conns:type_name -> haetae.agent.v1.OutboundConn
-	52, // 53: haetae.agent.v1.ImageCandidates.candidates:type_name -> haetae.agent.v1.ImageCandidate
-	3,  // 54: haetae.agent.v1.AgentGatewayService.Enroll:input_type -> haetae.agent.v1.EnrollRequest
-	6,  // 55: haetae.agent.v1.AgentGatewayService.Connect:input_type -> haetae.agent.v1.ConnectRequest
-	4,  // 56: haetae.agent.v1.AgentGatewayService.Enroll:output_type -> haetae.agent.v1.EnrollResponse
-	7,  // 57: haetae.agent.v1.AgentGatewayService.Connect:output_type -> haetae.agent.v1.ConnectResponse
-	56, // [56:58] is the sub-list for method output_type
-	54, // [54:56] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	6,  // 0: haetae.agent.v1.EnrollRequest.host:type_name -> haetae.agent.v1.HostInfo
+	12, // 1: haetae.agent.v1.ConnectRequest.hello:type_name -> haetae.agent.v1.Hello
+	14, // 2: haetae.agent.v1.ConnectRequest.heartbeat:type_name -> haetae.agent.v1.Heartbeat
+	19, // 3: haetae.agent.v1.ConnectRequest.result:type_name -> haetae.agent.v1.CommandResult
+	22, // 4: haetae.agent.v1.ConnectRequest.state:type_name -> haetae.agent.v1.StateSnapshot
+	25, // 5: haetae.agent.v1.ConnectRequest.metrics:type_name -> haetae.agent.v1.MetricsBatch
+	28, // 6: haetae.agent.v1.ConnectRequest.logs:type_name -> haetae.agent.v1.LogBatch
+	38, // 7: haetae.agent.v1.ConnectRequest.deploy_event:type_name -> haetae.agent.v1.DeployEvent
+	39, // 8: haetae.agent.v1.ConnectRequest.deploy_log:type_name -> haetae.agent.v1.DeployLog
+	40, // 9: haetae.agent.v1.ConnectRequest.branch_update:type_name -> haetae.agent.v1.BranchUpdate
+	49, // 10: haetae.agent.v1.ConnectRequest.sbom_report:type_name -> haetae.agent.v1.SbomReport
+	52, // 11: haetae.agent.v1.ConnectRequest.security_report:type_name -> haetae.agent.v1.SecurityReport
+	54, // 12: haetae.agent.v1.ConnectRequest.outbound_batch:type_name -> haetae.agent.v1.OutboundBatch
+	56, // 13: haetae.agent.v1.ConnectRequest.image_candidates:type_name -> haetae.agent.v1.ImageCandidates
+	10, // 14: haetae.agent.v1.ConnectRequest.renew_certificate:type_name -> haetae.agent.v1.RenewCertificateRequest
+	47, // 15: haetae.agent.v1.ConnectRequest.update_event:type_name -> haetae.agent.v1.UpdateEvent
+	13, // 16: haetae.agent.v1.ConnectResponse.welcome:type_name -> haetae.agent.v1.Welcome
+	15, // 17: haetae.agent.v1.ConnectResponse.command:type_name -> haetae.agent.v1.Command
+	32, // 18: haetae.agent.v1.ConnectResponse.green:type_name -> haetae.agent.v1.GreenSet
+	41, // 19: haetae.agent.v1.ConnectResponse.watch:type_name -> haetae.agent.v1.WatchSet
+	9,  // 20: haetae.agent.v1.ConnectResponse.policy:type_name -> haetae.agent.v1.Policy
+	11, // 21: haetae.agent.v1.ConnectResponse.renew_certificate:type_name -> haetae.agent.v1.RenewCertificateResponse
+	6,  // 22: haetae.agent.v1.Hello.host:type_name -> haetae.agent.v1.HostInfo
+	17, // 23: haetae.agent.v1.Command.ping:type_name -> haetae.agent.v1.Ping
+	18, // 24: haetae.agent.v1.Command.query_logs:type_name -> haetae.agent.v1.QueryLogs
+	33, // 25: haetae.agent.v1.Command.deploy:type_name -> haetae.agent.v1.Deploy
+	37, // 26: haetae.agent.v1.Command.remove_project:type_name -> haetae.agent.v1.RemoveProject
+	43, // 27: haetae.agent.v1.Command.scan_container:type_name -> haetae.agent.v1.ScanContainer
+	44, // 28: haetae.agent.v1.Command.scan_image:type_name -> haetae.agent.v1.ScanImage
+	45, // 29: haetae.agent.v1.Command.pull_image:type_name -> haetae.agent.v1.PullImage
+	16, // 30: haetae.agent.v1.Command.restart_container:type_name -> haetae.agent.v1.RestartContainer
+	46, // 31: haetae.agent.v1.Command.update_service:type_name -> haetae.agent.v1.UpdateService
+	0,  // 32: haetae.agent.v1.Command.authorization:type_name -> haetae.agent.v1.Authorization
+	20, // 33: haetae.agent.v1.CommandResult.log_lines:type_name -> haetae.agent.v1.LogLines
+	21, // 34: haetae.agent.v1.LogLines.lines:type_name -> haetae.agent.v1.LogLine
+	23, // 35: haetae.agent.v1.StateSnapshot.containers:type_name -> haetae.agent.v1.ContainerState
+	24, // 36: haetae.agent.v1.ContainerState.ports:type_name -> haetae.agent.v1.PortMapping
+	26, // 37: haetae.agent.v1.MetricsBatch.host:type_name -> haetae.agent.v1.HostMetricSample
+	27, // 38: haetae.agent.v1.MetricsBatch.containers:type_name -> haetae.agent.v1.ContainerMetricSample
+	29, // 39: haetae.agent.v1.LogBatch.events:type_name -> haetae.agent.v1.LogEvent
+	30, // 40: haetae.agent.v1.LogBatch.candidates:type_name -> haetae.agent.v1.TemplateCandidate
+	31, // 41: haetae.agent.v1.LogBatch.stats:type_name -> haetae.agent.v1.LogStats
+	1,  // 42: haetae.agent.v1.LogEvent.level:type_name -> haetae.agent.v1.LogLevel
+	1,  // 43: haetae.agent.v1.TemplateCandidate.level:type_name -> haetae.agent.v1.LogLevel
+	35, // 44: haetae.agent.v1.Deploy.git:type_name -> haetae.agent.v1.GitSource
+	36, // 45: haetae.agent.v1.Deploy.inline:type_name -> haetae.agent.v1.InlineCompose
+	34, // 46: haetae.agent.v1.Deploy.last_healthy:type_name -> haetae.agent.v1.Version
+	35, // 47: haetae.agent.v1.Version.git:type_name -> haetae.agent.v1.GitSource
+	36, // 48: haetae.agent.v1.Version.inline:type_name -> haetae.agent.v1.InlineCompose
+	2,  // 49: haetae.agent.v1.DeployEvent.phase:type_name -> haetae.agent.v1.DeployPhase
+	42, // 50: haetae.agent.v1.WatchSet.branches:type_name -> haetae.agent.v1.WatchedBranch
+	3,  // 51: haetae.agent.v1.UpdateEvent.phase:type_name -> haetae.agent.v1.UpdatePhase
+	48, // 52: haetae.agent.v1.SbomReport.packages:type_name -> haetae.agent.v1.SbomPackage
+	50, // 53: haetae.agent.v1.SecurityReport.misconfigs:type_name -> haetae.agent.v1.Misconfig
+	51, // 54: haetae.agent.v1.SecurityReport.conntrack:type_name -> haetae.agent.v1.ConntrackStatus
+	53, // 55: haetae.agent.v1.OutboundBatch.conns:type_name -> haetae.agent.v1.OutboundConn
+	55, // 56: haetae.agent.v1.ImageCandidates.candidates:type_name -> haetae.agent.v1.ImageCandidate
+	4,  // 57: haetae.agent.v1.AgentGatewayService.Enroll:input_type -> haetae.agent.v1.EnrollRequest
+	7,  // 58: haetae.agent.v1.AgentGatewayService.Connect:input_type -> haetae.agent.v1.ConnectRequest
+	5,  // 59: haetae.agent.v1.AgentGatewayService.Enroll:output_type -> haetae.agent.v1.EnrollResponse
+	8,  // 60: haetae.agent.v1.AgentGatewayService.Connect:output_type -> haetae.agent.v1.ConnectResponse
+	59, // [59:61] is the sub-list for method output_type
+	57, // [57:59] is the sub-list for method input_type
+	57, // [57:57] is the sub-list for extension type_name
+	57, // [57:57] is the sub-list for extension extendee
+	0,  // [0:57] is the sub-list for field type_name
 }
 
 func init() { file_haetae_agent_v1_agent_proto_init() }
@@ -4776,6 +5065,7 @@ func file_haetae_agent_v1_agent_proto_init() {
 		(*ConnectRequest_OutboundBatch)(nil),
 		(*ConnectRequest_ImageCandidates)(nil),
 		(*ConnectRequest_RenewCertificate)(nil),
+		(*ConnectRequest_UpdateEvent)(nil),
 	}
 	file_haetae_agent_v1_agent_proto_msgTypes[4].OneofWrappers = []any{
 		(*ConnectResponse_Welcome)(nil),
@@ -4794,6 +5084,7 @@ func file_haetae_agent_v1_agent_proto_init() {
 		(*Command_ScanImage)(nil),
 		(*Command_PullImage)(nil),
 		(*Command_RestartContainer)(nil),
+		(*Command_UpdateService)(nil),
 	}
 	file_haetae_agent_v1_agent_proto_msgTypes[15].OneofWrappers = []any{
 		(*CommandResult_LogLines)(nil),
@@ -4811,8 +5102,8 @@ func file_haetae_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_haetae_agent_v1_agent_proto_rawDesc), len(file_haetae_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   51,
+			NumEnums:      4,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
