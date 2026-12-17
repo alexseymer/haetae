@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -128,9 +129,41 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 		}
 		return n
 	}
-	waitFor(t, 30*time.Second, "all warnings and errors stored", func() bool {
-		return sum(store.LevelError, store.LevelFatal) == producedErr && sum(store.LevelWarn, store.LevelWarn) == producedWarn
-	})
+	counts := func() (gotErr, gotWarn int) {
+		return sum(store.LevelError, store.LevelFatal), sum(store.LevelWarn, store.LevelWarn)
+	}
+	// pollUntil checks like waitFor: every 100 ms until the limit, and no
+	// further check after it. It returns the numbers of its last check.
+	pollUntil := func(limit time.Duration) (ok bool, gotErr, gotWarn int) {
+		deadline := time.Now().Add(limit)
+		for time.Now().Before(deadline) {
+			gotErr, gotWarn = counts()
+			if gotErr == producedErr && gotWarn == producedWarn {
+				return true, gotErr, gotWarn
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false, gotErr, gotWarn
+	}
+	if ok, gotErr, gotWarn := pollUntil(30 * time.Second); !ok {
+		// Say whether the lines are late (the numbers catch up within a
+		// minute more) or not. The test still fails: the 30 s are the limit.
+		caughtUp, laterErr, laterWarn := pollUntil(60 * time.Second)
+		msg := fmt.Sprintf("timed out after 30s waiting for all warnings and errors stored: "+
+			"after 30s errors %d of %d, warnings %d of %d; after a further 60s errors %d, warnings %d (caught up: %v)",
+			gotErr, producedErr, gotWarn, producedWarn, laterErr, laterWarn, caughtUp)
+		// These are the numbers of the last stats report the server stored,
+		// not live agent counters. A report travels with a batch that was
+		// sent, so a batch held back (for example after a redaction timeout)
+		// does not update them.
+		if st, err := e.st.GetLogStats(ctx, e.org.ID, hostID); err != nil {
+			msg += fmt.Sprintf("; last stored agent report: unavailable (%v)", err)
+		} else {
+			msg += fmt.Sprintf("; last stored agent report: lines in %d, skipped %d, events out %d, redaction failures %d, lines dropped %d",
+				st.LinesIn, st.LinesSkipped, st.EventsOut, st.RedactionFailures, st.LinesDropped)
+		}
+		t.Fatal(msg)
+	}
 	t.Logf("MEASURE S5 warn/error lines produced=%d stored=%d", producedErr+producedWarn,
 		sum(store.LevelError, store.LevelFatal)+sum(store.LevelWarn, store.LevelWarn))
 
