@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +25,7 @@ import (
 	"github.com/alexseymer/haetae/internal/server"
 	"github.com/alexseymer/haetae/internal/store"
 	"github.com/alexseymer/haetae/internal/store/storetest"
+	"github.com/alexseymer/haetae/internal/testports"
 )
 
 const (
@@ -242,13 +242,7 @@ func (e *benchEnv) waitConnected(id string, want bool, timeout time.Duration) {
 
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	return testports.Addr(t)
 }
 
 func requireDocker(t *testing.T) {

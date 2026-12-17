@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/alexseymer/haetae/internal/store/storetest"
+	"github.com/alexseymer/haetae/internal/testports"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -489,13 +489,7 @@ func ensureImage(t *testing.T, ref string) {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	addr := ln.Addr().String()
-	return addr[strings.LastIndex(addr, ":")+1:]
+	return testports.Port(t)
 }
 
 func shortID() string {

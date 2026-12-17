@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -21,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alexseymer/haetae/internal/testports"
 )
 
 const (
@@ -430,13 +431,7 @@ func repoRoot(t *testing.T) string {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	addr := ln.Addr().String()
-	return addr[strings.LastIndex(addr, ":")+1:]
+	return testports.Port(t)
 }
 
 func runInstall(t *testing.T, script, dir, project, webPort, gwPort string) string {
