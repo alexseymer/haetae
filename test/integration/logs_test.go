@@ -128,9 +128,33 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 		}
 		return n
 	}
-	waitFor(t, 30*time.Second, "all warnings and errors stored", func() bool {
+	allStored := func() bool {
 		return sum(store.LevelError, store.LevelFatal) == producedErr && sum(store.LevelWarn, store.LevelWarn) == producedWarn
-	})
+	}
+	pollUntil := func(limit time.Duration) bool {
+		deadline := time.Now().Add(limit)
+		for time.Now().Before(deadline) {
+			if allStored() {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return allStored()
+	}
+	if !pollUntil(30 * time.Second) {
+		// Say which of the two it is: late (the numbers catch up within a
+		// minute more) or lost. The agent counts every line it drops, and
+		// refuses to send a line whose redaction fails, so a loss on a
+		// loaded runner shows up in these counters.
+		caughtUp := pollUntil(60 * time.Second)
+		gotErr, gotWarn := sum(store.LevelError, store.LevelFatal), sum(store.LevelWarn, store.LevelWarn)
+		st, err := e.st.GetLogStats(ctx, e.org.ID, hostID)
+		t.Fatalf("timed out after 30s waiting for all warnings and errors stored: "+
+			"errors %d of %d, warnings %d of %d; caught up within a further 60s: %v; "+
+			"agent counters (stats error %v): lines in %d, skipped %d, events out %d, redaction failures %d, lines dropped %d",
+			gotErr, producedErr, gotWarn, producedWarn, caughtUp, err,
+			st.LinesIn, st.LinesSkipped, st.EventsOut, st.RedactionFailures, st.LinesDropped)
+	}
 	t.Logf("MEASURE S5 warn/error lines produced=%d stored=%d", producedErr+producedWarn,
 		sum(store.LevelError, store.LevelFatal)+sum(store.LevelWarn, store.LevelWarn))
 
