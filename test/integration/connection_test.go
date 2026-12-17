@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +30,7 @@ import (
 	"github.com/alexseymer/haetae/internal/server"
 	"github.com/alexseymer/haetae/internal/store"
 	"github.com/alexseymer/haetae/internal/store/storetest"
+	"github.com/alexseymer/haetae/internal/testports"
 )
 
 // env is one control plane: database, CA and a gateway on a fixed address.
@@ -161,12 +161,7 @@ func (e *env) runAgentWith(id *agent.Identity, opts agent.RunOptions, mon *agent
 
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
+	return testports.Addr(t)
 }
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {

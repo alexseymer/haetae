@@ -24,6 +24,7 @@ import (
 
 	"github.com/alexseymer/haetae/internal/agent"
 	"github.com/alexseymer/haetae/internal/store/storetest"
+	"github.com/alexseymer/haetae/internal/testports"
 )
 
 // serverProc is the real haetae-server binary running against a test database.
@@ -86,8 +87,7 @@ func startServer(t *testing.T, extraEnv ...string) *serverProc {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	a := freeAddr(t)
-	return a[strings.LastIndex(a, ":")+1:]
+	return testports.Port(t)
 }
 
 // insecureClient does not verify the server certificate: the test checks the

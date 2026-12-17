@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/alexseymer/haetae/internal/store/storetest"
+	"github.com/alexseymer/haetae/internal/testports"
 )
 
 // TestWebUIE2E builds the embedded UI and real binaries, starts Postgres and
@@ -232,13 +233,7 @@ func repoRoot(t *testing.T) string {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	addr := ln.Addr().String()
-	return addr[strings.LastIndex(addr, ":")+1:]
+	return testports.Port(t)
 }
 
 func insecureClient() *http.Client {
