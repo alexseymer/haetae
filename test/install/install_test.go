@@ -92,14 +92,34 @@ func freePort(t *testing.T) string {
 	return a[strings.LastIndex(a, ":")+1:]
 }
 
+// handedOut remembers the addresses freeAddr returned. A listener on port 0 is
+// closed again before its address is used, so the kernel may give the same
+// port to the next lookup; startServer asks twice (web and gateway) and would
+// pass one address for two listeners. An address is returned once per process.
+var (
+	handedOutMu sync.Mutex
+	handedOut   = map[string]bool{}
+)
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for i := 0; i < 1000; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		handedOutMu.Lock()
+		fresh := !handedOut[addr]
+		handedOut[addr] = true
+		handedOutMu.Unlock()
+		if fresh {
+			return addr
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port that was not handed out before")
+	return ""
 }
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
@@ -1552,4 +1572,19 @@ func replaceQuotedFlag(cmd, flag, want string) string {
 	}
 	end += start
 	return cmd[:start] + want + cmd[end:]
+}
+
+// TestFreePortNeverRepeats guards startServer, which asks for the web port and
+// the gateway port one after the other. Each lookup opens a listener on port 0
+// and closes it again, so the kernel may hand the same port to both; the server
+// then gets one address for two listeners and its web interface never comes up.
+func TestFreePortNeverRepeats(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 5000; i++ {
+		p := freePort(t)
+		if seen[p] {
+			t.Fatalf("freePort returned %s a second time after %d lookups", p, i)
+		}
+		seen[p] = true
+	}
 }
