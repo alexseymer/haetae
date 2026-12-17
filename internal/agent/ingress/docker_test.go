@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alexseymer/haetae/internal/testports"
 	"github.com/alexseymer/haetae/internal/testutil/dockerclean"
 )
 
@@ -166,12 +168,11 @@ func TestDockerIngress(t *testing.T) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	n, err := strconv.Atoi(testports.Port(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	return n
 }
 
 func httpsGet(ctx context.Context, host string, port int, path string) (body, issuerCN string, err error) {
