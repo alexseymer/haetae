@@ -173,9 +173,12 @@ type ContainerSummary struct {
 // Labels decodes only the labels the agent uses. Arbitrary labels can hold
 // anything, so they are never decoded, the same as env values.
 type Labels struct {
-	ComposeProject string `json:"com.docker.compose.project"`
-	ComposeService string `json:"com.docker.compose.service"`
-	ImageVersion   string `json:"org.opencontainers.image.version"`
+	ComposeProject     string `json:"com.docker.compose.project"`
+	ComposeService     string `json:"com.docker.compose.service"`
+	ComposeWorkingDir  string `json:"com.docker.compose.project.working_dir"`
+	ComposeConfigFiles string `json:"com.docker.compose.project.config_files"`
+	ComposeOneoff      string `json:"com.docker.compose.oneoff"`
+	ImageVersion       string `json:"org.opencontainers.image.version"`
 }
 
 // ListContainers returns container summaries (GET /containers/json?all=1|0).
@@ -198,10 +201,18 @@ type PortBinding struct {
 }
 
 // MountPoint is a mount from container inspect (paths only; never content).
+// Name is the volume name; a 64-hex Name is an anonymous volume.
 type MountPoint struct {
 	Type        string `json:"Type"`
+	Name        string `json:"Name"`
 	Source      string `json:"Source"`
 	Destination string `json:"Destination"`
+}
+
+// DeviceMapping is one host device forwarded into the container.
+type DeviceMapping struct {
+	PathOnHost      string `json:"PathOnHost"`
+	PathInContainer string `json:"PathInContainer"`
 }
 
 // EndpointIP is one network attachment's addresses.
@@ -211,16 +222,20 @@ type EndpointIP struct {
 }
 
 // ContainerDetail is the inspect response for a container. It decodes only
-// what the agent uses. Config.Env, Config.Cmd/Entrypoint/Args and labels are
-// deliberately absent: environment values, command lines and arbitrary
-// labels must never be decoded, so they cannot leak later.
+// what the agent uses. Config.Env and Config.Cmd are absent. Config.Labels
+// decodes only the known keys in Labels; any other label is dropped so an
+// arbitrary label cannot leak later.
 type ContainerDetail struct {
 	ID           string `json:"Id"`
 	Name         string `json:"Name"`
 	Created      string `json:"Created"`
 	RestartCount int    `json:"RestartCount"`
 	Image        string `json:"Image"`
-	State        struct {
+	// ImageManifest, when the daemon sends it, is the image manifest digest.
+	ImageManifest *struct {
+		Digest string `json:"digest"`
+	} `json:"ImageManifestDescriptor"`
+	State struct {
 		Status     string `json:"Status"`
 		Running    bool   `json:"Running"`
 		OOMKilled  bool   `json:"OOMKilled"`
@@ -234,15 +249,19 @@ type ContainerDetail struct {
 	} `json:"State"`
 	Config struct {
 		// Tty decides whether the log stream is multiplexed.
-		Tty   bool   `json:"Tty"`
-		User  string `json:"User"` // for misconfig root_user; never env
-		Image string `json:"Image"`
+		Tty    bool   `json:"Tty"`
+		User   string `json:"User"` // for misconfig root_user; never env
+		Image  string `json:"Image"`
+		Labels Labels `json:"Labels"`
 	} `json:"Config"`
 	HostConfig struct {
 		Privileged   bool                     `json:"Privileged"`
 		CapAdd       []string                 `json:"CapAdd"`
+		SecurityOpt  []string                 `json:"SecurityOpt"`
 		NetworkMode  string                   `json:"NetworkMode"`
 		PidMode      string                   `json:"PidMode"`
+		IpcMode      string                   `json:"IpcMode"`
+		Devices      []DeviceMapping          `json:"Devices"`
 		Binds        []string                 `json:"Binds"`
 		PortBindings map[string][]PortBinding `json:"PortBindings"`
 	} `json:"HostConfig"`
