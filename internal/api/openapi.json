@@ -392,6 +392,105 @@
           "scope": { "type": "string" },
           "expiresAt": { "$ref": "#/components/schemas/DateTime" }
         }
+      },
+      "VulnerabilityFinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vulnId", "package", "version", "fixedVersion", "severity", "description",
+          "urls", "accepted", "exceptionId", "acceptedUntil", "knownExploited"
+        ],
+        "properties": {
+          "vulnId": { "type": "string" },
+          "package": { "type": "string" },
+          "version": { "type": "string" },
+          "fixedVersion": { "type": "string" },
+          "severity": { "type": "string" },
+          "description": { "type": "string" },
+          "urls": { "type": "array", "items": { "type": "string" } },
+          "accepted": { "type": "boolean" },
+          "exceptionId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+          "acceptedUntil": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/DateTime" },
+              { "type": "null" }
+            ]
+          },
+          "knownExploited": {
+            "type": ["boolean", "null"],
+            "description": "True when the vulnerability id is in the known-exploited catalogue, false when a catalogue is loaded and it is not (an id that is not a CVE id is false). Null when no catalogue is loaded: the feature is off or the first download has not worked, so nothing is known."
+          }
+        }
+      },
+      "HostVulnerabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["containers", "db"],
+        "properties": {
+          "containers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["containerId", "name", "image", "imageId", "scan", "match", "counts", "findings"],
+              "properties": {
+                "containerId": { "type": "string" },
+                "name": { "type": "string" },
+                "image": { "type": "string" },
+                "imageId": { "type": "string" },
+                "scan": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["status", "error", "at", "tool"],
+                  "properties": {
+                    "status": { "type": "string" },
+                    "error": { "type": "string" },
+                    "at": { "$ref": "#/components/schemas/NullableDateTime" },
+                    "tool": { "type": "string" }
+                  }
+                },
+                "match": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["status", "error", "dbBuiltAt"],
+                  "properties": {
+                    "status": { "type": "string" },
+                    "error": { "type": "string" },
+                    "dbBuiltAt": { "$ref": "#/components/schemas/NullableDateTime" }
+                  }
+                },
+                "counts": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["critical", "high", "medium", "low", "unknown"],
+                  "properties": {
+                    "critical": { "type": "integer" },
+                    "high": { "type": "integer" },
+                    "medium": { "type": "integer" },
+                    "low": { "type": "integer" },
+                    "unknown": { "type": "integer" }
+                  }
+                },
+                "findings": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/VulnerabilityFinding" }
+                }
+              }
+            }
+          },
+          "db": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "builtAt", "checkedAt", "error", "configured"],
+            "properties": {
+              "status": { "type": "string" },
+              "builtAt": { "$ref": "#/components/schemas/NullableDateTime" },
+              "checkedAt": { "$ref": "#/components/schemas/NullableDateTime" },
+              "error": { "type": "string" },
+              "configured": { "type": "boolean" }
+            }
+          }
+        }
       }
     }
   },
@@ -881,7 +980,14 @@
         "operationId": "hostVulnerabilities",
         "summary": "Returns Findings per container on a Host.",
         "responses": {
-          "200": { "description": "The Findings." }
+          "200": {
+            "description": "The Findings.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HostVulnerabilities" }
+              }
+            }
+          }
         }
       }
     },

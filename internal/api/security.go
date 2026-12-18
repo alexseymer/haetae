@@ -127,6 +127,25 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "try again")
 		return
 	}
+	known, err := knownExploitedIDs(r.Context(), st, views)
+	if err != nil {
+		a.log.Error("known exploited", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	// Without a loaded catalogue the answer is unknown (null), not false.
+	catalogue, err := st.KEVLoaded(r.Context())
+	if err != nil {
+		a.log.Error("known exploited catalogue", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	knownExploited := func(id string) any {
+		if !catalogue {
+			return nil
+		}
+		return known[id]
+	}
 	containers := make([]map[string]any, 0, len(views))
 	for _, v := range views {
 		findings := make([]map[string]any, 0, len(v.Findings))
@@ -136,16 +155,17 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 				urls = []string{}
 			}
 			entry := map[string]any{
-				"vulnId":        f.VulnID,
-				"package":       f.Package,
-				"version":       f.Version,
-				"fixedVersion":  f.FixedVersion,
-				"severity":      f.Severity,
-				"description":   f.Description,
-				"urls":          urls,
-				"accepted":      false,
-				"exceptionId":   nil,
-				"acceptedUntil": nil,
+				"vulnId":         f.VulnID,
+				"package":        f.Package,
+				"version":        f.Version,
+				"fixedVersion":   f.FixedVersion,
+				"severity":       f.Severity,
+				"description":    f.Description,
+				"urls":           urls,
+				"accepted":       false,
+				"exceptionId":    nil,
+				"acceptedUntil":  nil,
+				"knownExploited": knownExploited(f.VulnID),
 			}
 			if e, ok := acceptedBy(accepted, f.VulnID, v.ImageID, hostID); ok {
 				entry["accepted"] = true
@@ -446,6 +466,26 @@ func (a *API) handlePutUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"autoPull": in.AutoPull})
+}
+
+// knownExploitedIDs joins finding vulnerability ids to the global catalogue.
+// An id that is not a CVE id is absent and therefore false.
+func knownExploitedIDs(ctx context.Context, st *store.Store, views []store.ContainerScanView) (map[string]bool, error) {
+	seen := map[string]struct{}{}
+	var ids []string
+	for _, v := range views {
+		for _, f := range v.Findings {
+			if _, ok := seen[f.VulnID]; ok {
+				continue
+			}
+			seen[f.VulnID] = struct{}{}
+			ids = append(ids, f.VulnID)
+		}
+	}
+	if len(ids) == 0 {
+		return map[string]bool{}, nil
+	}
+	return st.KnownExploited(ctx, ids)
 }
 
 func containerNames(ctx context.Context, st *store.Store, orgID, hostID uuid.UUID) map[string]string {

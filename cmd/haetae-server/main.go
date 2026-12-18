@@ -31,6 +31,7 @@ import (
 	"github.com/alexseymer/haetae/internal/store"
 	"github.com/alexseymer/haetae/internal/updates"
 	"github.com/alexseymer/haetae/internal/version"
+	"github.com/alexseymer/haetae/internal/vuln/kev"
 	"github.com/alexseymer/haetae/internal/webui"
 )
 
@@ -55,6 +56,7 @@ Configuration (environment):
   HAETAE_TRUSTED_PROXIES comma-separated addresses/CIDRs of reverse proxies whose X-Forwarded-For is trusted
   HAETAE_VULN_DB_URL     Grype DB listing base URL (empty or "off" = disabled; no outbound by default)
   HAETAE_VULN_DB_DIR     Grype DB directory (default $HAETAE_DATA_DIR/vuln-db)
+  HAETAE_VULN_KEV_URL    known-exploited catalogue URL (unset = no request)
 `
 
 type config struct {
@@ -330,6 +332,9 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	alertsEval := server.RunAlertsEvaluator(ctx, st, chatSvc, log.With("component", "alerts"))
+	if err := kev.Start(ctx, st, log.With("component", "kev")); err != nil {
+		return err
+	}
 	vulnCfg := server.VulnConfigFromEnv(cfg.dataDir)
 	vulnMgr := server.RunVulnManager(ctx, st, vulnCfg, alertsEval, log.With("component", "vuln"))
 	gw := gateway.New(st, ca, gateway.Config{}, log)

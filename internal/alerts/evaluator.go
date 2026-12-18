@@ -652,6 +652,22 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 		}
 		cveFacts = append(cveFacts, f)
 	}
+	// A lookup failure must not stop rule-based alerts. The wording then omits
+	// "known exploited"; the catalogue rows themselves stay as they were.
+	if lookup, ok := e.r.(knownExploitedStore); ok && len(cveFacts) > 0 {
+		ids := make([]string, len(cveFacts))
+		for i := range cveFacts {
+			ids[i] = cveFacts[i].VulnID
+		}
+		known, err := lookup.KnownExploited(ctx, ids)
+		if err != nil {
+			e.log.Error("known exploited lookup", "err", err)
+		} else {
+			for i := range cveFacts {
+				cveFacts[i].KnownExploited = known[cveFacts[i].VulnID]
+			}
+		}
+	}
 	// Watermark: the previous evaluation (persisted); only findings first seen
 	// after it, and after the container started, alert as new.
 	cveSince := e.cveWatermark(ctx, orgID, now)
@@ -670,6 +686,12 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 // vulnExceptionLookback is how far back accepted risks that stopped covering
 // are looked up for the new_cve rule.
 const vulnExceptionLookback = 7 * 24 * time.Hour
+
+// knownExploitedStore is implemented by *store.Store. Other readers leave
+// the alert wording without the known-exploited phrase.
+type knownExploitedStore interface {
+	KnownExploited(ctx context.Context, ids []string) (map[string]bool, error)
+}
 
 // vulnExceptionStore is implemented by *store.Store. Other readers have no
 // accepted risks, so every finding is uncovered for them.

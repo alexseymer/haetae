@@ -2,6 +2,7 @@ package alerts_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +175,51 @@ func TestRuleNewCVESecondCVEGetsOwnKey(t *testing.T) {
 	// Finding gone: nothing fires, so the evaluator resolves both.
 	if got := newCVECandidates(t, alerts.Snapshot{Now: now, CVESince: now}); len(got) != 0 {
 		t.Fatalf("fired with no findings: %v", got)
+	}
+}
+
+func TestRuleNewCVEKnownExploitedWording(t *testing.T) {
+	host := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-time.Hour)
+	base := alerts.CVEFindingFact{
+		HostID: host, ContainerID: "c1", Name: "web", Image: "img", StartedAt: &started,
+		VulnID: "CVE-2024-1111", Package: "libfoo", Version: "1.0.0",
+		FixedVersion: "1.0.1", Severity: store.FindingCritical, FirstSeen: now,
+	}
+	snap := func(f alerts.CVEFindingFact) alerts.Snapshot {
+		return alerts.Snapshot{Now: now, CVESince: now.Add(-15 * time.Second), CVEFindings: []alerts.CVEFindingFact{f}}
+	}
+	normal := newCVECandidates(t, snap(base))
+	hit, ok := normal[alerts.NewCVEKey("c1", "CVE-2024-1111")]
+	if !ok {
+		t.Fatal("normal finding did not alert")
+	}
+	if hit.Severity != store.SeverityCritical {
+		t.Fatalf("severity = %s", hit.Severity)
+	}
+	if strings.Contains(hit.Summary, "known exploited") {
+		t.Fatalf("normal summary %q mentions known exploited", hit.Summary)
+	}
+
+	exploited := base
+	exploited.KnownExploited = true
+	got := newCVECandidates(t, snap(exploited))
+	hit, ok = got[alerts.NewCVEKey("c1", "CVE-2024-1111")]
+	if !ok {
+		t.Fatal("known exploited finding did not alert")
+	}
+	if hit.DedupeKey != normal[alerts.NewCVEKey("c1", "CVE-2024-1111")].DedupeKey || hit.Severity != store.SeverityCritical {
+		t.Fatalf("known exploited changed when the alert fires: %+v", hit)
+	}
+	if !strings.Contains(hit.Summary, "known exploited") {
+		t.Fatalf("summary %q does not say known exploited", hit.Summary)
+	}
+
+	medium := exploited
+	medium.Severity = store.FindingMedium
+	if got := newCVECandidates(t, snap(medium)); len(got) != 0 {
+		t.Fatalf("medium known-exploited finding fired: %v", got)
 	}
 }
 

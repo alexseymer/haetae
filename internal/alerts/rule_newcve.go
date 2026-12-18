@@ -37,6 +37,9 @@ type CVEFindingFact struct {
 	// covering (revoked or expired); nil when none did. The finding counts as
 	// first seen then.
 	ReleasedAt *time.Time
+	// KnownExploited is true when the vulnerability id is in the known-exploited
+	// catalogue. The caller sets it. It changes the alert wording only.
+	KnownExploited bool
 }
 
 // NewCVEKey is the dedupe key for one CVE on one container.
@@ -172,10 +175,14 @@ func newCVESummary(top CVEFindingFact, n int) string {
 	if fix == "" {
 		fix = "no fix"
 	}
-	if n == 1 {
-		return fmt.Sprintf("%s on %s (fix %s)", top.VulnID, top.Package, fix)
+	exploited := ""
+	if top.KnownExploited {
+		exploited = "; known exploited"
 	}
-	return fmt.Sprintf("%s and %d more on %s (fix %s)", top.VulnID, n-1, top.Package, fix)
+	if n == 1 {
+		return fmt.Sprintf("%s on %s (fix %s)%s", top.VulnID, top.Package, fix, exploited)
+	}
+	return fmt.Sprintf("%s and %d more on %s (fix %s)%s", top.VulnID, n-1, top.Package, fix, exploited)
 }
 
 type cveEvidenceVuln struct {
