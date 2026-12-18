@@ -39,12 +39,19 @@ const (
 	StaleUpdateAge = 30 * time.Minute
 )
 
-// ErrActiveUpdate is returned when a container already has a non-terminal run.
+// ErrActiveUpdate is returned when this host already has a non-terminal run
+// for the same Stack, or for the same container when it has no Stack.
 var ErrActiveUpdate = errors.New("store: container already has a non-terminal update")
 
 // nonTerminalUpdateStatuses match the partial unique index update_runs_one_active.
 var nonTerminalUpdateStatuses = []string{
 	UpdatePending, UpdatePulling, UpdateStarting, UpdateRollingBack,
+}
+
+// agentTerminalUpdateStatuses are phases the agent reports as final. A run
+// the server marked unknown may still move to one of these.
+var agentTerminalUpdateStatuses = []string{
+	UpdateHealthy, UpdateRolledBack, UpdateRollbackFailed, UpdateFailed, UpdateRefused,
 }
 
 // UpdateRun is one recorded image update for a container.
@@ -53,6 +60,7 @@ type UpdateRun struct {
 	OrgID       uuid.UUID
 	HostID      uuid.UUID
 	ContainerID string
+	Project     string
 	ImageRef    string
 	FromDigest  string
 	ToDigest    string
@@ -64,8 +72,9 @@ type UpdateRun struct {
 	UpdatedAt   time.Time
 }
 
-// UpdateStatusTerminal reports whether status is a final phase. A terminal
-// run is never moved again.
+// UpdateStatusTerminal reports whether status is a final phase. A final phase
+// other than unknown is never moved. unknown is the server's own guess when
+// no terminal event arrived, and a later agent terminal phase may replace it.
 func UpdateStatusTerminal(status string) bool {
 	switch status {
 	case UpdateHealthy, UpdateRolledBack, UpdateRollbackFailed, UpdateFailed, UpdateRefused, UpdateUnknown:
@@ -94,13 +103,13 @@ func validUpdateTrigger(trigger string) bool {
 	}
 }
 
-const updateRunCols = `id, org_id, host_id, container_id, image_ref, from_digest, to_digest,
+const updateRunCols = `id, org_id, host_id, container_id, COALESCE(project, ''), image_ref, from_digest, to_digest,
 	status, detail, started_by, trigger, created_at, updated_at`
 
 func scanUpdateRun(row pgx.Row) (UpdateRun, error) {
 	var r UpdateRun
 	err := row.Scan(
-		&r.ID, &r.OrgID, &r.HostID, &r.ContainerID, &r.ImageRef, &r.FromDigest, &r.ToDigest,
+		&r.ID, &r.OrgID, &r.HostID, &r.ContainerID, &r.Project, &r.ImageRef, &r.FromDigest, &r.ToDigest,
 		&r.Status, &r.Detail, &r.StartedBy, &r.Trigger, &r.CreatedAt, &r.UpdatedAt,
 	)
 	return r, err
@@ -138,8 +147,9 @@ func clipUpdateDetail(s string) string {
 
 // CreateUpdateRun inserts a pending run. id is the idempotency key: when that
 // id already exists in this organisation the existing row is returned and
-// created is false. A different id while this container still has a
-// non-terminal run returns ErrActiveUpdate.
+// created is false. A different id while this host still has a non-terminal
+// run for the same Stack (or the same container, when Project is empty)
+// returns ErrActiveUpdate. The key matches update_runs_one_active.
 func (s *Store) CreateUpdateRun(ctx context.Context, in UpdateRun) (UpdateRun, bool, error) {
 	if in.OrgID == uuid.Nil || in.HostID == uuid.Nil || in.ContainerID == "" {
 		return UpdateRun{}, false, fmt.Errorf("store: CreateUpdateRun: organisation, host and container are required")
@@ -157,11 +167,11 @@ func (s *Store) CreateUpdateRun(ctx context.Context, in UpdateRun) (UpdateRun, b
 	in.Detail = clipUpdateDetail(in.Detail)
 	row, err := scanUpdateRun(s.pool.QueryRow(ctx, `
 		INSERT INTO update_runs (
-			id, org_id, host_id, container_id, image_ref, from_digest, to_digest,
+			id, org_id, host_id, container_id, project, image_ref, from_digest, to_digest,
 			status, detail, started_by, trigger
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		) VALUES ($1,$2,$3,$4,NULLIF($5, ''),$6,$7,$8,$9,$10,$11,$12)
 		RETURNING `+updateRunCols,
-		in.ID, in.OrgID, in.HostID, in.ContainerID, in.ImageRef, in.FromDigest, in.ToDigest,
+		in.ID, in.OrgID, in.HostID, in.ContainerID, in.Project, in.ImageRef, in.FromDigest, in.ToDigest,
 		UpdatePending, in.Detail, in.StartedBy, in.Trigger,
 	))
 	if err != nil {
@@ -218,14 +228,17 @@ func (s *Store) ListUpdateRuns(ctx context.Context, orgID, hostID uuid.UUID, lim
 	return out, nil
 }
 
-// NonTerminalUpdateRun returns the in-progress run for a container, or ErrNotFound.
-func (s *Store) NonTerminalUpdateRun(ctx context.Context, orgID, hostID uuid.UUID, containerID string) (UpdateRun, error) {
+// NonTerminalUpdateRun returns the in-progress run for this host and Stack,
+// or ErrNotFound. project and containerID use the same key as
+// update_runs_one_active: an empty project matches the container id.
+func (s *Store) NonTerminalUpdateRun(ctx context.Context, orgID, hostID uuid.UUID, containerID, project string) (UpdateRun, error) {
 	r, err := scanUpdateRun(s.pool.QueryRow(ctx, `
 		SELECT `+updateRunCols+` FROM update_runs
-		WHERE org_id = $1 AND host_id = $2 AND container_id = $3
-		  AND status = ANY($4)
+		WHERE org_id = $1 AND host_id = $2
+		  AND COALESCE(NULLIF(project, ''), container_id) = COALESCE(NULLIF($3, ''), $4)
+		  AND status = ANY($5)
 		ORDER BY created_at DESC
-		LIMIT 1`, orgID, hostID, containerID, nonTerminalUpdateStatuses))
+		LIMIT 1`, orgID, hostID, project, containerID, nonTerminalUpdateStatuses))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return UpdateRun{}, fmt.Errorf("store: NonTerminalUpdateRun: %w", ErrNotFound)
@@ -236,8 +249,10 @@ func (s *Store) NonTerminalUpdateRun(ctx context.Context, orgID, hostID uuid.UUI
 }
 
 // ApplyUpdateEvent sets status and detail on a run of this organisation and
-// host. applied is false when the run is already terminal: the row is left
-// unchanged. ErrNotFound means the run is missing or belongs to another host.
+// host. applied is false when the row is left unchanged: a terminal status
+// other than unknown never moves, and unknown moves only to an agent terminal
+// phase (healthy, rolled_back, rollback_failed, failed, refused), not to a
+// non-terminal one. ErrNotFound means the run is missing or belongs to another host.
 func (s *Store) ApplyUpdateEvent(ctx context.Context, orgID, hostID, runID uuid.UUID, status, detail string) (UpdateRun, bool, error) {
 	if !validUpdateStatus(status) {
 		return UpdateRun{}, false, fmt.Errorf("store: ApplyUpdateEvent: status %q", status)
@@ -246,9 +261,12 @@ func (s *Store) ApplyUpdateEvent(ctx context.Context, orgID, hostID, runID uuid.
 	rows, err := s.pool.Query(ctx, `
 		UPDATE update_runs SET status = $4, detail = $5, updated_at = now()
 		WHERE id = $1 AND org_id = $2 AND host_id = $3
-		  AND status = ANY($6)
+		  AND (
+		    status = ANY($6)
+		    OR (status = $7 AND $4 = ANY($8))
+		  )
 		RETURNING `+updateRunCols,
-		runID, orgID, hostID, status, detail, nonTerminalUpdateStatuses)
+		runID, orgID, hostID, status, detail, nonTerminalUpdateStatuses, UpdateUnknown, agentTerminalUpdateStatuses)
 	if err != nil {
 		return UpdateRun{}, false, fmt.Errorf("store: ApplyUpdateEvent: %w", err)
 	}

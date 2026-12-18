@@ -15,7 +15,8 @@ import (
 )
 
 // updateEventStore records phase changes and audit rows. A terminal status
-// is not replaced.
+// other than unknown is not replaced. unknown yields to an agent terminal
+// phase and not to a non-terminal one, matching store.ApplyUpdateEvent.
 type updateEventStore struct {
 	Store
 
@@ -33,13 +34,27 @@ func (s *updateEventStore) ApplyUpdateEvent(_ context.Context, orgID, hostID, ru
 	if !ok || run.OrgID != orgID || run.HostID != hostID {
 		return store.UpdateRun{}, false, store.ErrNotFound
 	}
-	if store.UpdateStatusTerminal(run.Status) {
+	if !updateEventApplies(run.Status, status) {
 		return run, false, nil
 	}
 	run.Status = status
 	run.Detail = detail
 	s.runs[runID] = run
 	return run, true, nil
+}
+
+// updateEventApplies matches store.ApplyUpdateEvent: unknown is a server
+// guess and yields only to an agent-reported terminal phase.
+func updateEventApplies(from, to string) bool {
+	if from == store.UpdateUnknown {
+		switch to {
+		case store.UpdateHealthy, store.UpdateRolledBack, store.UpdateRollbackFailed, store.UpdateFailed, store.UpdateRefused:
+			return true
+		default:
+			return false
+		}
+	}
+	return !store.UpdateStatusTerminal(from)
 }
 
 func (s *updateEventStore) InsertAuditLog(_ context.Context, e store.AuditLog) (store.AuditLog, error) {
@@ -129,5 +144,47 @@ func TestUpdateEventRollbackUsesRollbackAction(t *testing.T) {
 	defer st.mu.Unlock()
 	if len(st.audits) != 1 || st.audits[0].ActionKind != audit.ActionUpdateRollback || st.audits[0].Result != store.UpdateRolledBack {
 		t.Fatalf("audit %+v", st.audits)
+	}
+}
+
+func TestUpdateEventUnknownYieldsToRolledBack(t *testing.T) {
+	orgID, hostID := uuid.New(), uuid.New()
+	runID := uuid.New()
+	st := &updateEventStore{
+		runs: map[uuid.UUID]store.UpdateRun{
+			runID: {ID: runID, OrgID: orgID, HostID: hostID, ContainerID: "web", Status: store.UpdateUnknown, Detail: "no terminal event"},
+		},
+		audits: []store.AuditLog{{
+			OrgID: orgID, ActorKind: audit.ActorSystem, Trigger: audit.TriggerAuto,
+			ActionKind: audit.ActionUpdateService, Target: "web", Result: store.UpdateUnknown,
+		}},
+	}
+	g := New(st, nil, Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := newSession(hostID, func(error) {})
+	s.orgID = orgID
+
+	g.handleUpdateEvent(context.Background(), s, &agentv1.UpdateEvent{
+		RunId: runID.String(), Phase: agentv1.UpdatePhase_UPDATE_PHASE_PULLING, Detail: "still",
+	})
+	st.mu.Lock()
+	if st.runs[runID].Status != store.UpdateUnknown || st.runs[runID].Detail != "no terminal event" || len(st.audits) != 1 {
+		t.Fatalf("pulling replaced unknown: %+v audits=%d", st.runs[runID], len(st.audits))
+	}
+	st.mu.Unlock()
+
+	g.handleUpdateEvent(context.Background(), s, &agentv1.UpdateEvent{
+		RunId: runID.String(), Phase: agentv1.UpdatePhase_UPDATE_PHASE_ROLLED_BACK, Detail: "back",
+	})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.runs[runID].Status != store.UpdateRolledBack || st.runs[runID].Detail != "back" {
+		t.Fatalf("status %+v", st.runs[runID])
+	}
+	if len(st.audits) != 2 {
+		t.Fatalf("audits %d, want the unknown entry and the final one", len(st.audits))
+	}
+	final := st.audits[1]
+	if final.ActionKind != audit.ActionUpdateRollback || final.Result != store.UpdateRolledBack || final.ActorKind != audit.ActorSystem {
+		t.Fatalf("final audit %+v", final)
 	}
 }

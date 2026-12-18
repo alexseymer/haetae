@@ -142,6 +142,7 @@ func (f *updateFixture) audits(t *testing.T) []store.AuditLog {
 type updateRunBody struct {
 	ID          string `json:"id"`
 	ContainerID string `json:"containerId"`
+	Project     string `json:"project"`
 	Status      string `json:"status"`
 	Detail      string `json:"detail"`
 	Trigger     string `json:"trigger"`
@@ -497,5 +498,186 @@ func TestUpdateRunIDOfAnotherOrganisation(t *testing.T) {
 	}
 	if runs := f.runs(t, f.admin, ""); len(runs) != 0 {
 		t.Fatalf("this organisation sees %d runs, want 0: %+v", len(runs), runs)
+	}
+}
+
+func (f *updateFixture) runFor(t *testing.T, cid string) updateRunBody {
+	t.Helper()
+	for _, run := range f.runs(t, f.admin, "") {
+		if run.ContainerID == cid {
+			return run
+		}
+	}
+	t.Fatalf("no run for %s", cid)
+	return updateRunBody{}
+}
+
+func (f *updateFixture) auditsForRun(t *testing.T, runID string) []store.AuditLog {
+	t.Helper()
+	var out []store.AuditLog
+	for _, row := range f.audits(t) {
+		if strings.Contains(string(row.Detail), runID) {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func TestUpdateResultDefersTerminalStatusToTheEvent(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.deployMode(t)
+	ctx := context.Background()
+	if err := f.e.st.ReplaceContainers(ctx, f.org.ID, f.host.ID, []store.Container{
+		{ContainerID: "plain", Name: "plain", Image: updateImage, State: "running"},
+		{ContainerID: "observe", Name: "observe", Image: updateImage, State: "running"},
+		{ContainerID: "oldcmd", Name: "oldcmd", Image: updateImage, State: "running"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, cid := range []string{"plain", "observe", "oldcmd"} {
+		f.image(t, cid, updates.DecisionEligible, updateRunning, updateCandidate)
+	}
+
+	t.Run("agent error waits for the event", func(t *testing.T) {
+		f.snd.result = &agentv1.CommandResult{Error: "not a Compose container"}
+		t.Cleanup(func() { f.snd.result = nil })
+		before := len(f.snd.cmds)
+		status, raw := f.post(t, f.admin, "plain", map[string]any{})
+		if status != http.StatusConflict {
+			t.Fatalf("status %d, want 409: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "not a Compose container" {
+			t.Fatalf("error %q", got)
+		}
+		if len(f.snd.cmds) != before+1 {
+			t.Fatalf("commands %d, want %d", len(f.snd.cmds), before+1)
+		}
+		run := f.runFor(t, "plain")
+		if run.Status != store.UpdatePending {
+			t.Fatalf("run %+v, want pending", run)
+		}
+		rows := f.auditsForRun(t, run.ID)
+		if len(rows) != 1 || rows[0].Result != "started" {
+			t.Fatalf("audits %+v, want one started entry", rows)
+		}
+
+		// The agent's event settles the run. The gateway applies it with this
+		// store call and writes the terminal audit entry; that half is tested in
+		// internal/gateway (TestUpdateEventHealthyAuditsAndUnknownRunIsIgnored and
+		// TestUpdateEventUnknownYieldsToRolledBack).
+		if _, applied, err := f.e.st.ApplyUpdateEvent(ctx, f.org.ID, f.host.ID, uuid.MustParse(run.ID), store.UpdateRefused, "not a Compose container"); err != nil || !applied {
+			t.Fatalf("apply event: applied=%v err=%v", applied, err)
+		}
+		run = f.runFor(t, "plain")
+		if run.Status != store.UpdateRefused || run.Detail != "not a Compose container" {
+			t.Fatalf("after event %+v", run)
+		}
+		if rows := f.auditsForRun(t, run.ID); len(rows) != 1 || rows[0].Result != "started" {
+			t.Fatalf("audits %+v, want only the started entry from the API", rows)
+		}
+	})
+
+	t.Run("policy refusal ends immediately", func(t *testing.T) {
+		f.snd.result = &agentv1.CommandResult{Error: "refused: host mode is observe"}
+		t.Cleanup(func() { f.snd.result = nil })
+		status, raw := f.post(t, f.admin, "observe", map[string]any{})
+		if status != http.StatusConflict {
+			t.Fatalf("status %d, want 409: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "refused: host mode is observe" {
+			t.Fatalf("error %q", got)
+		}
+		run := f.runFor(t, "observe")
+		if run.Status != store.UpdateRefused || run.Detail != "refused: host mode is observe" {
+			t.Fatalf("run %+v", run)
+		}
+		rows := f.auditsForRun(t, run.ID)
+		if len(rows) != 1 || rows[0].Result != "refused" {
+			t.Fatalf("audits %+v, want one refused entry", rows)
+		}
+	})
+
+	t.Run("unsupported command ends immediately", func(t *testing.T) {
+		f.snd.result = &agentv1.CommandResult{Error: "unsupported command"}
+		t.Cleanup(func() { f.snd.result = nil })
+		status, raw := f.post(t, f.admin, "oldcmd", map[string]any{})
+		if status != http.StatusConflict {
+			t.Fatalf("status %d, want 409: %s", status, raw)
+		}
+		if got := errorText(t, raw); got != "unsupported command" {
+			t.Fatalf("error %q", got)
+		}
+		run := f.runFor(t, "oldcmd")
+		if run.Status != store.UpdateFailed || run.Detail != "unsupported command" {
+			t.Fatalf("run %+v", run)
+		}
+		rows := f.auditsForRun(t, run.ID)
+		if len(rows) != 1 || rows[0].Result != "failed" {
+			t.Fatalf("audits %+v, want one failed entry", rows)
+		}
+	})
+}
+
+func TestUpdateOneActiveRunPerProject(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.deployMode(t)
+	ctx := context.Background()
+	if err := f.e.st.ReplaceContainers(ctx, f.org.ID, f.host.ID, []store.Container{
+		{ContainerID: "shop-web", Name: "web", Stack: "shop", Image: updateImage, State: "running"},
+		{ContainerID: "shop-api", Name: "api", Stack: "shop", Image: updateImage, State: "running"},
+		{ContainerID: "other-web", Name: "web", Stack: "other", Image: updateImage, State: "running"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, cid := range []string{"shop-web", "shop-api", "other-web"} {
+		f.image(t, cid, updates.DecisionEligible, updateRunning, updateCandidate)
+	}
+
+	var started struct {
+		RunID string `json:"runId"`
+	}
+	if s := f.admin.post(f.path("shop-web"), map[string]any{}, &started); s != http.StatusAccepted {
+		t.Fatalf("shop-web status %d, want 202", s)
+	}
+	run := f.runFor(t, "shop-web")
+	if run.ID != started.RunID || run.Project != "shop" || run.Status != store.UpdatePending {
+		t.Fatalf("run %+v", run)
+	}
+	stored, err := f.e.st.GetUpdateRun(ctx, f.org.ID, uuid.MustParse(started.RunID))
+	if err != nil || stored.Project != "shop" {
+		t.Fatalf("stored %+v %v", stored, err)
+	}
+
+	before := len(f.snd.cmds)
+	status, raw := f.post(t, f.admin, "shop-api", map[string]any{})
+	if status != http.StatusConflict {
+		t.Fatalf("status %d, want 409: %s", status, raw)
+	}
+	if got := errorText(t, raw); got != "an update is already running" {
+		t.Fatalf("error %q", got)
+	}
+	if len(f.snd.cmds) != before {
+		t.Fatal("second service of the same project sent a command")
+	}
+	for _, run := range f.runs(t, f.admin, "") {
+		if run.ContainerID == "shop-api" {
+			t.Fatalf("second service created a run %+v", run)
+		}
+	}
+
+	before = len(f.snd.cmds)
+	if s := f.admin.post(f.path("other-web"), map[string]any{}, &started); s != http.StatusAccepted {
+		t.Fatalf("other project status %d, want 202", s)
+	}
+	if len(f.snd.cmds) != before+1 {
+		t.Fatal("another project was not sent a command")
+	}
+	other := f.runFor(t, "other-web")
+	if other.Project != "other" || other.Status != store.UpdatePending || other.ID != started.RunID {
+		t.Fatalf("other run %+v", other)
+	}
+	us := f.snd.cmds[len(f.snd.cmds)-1].GetUpdateService()
+	if us == nil || us.GetContainerId() != "other-web" {
+		t.Fatalf("command %+v", us)
 	}
 }

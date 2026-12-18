@@ -275,12 +275,13 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "id", "containerId", "imageRef", "fromDigest", "toDigest",
+          "id", "containerId", "project", "imageRef", "fromDigest", "toDigest",
           "status", "detail", "trigger", "createdAt", "updatedAt"
         ],
         "properties": {
           "id": { "type": "string" },
           "containerId": { "type": "string" },
+          "project": { "type": "string", "description": "Stack name (com.docker.compose.project). Empty when the container is not a Compose service." },
           "imageRef": { "type": "string" },
           "fromDigest": { "type": "string" },
           "toDigest": { "type": "string" },

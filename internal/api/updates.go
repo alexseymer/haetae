@@ -33,6 +33,7 @@ type updateRequest struct {
 type updateRunJSON struct {
 	ID          string `json:"id"`
 	ContainerID string `json:"containerId"`
+	Project     string `json:"project"`
 	ImageRef    string `json:"imageRef"`
 	FromDigest  string `json:"fromDigest"`
 	ToDigest    string `json:"toDigest"`
@@ -127,7 +128,7 @@ func (a *API) handleStartUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	active, err := st.NonTerminalUpdateRun(r.Context(), p.OrgID, host.ID, ct.ContainerID)
+	active, err := st.NonTerminalUpdateRun(r.Context(), p.OrgID, host.ID, ct.ContainerID, ct.Stack)
 	if err == nil && (wantID == uuid.Nil || active.ID != wantID) {
 		a.auditUpdate(r.Context(), st, p, host, ct, "refused", active, "an update is already running")
 		writeError(w, http.StatusConflict, "an update is already running")
@@ -146,6 +147,7 @@ func (a *API) handleStartUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	run, created, err := st.CreateUpdateRun(r.Context(), store.UpdateRun{
 		ID: wantID, OrgID: p.OrgID, HostID: host.ID, ContainerID: ct.ContainerID,
+		Project:  ct.Stack,
 		ImageRef: img.Image, FromDigest: img.RunningDigest, ToDigest: img.CandidateDigest,
 		StartedBy: &actor, Trigger: trigger,
 	})
@@ -228,12 +230,15 @@ func (a *API) handleStartUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"runId": run.ID.String()})
 	case res != nil && res.GetError() != "":
 		msg := truncateBytes(res.GetError(), 300)
-		status, result := store.UpdateFailed, "failed"
-		if strings.HasPrefix(msg, "refused") {
-			status, result = store.UpdateRefused, "refused"
+		// The UpdateEvent is authoritative. Only a refusal from before any
+		// update logic, or an unimplemented command, is never followed by an
+		// event; every other error stays pending so the event can settle it.
+		if status, result, ok := terminalUpdateResult(res.GetError()); ok {
+			a.finishUpdate(r.Context(), st, p.OrgID, host.ID, run.ID, status, msg)
+			a.auditUpdate(r.Context(), st, p, host, ct, result, run, msg)
+		} else {
+			a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
 		}
-		a.finishUpdate(r.Context(), st, p.OrgID, host.ID, run.ID, status, msg)
-		a.auditUpdate(r.Context(), st, p, host, ct, result, run, msg)
 		writeError(w, http.StatusConflict, msg)
 	default:
 		a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
@@ -262,7 +267,7 @@ func (a *API) handleListUpdateRuns(w http.ResponseWriter, r *http.Request) {
 	out := make([]updateRunJSON, 0, len(runs))
 	for _, run := range runs {
 		out = append(out, updateRunJSON{
-			ID: run.ID.String(), ContainerID: run.ContainerID, ImageRef: run.ImageRef,
+			ID: run.ID.String(), ContainerID: run.ContainerID, Project: run.Project, ImageRef: run.ImageRef,
 			FromDigest: run.FromDigest, ToDigest: run.ToDigest, Status: run.Status,
 			Detail: run.Detail, Trigger: run.Trigger,
 			CreatedAt: rfc3339(run.CreatedAt), UpdatedAt: rfc3339(run.UpdatedAt),
@@ -278,6 +283,21 @@ func criticalFixAllowed(p Principal, critical bool) bool {
 		return critical && (p.Scope == "update" || p.Scope == "admin")
 	}
 	return p.Role == "admin"
+}
+
+// terminalUpdateResult is a command error that will not be followed by an
+// UpdateEvent: the agent refused before it ran any update logic, or the
+// command is not implemented. Text that starts with "refused" is a policy
+// refusal; "unsupported command" is exact.
+func terminalUpdateResult(errText string) (status, result string, ok bool) {
+	switch {
+	case strings.HasPrefix(errText, "refused"):
+		return store.UpdateRefused, "refused", true
+	case errText == "unsupported command":
+		return store.UpdateFailed, "failed", true
+	default:
+		return "", "", false
+	}
 }
 
 func digestRun(img store.ImageUpdate) store.UpdateRun {
