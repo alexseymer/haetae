@@ -46,6 +46,9 @@ const (
 	maxDetailBytes      = 500
 	maxConfigBytes      = 1 << 20
 	maxComposeFiles     = 8
+	snapshotMaxAge      = time.Hour
+	rollbackSlack       = 60 * time.Second
+	maxRollbackWait     = 5 * time.Minute
 
 	snapshotName = "compose.json"
 	overrideName = "override.yaml"
@@ -251,25 +254,46 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 // that every container of the service runs it and is healthy.
 func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, snap, over, repo, running string, timeout uint32, vols []string, startErr error) (agentv1.UpdatePhase, string) {
 	m.emitUpdate(runID, upRolling, "start failed: "+startErr.Error())
+	// The update context may already be cancelled (agent stopping, or the
+	// deadline cut the up). Rollback still has to put the old digest back.
+	rbCtx, rbCancel := rollbackContext(ctx, timeout)
+	defer rbCancel()
 	pinned := repo + "@" + running
-	if _, err := m.cfg.Inspect.InspectImage(ctx, pinned); err != nil {
-		if perr := m.cfg.Runner.Run(ctx, Cmd{Name: "docker", Args: []string{"pull", pinned}}); perr != nil {
+	if _, err := m.cfg.Inspect.InspectImage(rbCtx, pinned); err != nil {
+		if perr := m.cfg.Runner.Run(rbCtx, Cmd{Name: "docker", Args: []string{"pull", pinned}}); perr != nil {
 			return upRollbackFailed, withVols(bothErr(startErr, perr), vols)
 		}
 	}
 	if err := writeFile600(over, overrideYAML(service, pinned)); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
-	if err := m.composeUp(ctx, project, wd, snap, over, service, timeout); err != nil {
+	if err := m.composeUp(rbCtx, project, wd, snap, over, service, timeout); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
-	if err := m.waitServiceHealthy(ctx, project, snap, service); err != nil {
+	if err := m.waitServiceHealthy(rbCtx, project, snap, service); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
-	if _, err := m.verifyContainers(ctx, project, service, running); err != nil {
+	if _, err := m.verifyContainers(rbCtx, project, service, running); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
 	return upRolled, withVols("rolled back", vols)
+}
+
+// rollbackContext is not cancelled when the update context is. Its deadline
+// is the health budget plus a minute, and never more than five minutes.
+func rollbackContext(parent context.Context, healthSec uint32) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), rollbackBudget(healthSec))
+}
+
+func rollbackBudget(healthSec uint32) time.Duration {
+	if healthSec > uint32(maxRollbackWait/time.Second) {
+		return maxRollbackWait
+	}
+	d := time.Duration(healthSec)*time.Second + rollbackSlack
+	if d > maxRollbackWait {
+		return maxRollbackWait
+	}
+	return d
 }
 
 func (m *Manager) composeConfig(ctx context.Context, project, wd string, files []string) (string, error) {
@@ -417,7 +441,37 @@ func (m *Manager) emitUpdate(runID string, phase agentv1.UpdatePhase, detail str
 }
 
 func (m *Manager) updateDetail(s string) string {
-	return m.redactText(clipBytes(s, maxDetailBytes))
+	head, suffix := splitVolumeNotice(s)
+	head = m.redactText(head)
+	if suffix == "" {
+		return clipBytes(head, maxDetailBytes)
+	}
+	suffix = m.redactText(suffix)
+	return fitDetail(head, suffix, maxDetailBytes)
+}
+
+// splitVolumeNotice keeps the anonymous-volume notice attached to a detail
+// so a later clip can shorten the head and still leave the notice intact.
+func splitVolumeNotice(s string) (head, suffix string) {
+	const marker = "; anonymous volumes not carried over:"
+	i := strings.LastIndex(s, marker)
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], s[i:]
+}
+
+func fitDetail(head, suffix string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if suffix == "" {
+		return clipBytes(head, n)
+	}
+	if len(suffix) >= n {
+		return clipBytes(suffix, n)
+	}
+	return clipBytes(head, n-len(suffix)) + suffix
 }
 
 func (m *Manager) snapshotDir(runID, wd string) (string, error) {
@@ -443,6 +497,7 @@ func (m *Manager) snapshotDir(runID, wd string) (string, error) {
 	if err != nil || !withinDir(stateReal, rootReal) {
 		return "", errors.New("snapshot directory escaped the state dir")
 	}
+	removeStaleSnapshots(root, rootReal, runID)
 	dir := filepath.Join(root, runID)
 	if withinDir(wd, dir) || filepath.Clean(dir) == filepath.Clean(wd) {
 		return "", errors.New("snapshot directory would be inside the project")
@@ -471,6 +526,36 @@ func (m *Manager) snapshotDir(runID, wd string) (string, error) {
 		return "", errors.New("snapshot directory escaped the state dir")
 	}
 	return dir, nil
+}
+
+// removeStaleSnapshots deletes sibling snapshot directories older than an hour.
+// It keeps the run being created and refuses anything that is not a real
+// directory inside the state dir (symlinks and paths that escape are left alone).
+func removeStaleSnapshots(root, rootReal, keep string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-snapshotMaxAge)
+	for _, e := range entries {
+		name := e.Name()
+		if name == keep || name == "." || name == ".." || strings.ContainsRune(name, os.PathSeparator) {
+			continue
+		}
+		path := filepath.Join(root, name)
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if !fi.ModTime().Before(cutoff) {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || !withinDir(rootReal, real) {
+			continue
+		}
+		_ = os.RemoveAll(path)
+	}
 }
 
 func removeSnapshot(stateDir, dir string) {
@@ -647,7 +732,7 @@ func driftReason(doc, svc map[string]any, project string, c dockerapi.ContainerD
 	if hostMode(jsonString(svc["ipc"])) != hostMode(c.HostConfig.IpcMode) {
 		return "ipc"
 	}
-	if hostMode(jsonString(svc["network_mode"])) != hostMode(c.HostConfig.NetworkMode) {
+	if networkClass(jsonString(svc["network_mode"])) != networkClass(c.HostConfig.NetworkMode) {
 		return "network_mode"
 	}
 	if !sameSet(upperSet(jsonStrings(svc["cap_add"])), upperSet(c.HostConfig.CapAdd)) {
@@ -659,10 +744,14 @@ func driftReason(doc, svc map[string]any, project string, c dockerapi.ContainerD
 	if !sameSet(deviceSet(svc["devices"]), containerDevices(c)) {
 		return "devices"
 	}
-	if !sameSet(bindSet(svc["volumes"]), containerBinds(c)) {
+	binds, reason := expectedBinds(doc, svc)
+	if reason != "" {
+		return reason
+	}
+	if !sameSet(binds, containerBinds(c)) {
 		return "bind mounts"
 	}
-	if !hostMode(jsonString(svc["network_mode"])) && !sameSet(networkSet(doc, svc, project), containerNetworks(c)) {
+	if networkClass(jsonString(svc["network_mode"])) == "default" && !sameSet(networkSet(doc, svc, project), containerNetworks(c)) {
 		return "networks"
 	}
 	return ""
@@ -721,6 +810,95 @@ func containerNetworks(c dockerapi.ContainerDetail) map[string]struct{} {
 		}
 	}
 	return out
+}
+
+func expectedBinds(doc, svc map[string]any) (map[string]struct{}, string) {
+	out := bindSet(svc["volumes"])
+	if reason := addFileMounts(out, doc, svc, "secrets", true); reason != "" {
+		return nil, reason
+	}
+	if reason := addFileMounts(out, doc, svc, "configs", false); reason != "" {
+		return nil, reason
+	}
+	return out, ""
+}
+
+// addFileMounts adds bind mounts for file-backed Compose secrets or configs.
+// A reference that is external, environment-backed, inline content, or otherwise
+// has no file path is drift: the running container's mount cannot be known.
+func addFileMounts(dst map[string]struct{}, doc, svc map[string]any, key string, secret bool) string {
+	raw, exists := svc[key]
+	if !exists || raw == nil {
+		return ""
+	}
+	top, _ := doc[key].(map[string]any)
+	for _, item := range asList(raw) {
+		source, target, ok := composeFileRef(item)
+		if !ok {
+			return key
+		}
+		var def map[string]any
+		if top != nil {
+			def, _ = top[source].(map[string]any)
+		}
+		file, ok := composeFilePath(def)
+		if !ok {
+			return key
+		}
+		addBind(dst, file, composeMountTarget(target, source, secret))
+	}
+	return ""
+}
+
+func composeFileRef(item any) (source, target string, ok bool) {
+	switch t := item.(type) {
+	case string:
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return "", "", false
+		}
+		return t, "", true
+	case map[string]any:
+		source = strings.TrimSpace(jsonString(t["source"]))
+		target = strings.TrimSpace(jsonString(t["target"]))
+		if source == "" {
+			return "", "", false
+		}
+		return source, target, true
+	default:
+		return "", "", false
+	}
+}
+
+func composeFilePath(def map[string]any) (string, bool) {
+	if def == nil || jsonBool(def["external"]) {
+		return "", false
+	}
+	if strings.TrimSpace(jsonString(def["environment"])) != "" {
+		return "", false
+	}
+	if v, ok := def["content"]; ok && v != nil {
+		return "", false
+	}
+	file := strings.TrimSpace(jsonString(def["file"]))
+	if file == "" {
+		return "", false
+	}
+	return file, true
+}
+
+func composeMountTarget(target, source string, secret bool) string {
+	name := strings.TrimSpace(target)
+	if name == "" {
+		name = strings.TrimSpace(source)
+	}
+	if strings.HasPrefix(name, "/") {
+		return name
+	}
+	if secret {
+		return "/run/secrets/" + name
+	}
+	return "/" + name
 }
 
 func bindSet(v any) map[string]struct{} {
@@ -790,7 +968,7 @@ func addBind(dst map[string]struct{}, source, target string) {
 	if !strings.HasPrefix(source, "/") && !strings.HasPrefix(source, ".") {
 		return
 	}
-	dst[filepath.Clean(source)+"\x00"+target] = struct{}{}
+	dst[filepath.Clean(source)+"\x00"+filepath.Clean(target)] = struct{}{}
 }
 
 func containerBinds(c dockerapi.ContainerDetail) map[string]struct{} {
@@ -933,23 +1111,73 @@ func imageRepo(ref string) (string, bool) {
 		return "", false
 	}
 	if i := strings.LastIndex(ref, "@"); i >= 0 {
+		if i == 0 || ref[i+1:] == "" {
+			return "", false
+		}
 		ref = ref[:i]
 	}
-	slash := strings.LastIndex(ref, "/")
-	colon := strings.LastIndex(ref, ":")
-	if colon > slash {
+	if slash := strings.LastIndex(ref, "/"); slash >= 0 {
+		if colon := strings.LastIndex(ref, ":"); colon > slash {
+			if colon == len(ref)-1 {
+				return "", false
+			}
+			ref = ref[:colon]
+		}
+	} else if colon := strings.LastIndex(ref, ":"); colon >= 0 {
+		if colon == 0 || colon == len(ref)-1 {
+			return "", false
+		}
 		ref = ref[:colon]
 	}
-	if ref == "" || strings.Contains(ref, "..") || strings.HasPrefix(ref, "-") || strings.HasSuffix(ref, "/") {
+	if ref == "" || strings.Contains(ref, "..") || strings.HasPrefix(ref, "-") || strings.HasSuffix(ref, "/") || strings.HasPrefix(ref, "/") {
 		return "", false
 	}
-	for _, r := range ref {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == '/' {
-			continue
-		}
+	host, path, _ := strings.Cut(ref, "/")
+	if !validRegistryHost(host) {
 		return "", false
+	}
+	if path != "" {
+		for _, part := range strings.Split(path, "/") {
+			if !validRepoPart(part) {
+				return "", false
+			}
+		}
 	}
 	return ref, true
+}
+
+// validRegistryHost allows a single :port (digits only) on the registry host.
+func validRegistryHost(host string) bool {
+	name, port, hasPort := strings.Cut(host, ":")
+	if strings.Contains(name, ":") || strings.Contains(port, ":") || !validRepoPart(name) {
+		return false
+	}
+	if !hasPort {
+		return true
+	}
+	if port == "" {
+		return false
+	}
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validRepoPart(p string) bool {
+	if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "-") {
+		return false
+	}
+	for _, r := range p {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalRepo(repo string) string {
@@ -1001,6 +1229,23 @@ func clipBytes(s string, n int) string {
 }
 
 func hostMode(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "host") }
+
+// networkClass folds Compose and runtime network modes into the classes the
+// drift check compares. service:<name> in the file and container:<id> on the
+// running container are the same class.
+func networkClass(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch {
+	case s == "host":
+		return "host"
+	case s == "none":
+		return "none"
+	case strings.HasPrefix(s, "service:"), strings.HasPrefix(s, "container:"):
+		return "container"
+	default:
+		return "default"
+	}
+}
 
 func jsonBool(v any) bool {
 	b, ok := v.(bool)
