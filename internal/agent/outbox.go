@@ -85,13 +85,14 @@ type deployMsg struct {
 	event  *agentv1.DeployEvent
 	log    *agentv1.DeployLog
 	branch *agentv1.BranchUpdate
+	update *agentv1.UpdateEvent
 }
 
 // maxLogBatches bounds queued log batches while disconnected. Older batches
 // are dropped first and counted; the agent reports the count in LogStats.
 const maxLogBatches = 20
 
-// maxDeployMsgs caps queued DeployEvent/DeployLog/BranchUpdate messages.
+// maxDeployMsgs caps queued DeployEvent/DeployLog/BranchUpdate/UpdateEvent messages.
 const maxDeployMsgs = 20000
 
 // NewOutbox returns an outbox keeping at most maxBatches metrics batches.
@@ -156,6 +157,17 @@ func (o *Outbox) Log(l *agentv1.DeployLog) {
 func (o *Outbox) PutBranchUpdate(u *agentv1.BranchUpdate) {
 	o.mu.Lock()
 	o.enqueueDeployLocked(deployMsg{branch: u})
+	o.mu.Unlock()
+	o.wake()
+}
+
+// UpdateEvent queues an UpdateEvent on the same path as DeployEvent.
+func (o *Outbox) UpdateEvent(e *agentv1.UpdateEvent) {
+	if e == nil {
+		return
+	}
+	o.mu.Lock()
+	o.enqueueDeployLocked(deployMsg{update: e})
 	o.mu.Unlock()
 	o.wake()
 }
@@ -300,7 +312,7 @@ func (o *Outbox) dropOldestLastResortLocked() bool {
 		return false
 	}
 	for i, m := range o.deploy {
-		if m.event != nil && isTerminalDeployPhase(m.event.GetPhase()) {
+		if isTerminalDeployMsg(m) {
 			continue
 		}
 		copy(o.deploy[i:], o.deploy[i+1:])
@@ -322,6 +334,25 @@ func isTerminalDeployPhase(p agentv1.DeployPhase) bool {
 		agentv1.DeployPhase_DEPLOY_PHASE_FAILED,
 		agentv1.DeployPhase_DEPLOY_PHASE_ROLLED_BACK,
 		agentv1.DeployPhase_DEPLOY_PHASE_ROLLBACK_FAILED:
+		return true
+	default:
+		return false
+	}
+}
+
+func isTerminalDeployMsg(m deployMsg) bool {
+	if m.event != nil && isTerminalDeployPhase(m.event.GetPhase()) {
+		return true
+	}
+	if m.update == nil {
+		return false
+	}
+	switch m.update.GetPhase() {
+	case agentv1.UpdatePhase_UPDATE_PHASE_HEALTHY,
+		agentv1.UpdatePhase_UPDATE_PHASE_ROLLED_BACK,
+		agentv1.UpdatePhase_UPDATE_PHASE_ROLLBACK_FAILED,
+		agentv1.UpdatePhase_UPDATE_PHASE_FAILED,
+		agentv1.UpdatePhase_UPDATE_PHASE_REFUSED:
 		return true
 	default:
 		return false
@@ -483,6 +514,8 @@ func (o *Outbox) take() *agentv1.ConnectRequest {
 			return &agentv1.ConnectRequest{Msg: &agentv1.ConnectRequest_DeployLog{DeployLog: m.log}}
 		case m.branch != nil:
 			return &agentv1.ConnectRequest{Msg: &agentv1.ConnectRequest_BranchUpdate{BranchUpdate: m.branch}}
+		case m.update != nil:
+			return &agentv1.ConnectRequest{Msg: &agentv1.ConnectRequest_UpdateEvent{UpdateEvent: m.update}}
 		}
 	}
 	if len(o.security) > 0 {

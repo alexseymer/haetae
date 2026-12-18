@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -47,5 +48,22 @@ func TestRestartGuard(t *testing.T) {
 				t.Fatalf("err=%v restarted=%v", err, f.restarted)
 			}
 		})
+	}
+}
+
+type failProjectLock struct{}
+
+func (failProjectLock) AcquireProject(string) (func(), error) {
+	return nil, errors.New("another operation is already running for project shop")
+}
+
+func TestRestartRefusesWhenProjectBusy(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	d := dockerapi.ContainerDetail{ID: id, Name: "/web"}
+	d.Config.Labels.ComposeProject = "shop"
+	f := &fakeRestarter{detail: d}
+	err := restartGuard{docker: f, projects: failProjectLock{}}.restart(context.Background(), "web")
+	if err == nil || !strings.Contains(err.Error(), "already running") || len(f.restarted) != 0 {
+		t.Fatalf("err=%v restarted=%v", err, f.restarted)
 	}
 }

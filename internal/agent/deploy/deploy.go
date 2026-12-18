@@ -56,6 +56,16 @@ type Config struct {
 	HealthWindow  time.Duration
 	StartTimeout  time.Duration
 	BuildTimeout  time.Duration
+	// Inspect reads containers and images for an update. Nil refuses updates.
+	Inspect DockerInspector
+	// UpdateEmit queues an UpdateEvent on the same path as DeployEvent.
+	UpdateEmit func(*agentv1.UpdateEvent)
+	// IngressContainer is the ingress container name without a leading slash.
+	// An update of that container is refused. Empty skips the check.
+	IngressContainer string
+	// AgentHostname, when at least 12 characters, is the id prefix of this
+	// agent's own container. An update of that container is refused.
+	AgentHostname string
 }
 
 func (c Config) withDefaults() Config {
@@ -79,15 +89,22 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Manager runs deploys for projects. At most one deploy runs per project.
+// Manager runs deploys for projects. One operation per Compose project name
+// is shared with remove, restart and update (see projectLock).
 type Manager struct {
-	cfg    Config
-	mu     sync.Mutex
-	active map[string]context.CancelFunc
-	wg     sync.WaitGroup
-	closed bool
-	cancel context.CancelFunc
-	ctx    context.Context
+	cfg      Config
+	projects *projectLock
+	mu       sync.Mutex
+	active   map[string]context.CancelFunc
+	wg       sync.WaitGroup
+	closed   bool
+	cancel   context.CancelFunc
+	ctx      context.Context
+
+	// snapMu guards liveSnaps, the run ids of update snapshot directories
+	// that are still in use (see update.go).
+	snapMu    sync.Mutex
+	liveSnaps map[string]struct{}
 }
 
 // New returns a Manager. Call Close to cancel in-flight deploys.
@@ -95,11 +112,22 @@ func New(cfg Config) *Manager {
 	cfg = cfg.withDefaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		cfg:    cfg,
-		active: make(map[string]context.CancelFunc),
-		ctx:    ctx,
-		cancel: cancel,
+		cfg:      cfg,
+		projects: newProjectLock(),
+		active:   make(map[string]context.CancelFunc),
+		ctx:      ctx,
+		cancel:   cancel,
 	}
+}
+
+// AcquireProject takes the per-project operation lock shared by deploy,
+// remove, restart and update. The caller must call release. A second
+// operation for the same Compose project is refused, not queued.
+func (m *Manager) AcquireProject(project string) (release func(), err error) {
+	if m.projects == nil {
+		return nil, errors.New("another operation is already running for project " + project)
+	}
+	return m.projects.acquire(project)
 }
 
 // Wait blocks until every in-flight deploy finishes (for tests).
@@ -123,19 +151,28 @@ func (m *Manager) Handle(ctx context.Context, d *agentv1.Deploy) error {
 	if err := validateDeploy(d, m.cfg.AllowLocalGit); err != nil {
 		return err
 	}
+	release, err := m.AcquireProject(d.GetProject())
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
+		m.mu.Unlock()
+		release()
 		return errors.New("agent stopped")
 	}
 	if _, busy := m.active[d.GetProject()]; busy {
+		m.mu.Unlock()
+		release()
 		return fmt.Errorf("deploy already running for project %s", d.GetProject())
 	}
 	dctx, cancel := context.WithCancel(m.ctx)
 	m.active[d.GetProject()] = cancel
 	m.wg.Add(1)
+	m.mu.Unlock()
 	go func() {
 		defer m.wg.Done()
+		defer release()
 		defer func() {
 			m.mu.Lock()
 			delete(m.active, d.GetProject())
@@ -153,6 +190,11 @@ func (m *Manager) Remove(ctx context.Context, project string) error {
 	if err := deployspec.ProjectName(project); err != nil {
 		return err
 	}
+	release, err := m.AcquireProject(project)
+	if err != nil {
+		return err
+	}
+	defer release()
 	m.mu.Lock()
 	if _, busy := m.active[project]; busy {
 		m.mu.Unlock()

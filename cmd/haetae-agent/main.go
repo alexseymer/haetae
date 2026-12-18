@@ -18,6 +18,7 @@ import (
 	"github.com/alexseymer/haetae/internal/agent/deploy"
 	"github.com/alexseymer/haetae/internal/agent/ingress"
 	"github.com/alexseymer/haetae/internal/agent/scan"
+	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/redact"
 	"github.com/alexseymer/haetae/internal/version"
 )
@@ -227,14 +228,19 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	redactor := redact.New()
 	emit := &deployEmitHook{inner: out, onHealthy: scanner.OnDeployHealthy}
+	hostname, _ := os.Hostname()
 	deploys := deploy.New(deploy.Config{
-		StateDir:      ra.StateDir,
-		AllowLocalGit: allowLocalGit,
-		Runner:        runner,
-		Ingress:       ing,
-		Emit:          emit,
-		HealthWindow:  healthWindow,
-		StartTimeout:  startTimeout,
+		StateDir:         ra.StateDir,
+		AllowLocalGit:    allowLocalGit,
+		Runner:           runner,
+		Ingress:          ing,
+		Emit:             emit,
+		HealthWindow:     healthWindow,
+		StartTimeout:     startTimeout,
+		Inspect:          mon.Docker(),
+		UpdateEmit:       out.UpdateEvent,
+		IngressContainer: caddyContainer,
+		AgentHostname:    hostname,
 		Redact: func(ctx context.Context, lines []string) ([]string, error) {
 			res, err := redactor.RedactBatch(ctx, lines, 500*time.Millisecond)
 			if err != nil {
@@ -257,8 +263,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	go logs.Run(ctx)
 	go scanner.Run(ctx)
 
-	hostname, _ := os.Hostname()
-	guard := restartGuard{docker: mon.Docker(), caddyName: caddyContainer, hostname: hostname}
+	guard := restartGuard{docker: mon.Docker(), caddyName: caddyContainer, hostname: hostname, projects: deploys}
 	handler := commandHandler{logs: logs, scan: scanner, sec: sec}
 	return agent.Run(ctx, id, log, agent.RunOptions{
 		Outbox:        out,
@@ -267,12 +272,21 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		OnGreen:       logs.SetGreen,
 		Handler:       handler.Handle,
 		Deploys:       deploys,
+		Updates:       updateAdapter{deploys},
 		Watcher:       watcher,
 		StateDir:      ra.StateDir,
 
 		Policy:           policy,
 		RestartContainer: guard.restart,
 	})
+}
+
+// updateAdapter is the agent's UpdateHandler. The apply logic lives on the
+// deploy manager so it shares the per-project operation lock.
+type updateAdapter struct{ m *deploy.Manager }
+
+func (a updateAdapter) Handle(ctx context.Context, cmd *agentv1.Command) *agentv1.CommandResult {
+	return a.m.HandleUpdate(ctx, cmd)
 }
 
 // parseEnvDuration returns the duration in env key, or 0 if unset/invalid
