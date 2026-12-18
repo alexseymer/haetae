@@ -78,6 +78,27 @@ func TestLabelsFromConfig(t *testing.T) {
 			wantVersion: strings.Repeat("v", 299),
 		},
 		{
+			name:        "drops a version with a NUL byte",
+			source:      "https://github.com/acme/app",
+			version:     "1.2.3\x00",
+			wantSource:  "https://github.com/acme/app",
+			wantVersion: "",
+		},
+		{
+			name:        "drops a version with a newline",
+			source:      "https://github.com/acme/app",
+			version:     "1.2\n3",
+			wantSource:  "https://github.com/acme/app",
+			wantVersion: "",
+		},
+		{
+			name:        "drops a source with a control character",
+			source:      "https://example.com/a\x00b",
+			version:     "1.0",
+			wantSource:  "",
+			wantVersion: "1.0",
+		},
+		{
 			name:        "cuts source on a rune boundary",
 			source:      runeSource,
 			version:     "1",

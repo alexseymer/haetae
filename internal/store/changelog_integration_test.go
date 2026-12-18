@@ -26,6 +26,11 @@ func TestImageUpdateChangelog(t *testing.T) {
 		{"c-http", "http://example.com/app", "1.2.3", "", "1.2.3"},
 		{"c-user", "https://user:pass@example.com/app", "1", "", "1"},
 		{"c-long", longSource, runeVersion, longSource[:300], strings.Repeat("v", 299)},
+		// A registry controls these labels. PostgreSQL refuses NUL in text, which
+		// would fail the whole upsert; a value with a control character is dropped.
+		{"c-nul-version", "https://github.com/acme/app", "1.2.3\x00", "https://github.com/acme/app", ""},
+		{"c-ctrl-version", "https://github.com/acme/app", "1.2\n3", "https://github.com/acme/app", ""},
+		{"c-nul-source", "https://example.com/a\x00b", "1.0", "", "1.0"},
 	}
 	for _, tc := range cases {
 		u := store.ImageUpdate{

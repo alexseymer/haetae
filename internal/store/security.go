@@ -109,7 +109,19 @@ const maxChangelogBytes = 300
 // An invalid source is returned empty; the candidate itself is not rejected.
 // Each value is cut to at most 300 bytes on a rune boundary.
 func SanitizeChangelog(source, version string) (string, string) {
-	return sanitizeSourceURL(clipRunes(source, maxChangelogBytes)), clipRunes(version, maxChangelogBytes)
+	return sanitizeSourceURL(clipRunes(source, maxChangelogBytes)), cleanLabel(clipRunes(version, maxChangelogBytes))
+}
+
+// cleanLabel returns "" for a label with a control character. A registry
+// controls these labels, PostgreSQL refuses NUL in text and would fail the
+// whole upsert of the candidate, and a newline has no place in a version.
+func cleanLabel(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	return s
 }
 
 func sanitizeSourceURL(s string) string {
@@ -117,7 +129,7 @@ func sanitizeSourceURL(s string) string {
 		return ""
 	}
 	u, err := url.Parse(s)
-	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" {
+	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" || cleanLabel(s) == "" {
 		return ""
 	}
 	return s

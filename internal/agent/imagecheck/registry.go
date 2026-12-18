@@ -489,7 +489,18 @@ func labelsFromConfig(body []byte) (source, version string) {
 	}
 	labels := cfg.Config.Labels
 	return sanitizeSourceURL(clipRunes(labels["org.opencontainers.image.source"], maxChangelogBytes)),
-		clipRunes(labels["org.opencontainers.image.version"], maxChangelogBytes)
+		cleanLabel(clipRunes(labels["org.opencontainers.image.version"], maxChangelogBytes))
+}
+
+// cleanLabel returns "" for a label with a control character; the server
+// would drop it anyway, and PostgreSQL refuses NUL in text.
+func cleanLabel(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	return s
 }
 
 // sanitizeSourceURL keeps s only when it is an https URL with a host and no userinfo.
@@ -498,7 +509,7 @@ func sanitizeSourceURL(s string) string {
 		return ""
 	}
 	u, err := url.Parse(s)
-	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" {
+	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" || cleanLabel(s) == "" {
 		return ""
 	}
 	return s

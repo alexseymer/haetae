@@ -30,6 +30,17 @@ func TestSanitizeChangelog(t *testing.T) {
 		t.Fatalf("javascript source stored as %q, version %q, want empty source and version 1", source, version)
 	}
 
+	// A registry controls the labels: a control character (PostgreSQL refuses
+	// NUL in text) empties the value; the other value stays.
+	source, version = SanitizeChangelog("https://example.com/app", "1.2.3\x00")
+	if source != "https://example.com/app" || version != "" {
+		t.Fatalf("NUL version: source %q version %q, want the source and an empty version", source, version)
+	}
+	source, version = SanitizeChangelog("https://example.com/a\nb", "1.0")
+	if source != "" || version != "1.0" {
+		t.Fatalf("newline source: source %q version %q, want an empty source and version 1.0", source, version)
+	}
+
 	source, version = SanitizeChangelog(longSource, runeVersion)
 	if source != longSource[:maxChangelogBytes] {
 		t.Fatalf("over-long source len=%d %q", len(source), source)
