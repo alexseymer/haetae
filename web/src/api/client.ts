@@ -28,6 +28,7 @@ import type {
   HostOutboundResponse,
   HostSecurityResponse,
   HostVulnerabilitiesResponse,
+  UpdateRunsResponse,
   UpdateSettings,
   VulnException,
 } from "./securityTypes";
@@ -396,6 +397,23 @@ export const api = {
     request<HostImageUpdatesResponse>(
       `/api/hosts/${encodeURIComponent(id)}/image-updates`,
     ),
+
+  startContainerUpdate: (
+    hostId: string,
+    cid: string,
+    body: { critical?: boolean; runId?: string } = {},
+  ) =>
+    request<{ runId: string }>(
+      `/api/hosts/${encodeURIComponent(hostId)}/containers/${encodeURIComponent(cid)}/update`,
+      { method: "POST", body },
+    ),
+
+  hostUpdateRuns: (id: string, limit?: number) => {
+    const qs = limit != null ? `?limit=${limit}` : "";
+    return request<UpdateRunsResponse>(
+      `/api/hosts/${encodeURIComponent(id)}/update-runs${qs}`,
+    );
+  },
 
   updateSettings: () => request<UpdateSettings>("/api/settings/updates"),
 

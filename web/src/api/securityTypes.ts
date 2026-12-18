@@ -146,6 +146,23 @@ export interface HostImageUpdatesResponse {
   updates: ImageUpdate[];
 }
 
+export interface UpdateRun {
+  id: string;
+  containerId: string;
+  imageRef: string;
+  fromDigest: string;
+  toDigest: string;
+  status: string;
+  detail: string;
+  trigger: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateRunsResponse {
+  runs: UpdateRun[];
+}
+
 export interface UpdateSettings {
   autoPull: boolean;
 }

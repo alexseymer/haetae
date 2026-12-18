@@ -42,6 +42,8 @@ const (
 	ActionRollback        = "rollback"
 	ActionRestart         = "restart"
 	ActionRestartResult   = "restart_result"
+	ActionUpdateService   = "update_service"
+	ActionUpdateRollback  = "update_rollback"
 	ActionApproval        = "approval"
 	ActionSettingChange   = "setting_change"
 	ActionProjectCreate   = "project_create"

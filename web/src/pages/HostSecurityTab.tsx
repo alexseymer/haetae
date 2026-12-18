@@ -47,15 +47,72 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
   const [pendingScan, setPendingScan] = useState<Record<string, boolean>>({});
   const [scanMsg, setScanMsg] = useState<Record<string, string>>({});
   const [autoPullBusy, setAutoPullBusy] = useState(false);
+  const [updateBusy, setUpdateBusy] = useState<Record<string, boolean>>({});
+  const [updateStatus, setUpdateStatus] = useState<Record<string, string>>({});
+  const [updateMsg, setUpdateMsg] = useState<Record<string, string>>({});
   const mountedRef = useRef(true);
   const genRef = useRef(0);
+  const updatePollRef = useRef<number | null>(null);
+  const refreshUpdateRunsRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (updatePollRef.current != null) {
+        window.clearInterval(updatePollRef.current);
+        updatePollRef.current = null;
+      }
     };
   }, []);
+
+  const refreshUpdateRuns = useCallback(async () => {
+    try {
+      const res = await api.hostUpdateRuns(hostId);
+      if (!mountedRef.current) return;
+      const next: Record<string, string> = {};
+      let running = false;
+      for (const run of res.runs) {
+        if (next[run.containerId] !== undefined) continue;
+        next[run.containerId] = run.status;
+        if (!updateRunIsFinal(run.status)) running = true;
+      }
+      setUpdateStatus(next);
+      if (!running && updatePollRef.current != null) {
+        window.clearInterval(updatePollRef.current);
+        updatePollRef.current = null;
+      }
+    } catch {
+      // A failed read is not a final state; the interval keeps trying.
+    }
+  }, [hostId]);
+  refreshUpdateRunsRef.current = refreshUpdateRuns;
+
+  const startUpdatePoll = () => {
+    if (updatePollRef.current != null) return;
+    updatePollRef.current = window.setInterval(() => {
+      void refreshUpdateRunsRef.current();
+    }, 3000);
+  };
+
+  const onUpdate = async (cid: string, critical: boolean) => {
+    setUpdateBusy((p) => ({ ...p, [cid]: true }));
+    try {
+      await api.startContainerUpdate(hostId, cid, critical ? { critical: true } : {});
+      if (!mountedRef.current) return;
+      setUpdateMsg((m) => ({ ...m, [cid]: "" }));
+      startUpdatePoll();
+      await refreshUpdateRuns();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setUpdateMsg((m) => ({
+        ...m,
+        [cid]: err instanceof ApiError ? err.message : "Update failed to start",
+      }));
+    } finally {
+      if (mountedRef.current) setUpdateBusy((p) => ({ ...p, [cid]: false }));
+    }
+  };
 
   const load = useCallback(async () => {
     if (!hostId) return;
@@ -308,11 +365,13 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                   <th>Changelog</th>
                   <th>Decision</th>
                   <th>Decided</th>
+                  {isAdmin ? <th>Action</th> : null}
                 </tr>
               </thead>
               <tbody>
                 {updates.updates.map((u) => {
                   const changelog = changelogLink(u.sourceUrl, u.version);
+                  const status = updateStatus[u.containerId];
                   return (
                     <tr key={u.containerId}>
                       <td>{u.containerName || u.containerId}</td>
@@ -328,6 +387,45 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                       <td title={formatDateTime(u.decidedAt)}>
                         {formatRelativeTime(u.decidedAt)}
                       </td>
+                      {isAdmin ? (
+                        <td>
+                          {u.decision === "eligible" ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={!!updateBusy[u.containerId]}
+                              onClick={() => void onUpdate(u.containerId, false)}
+                            >
+                              {updateBusy[u.containerId] ? "Updating…" : "Update now"}
+                            </button>
+                          ) : null}
+                          {u.decision === "eligible_critical_fix" ? (
+                            <div className="stack">
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={!!updateBusy[u.containerId]}
+                                onClick={() => void onUpdate(u.containerId, true)}
+                              >
+                                {updateBusy[u.containerId] ? "Updating…" : "Apply critical fix"}
+                              </button>
+                              <span className="muted">
+                                Younger than 48 hours; it fixes a critical CVE.
+                              </span>
+                            </div>
+                          ) : null}
+                          {status ? (
+                            <p className="muted" role="status" style={{ margin: 0 }}>
+                              {updateStatusLabel(status)}
+                            </p>
+                          ) : null}
+                          {updateMsg[u.containerId] ? (
+                            <p className="muted" role="status" style={{ margin: 0 }}>
+                              {updateMsg[u.containerId]}
+                            </p>
+                          ) : null}
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}
@@ -338,6 +436,21 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
       </section>
     </div>
   );
+}
+
+function updateRunIsFinal(status: string): boolean {
+  return (
+    status === "healthy" ||
+    status === "rolled_back" ||
+    status === "rollback_failed" ||
+    status === "failed" ||
+    status === "refused" ||
+    status === "unknown"
+  );
+}
+
+function updateStatusLabel(status: string): string {
+  return "Update " + status.split("_").join(" ");
 }
 
 function VulnCard({
