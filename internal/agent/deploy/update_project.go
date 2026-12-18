@@ -83,7 +83,24 @@ func (m *Manager) saveProjectRecord(project string, rec projectRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeFile600(m.projectRecordPath(project), data)
+	// A temporary file with its own name, so one left behind by a crash cannot
+	// block every later save, then an atomic rename onto the record.
+	tmp, err := os.CreateTemp(dir, project+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(tmpName, 0o600)); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, m.projectRecordPath(project)); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // limitedReader returns at most n bytes and then an error, so a record that

@@ -226,7 +226,9 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	// update_project.go). A record from labels that name the project's own
 	// files is renewed each time, so an edit of the project is picked up.
 	if !fromRecord {
-		if err := m.saveProjectRecord(project, projectRecord{WorkingDir: labels.ComposeWorkingDir, ConfigFiles: files}); err != nil {
+		// The resolved directory and files, not the labels: Compose is given the
+		// resolved directory and writes exactly that into the next label.
+		if err := m.saveProjectRecord(project, projectRecord{WorkingDir: wd, ConfigFiles: fileReals}); err != nil {
 			return upFailed, "cannot record the project files"
 		}
 	}

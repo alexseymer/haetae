@@ -26,7 +26,8 @@ import (
 	"github.com/alexseymer/haetae/internal/testports"
 )
 
-const realPrefix = "haetae-updreal"
+// The package TestMain removes and checks everything named htest-.
+const realPrefix = "htest-updreal"
 
 var pushedDigest = regexp.MustCompile(`digest: (sha256:[0-9a-f]{64})`)
 
@@ -143,17 +144,19 @@ func phaseNames(ps []agentv1.UpdatePhase) string {
 
 func newRealEnv(t *testing.T) *realEnv {
 	t.Helper()
+	// This test is built only with -tags deploy and run on purpose
+	// (make test-update-real). A missing tool is a failure, not a skip: a
+	// skipped run would read as green and hide a regression.
 	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker not available")
+		t.Fatalf("docker is not available: %v", err)
 	}
 	if out, err := exec.Command("docker", "compose", "version").CombinedOutput(); err != nil {
-		t.Skipf("docker compose not available: %v\n%s", err, out)
+		t.Fatalf("docker compose is not available: %v\n%s", err, out)
 	}
-	if out, err := exec.Command("docker", "image", "inspect", "busybox:1.37").CombinedOutput(); err != nil {
-		t.Skipf("busybox:1.37 is not in the local image store: %v\n%s", err, out)
-	}
-	if out, err := exec.Command("docker", "image", "inspect", "registry:2").CombinedOutput(); err != nil {
-		t.Skipf("registry:2 is not in the local image store: %v\n%s", err, out)
+	for _, img := range []string{"busybox:1.37", "registry:2"} {
+		if out, err := exec.Command("docker", "image", "inspect", img).CombinedOutput(); err != nil {
+			t.Fatalf("%s is not in the local image store (make test-update-real pulls it): %v\n%s", img, err, out)
+		}
 	}
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
 	e := &realEnv{t: t, project: realPrefix + suffix, dir: t.TempDir(), state: t.TempDir()}
@@ -164,17 +167,22 @@ func newRealEnv(t *testing.T) *realEnv {
 
 	e.docker("run", "-d", "--rm", "--name", regName, "-p", "127.0.0.1:"+port+":5000", "registry:2")
 	t.Cleanup(func() {
-		_ = exec.Command("docker", "compose", "-p", e.project, "-f", e.compose, "down", "-v", "--remove-orphans", "-t", "1").Run()
-		_ = exec.Command("docker", "rm", "-f", regName).Run()
-		for _, tag := range []string{"1", "2", "3", "latest"} {
+		// Failures are logged: the package TestMain (dockerclean) also checks that
+		// nothing named htest- is left, and fails the run if something is.
+		run := func(args ...string) {
+			if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+				t.Logf("cleanup: docker %s: %v\n%s", strings.Join(args, " "), err, out)
+			}
+		}
+		run("compose", "-p", e.project, "-f", e.compose, "down", "-v", "--remove-orphans", "-t", "1")
+		run("rm", "-f", regName)
+		for _, tag := range []string{"1", "2", "3", "4", "latest"} {
 			_ = exec.Command("docker", "rmi", "-f", e.repo+":"+tag).Run()
 		}
 		// Images pulled by digest keep no tag; remove anything of this repo.
-		out, _ := exec.Command("docker", "images", "--format", "{{.Repository}}@{{.ID}}", e.repo).Output()
-		for _, line := range strings.Fields(string(out)) {
-			if i := strings.LastIndex(line, "@"); i >= 0 {
-				_ = exec.Command("docker", "rmi", "-f", line[i+1:]).Run()
-			}
+		out, _ := exec.Command("docker", "images", "--format", "{{.ID}}", e.repo).Output()
+		for _, id := range strings.Fields(string(out)) {
+			run("rmi", "-f", id)
 		}
 	})
 	deadline := time.Now().Add(30 * time.Second)
@@ -192,7 +200,13 @@ func newRealEnv(t *testing.T) *realEnv {
 		time.Sleep(300 * time.Millisecond)
 	}
 
-	e.compose = filepath.Join(e.dir, "compose.yaml")
+	// The project is reached through a symlink, as a project directory often is
+	// (a deploy path that points at a release directory). The agent resolves it.
+	link := filepath.Join(t.TempDir(), "project")
+	if err := os.Symlink(e.dir, link); err != nil {
+		t.Fatal(err)
+	}
+	e.compose = filepath.Join(link, "compose.yaml")
 	compose := fmt.Sprintf(`services:
   app:
     image: %s:latest

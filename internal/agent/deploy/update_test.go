@@ -1704,3 +1704,58 @@ func TestUpdateRefusedWhenTheRecordIsForAnotherDirectory(t *testing.T) {
 		t.Fatalf("a refused update ran %v", cmdNames(f.runner.Calls))
 	}
 }
+
+// The agent hands Compose the resolved project directory, and Compose writes
+// exactly that into the new container's working_dir label. The record must
+// therefore hold the resolved directory and files, not the labels of the first
+// run: with a symlinked project directory the second update would otherwise
+// find a different working_dir and be refused again.
+func TestUpdateAfterAnUpdateWithASymlinkedProjectDirectory(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	link := filepath.Join(t.TempDir(), "project")
+	if err := os.Symlink(f.wd, link); err != nil {
+		t.Fatal(err)
+	}
+	f.docker.labels.ComposeWorkingDir = link
+	f.docker.labels.ComposeConfigFiles = filepath.Join(link, "compose.yaml")
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	// Compose was given the resolved directory (f.wdReal) and wrote that.
+	f.docker.labels.ComposeWorkingDir = f.wdReal
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.docker.mode.Store(0)
+	f.runner.Calls = nil
+	scriptHappyUpdate(f)
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() != "" {
+		t.Fatalf("second update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	want := []string{"compose", "-p", "shop", "--project-directory", f.wdReal, "-f", f.fileReal, "config", "--format", "json"}
+	if got := f.runner.Calls[0].Args; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the second update read %v, want %v", got, want)
+	}
+}
+
+// A crash between creating and renaming the temporary file must not block the
+// record for good: the temporary name is not a fixed one.
+func TestSaveProjectRecordSurvivesALeftoverTemporaryFile(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	dir := filepath.Join(f.state, "update-projects")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shop.json.tmp"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := projectRecord{WorkingDir: f.wdReal, ConfigFiles: []string{f.fileReal}}
+	if err := f.m.saveProjectRecord("shop", rec); err != nil {
+		t.Fatalf("save with a leftover temporary file: %v", err)
+	}
+	got, err := f.m.loadProjectRecord("shop")
+	if err != nil || got.WorkingDir != rec.WorkingDir || !reflect.DeepEqual(got.ConfigFiles, rec.ConfigFiles) {
+		t.Fatalf("loaded %+v err %v", got, err)
+	}
+}
