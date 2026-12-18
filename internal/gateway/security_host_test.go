@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,6 +99,56 @@ func TestHandleImageCandidatesFirstSightWaits(t *testing.T) {
 	g.handleImageCandidates(context.Background(), s, candidateReport())
 	if len(sec.updates) != 1 || sec.updates[0].Decision != "wait" {
 		t.Fatalf("updates=%+v", sec.updates)
+	}
+}
+
+func TestHandleImageCandidatesChangelog(t *testing.T) {
+	sec := &memSecurityStore{}
+	g := New(securityStoreAdapter{sec}, nil, Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := newSession(uuid.New(), func(error) {})
+	s.orgID = uuid.New()
+
+	longSource := "https://example.com/" + strings.Repeat("a", 400)
+	runeVersion := strings.Repeat("v", 299) + "é" + "tail"
+	with := func(id, source, version string) *agentv1.ImageCandidate {
+		c := candidateReport().Candidates[0]
+		c.ContainerId = id
+		c.SourceUrl = source
+		c.Version = version
+		return c
+	}
+	// One report: the handler allows one batch per second.
+	g.handleImageCandidates(context.Background(), s, &agentv1.ImageCandidates{
+		Candidates: []*agentv1.ImageCandidate{
+			with("c-long", longSource, runeVersion),
+			with("c-http", "http://example.com/app", "1.2.3"),
+			with("c-user", "https://user:pass@example.com/app", "9"),
+		},
+	})
+	if len(sec.updates) != 3 {
+		t.Fatalf("updates=%d", len(sec.updates))
+	}
+	byID := map[string]store.ImageUpdate{}
+	for _, u := range sec.updates {
+		byID[u.ContainerID] = u
+	}
+	if got := byID["c-long"].SourceURL; got != longSource[:300] {
+		t.Fatalf("over-long source stored as %q (len %d)", got, len(got))
+	}
+	if byID["c-long"].Version != strings.Repeat("v", 299) {
+		t.Fatalf("over-long version stored as %q", byID["c-long"].Version)
+	}
+	if byID["c-long"].CandidateDigest == "" {
+		t.Fatal("candidate rejected")
+	}
+	if byID["c-http"].SourceURL != "" {
+		t.Fatalf("http source stored as %q, want empty", byID["c-http"].SourceURL)
+	}
+	if byID["c-http"].Version != "1.2.3" || byID["c-http"].CandidateDigest == "" {
+		t.Fatalf("candidate damaged: %+v", byID["c-http"])
+	}
+	if byID["c-user"].SourceURL != "" {
+		t.Fatalf("userinfo stored as %q", byID["c-user"].SourceURL)
 	}
 }
 

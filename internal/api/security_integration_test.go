@@ -81,7 +81,8 @@ func TestSecurityEndpointsAdminMemberCrossOrg(t *testing.T) {
 	_ = f.e.st.UpsertImageUpdate(ctx, store.ImageUpdate{
 		OrgID: f.org.ID, HostID: f.host.ID, ContainerID: "ctr1",
 		Image: "nginx:1", Decision: "wait", Reason: "candidate younger than 48h",
-		Drift: store.DriftChanged,
+		Drift:     store.DriftChanged,
+		SourceURL: "https://github.com/acme/nginx", Version: "1.27.0",
 	})
 
 	var sec map[string]any
@@ -123,8 +124,12 @@ func TestSecurityEndpointsAdminMemberCrossOrg(t *testing.T) {
 	if len(ups["updates"].([]any)) != 1 {
 		t.Fatalf("updates=%v", ups)
 	}
-	if d := ups["updates"].([]any)[0].(map[string]any)["drift"]; d != store.DriftChanged {
+	row := ups["updates"].([]any)[0].(map[string]any)
+	if d := row["drift"]; d != store.DriftChanged {
 		t.Fatalf("drift=%v, want %q", d, store.DriftChanged)
+	}
+	if row["sourceUrl"] != "https://github.com/acme/nginx" || row["version"] != "1.27.0" {
+		t.Fatalf("changelog=%v %v", row["sourceUrl"], row["version"])
 	}
 
 	if s := f.member.get("/api/settings/updates", &out); s != http.StatusOK || out["autoPull"] != false {

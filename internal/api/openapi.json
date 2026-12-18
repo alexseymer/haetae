@@ -243,7 +243,7 @@
         "additionalProperties": false,
         "required": [
           "containerId", "containerName", "image", "runningDigest", "candidateDigest",
-          "candidateCreated", "decision", "reason", "decidedAt", "drift"
+          "candidateCreated", "decision", "reason", "decidedAt", "drift", "sourceUrl", "version"
         ],
         "properties": {
           "containerId": { "type": "string" },
@@ -255,7 +255,9 @@
           "decision": { "type": "string" },
           "reason": { "type": "string" },
           "decidedAt": { "$ref": "#/components/schemas/DateTime" },
-          "drift": { "type": "string" }
+          "drift": { "type": "string" },
+          "sourceUrl": { "type": "string", "description": "The https source of the candidate image (OCI label org.opencontainers.image.source); empty when it declares none or an invalid one." },
+          "version": { "type": "string", "description": "The version label of the candidate image (org.opencontainers.image.version); empty when it declares none." }
         }
       },
       "ImageUpdateList": {

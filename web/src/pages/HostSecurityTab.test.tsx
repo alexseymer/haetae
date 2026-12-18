@@ -133,6 +133,8 @@ function payload(over: {
           decision: "wait",
           reason: "young",
           decidedAt: "2026-01-01T00:00:00Z",
+          sourceUrl: "",
+          version: "",
         },
       ],
     },
@@ -354,6 +356,25 @@ describe("HostSecurityTab", () => {
     }
     expect(refs.some((el) => el.tagName === "SPAN")).toBe(true);
     expect(refs.some((el) => el.tagName === "TD")).toBe(true);
+  });
+
+  it("links a GitHub changelog and omits other schemes", async () => {
+    const data = payload();
+    data.updates.updates[0]!.sourceUrl = "https://github.com/acme/app";
+    data.updates.updates[0]!.version = "1.2.3";
+    data.updates.updates.push({
+      ...data.updates.updates[0]!,
+      containerId: "c2",
+      containerName: "db",
+      sourceUrl: "http://example.com/app",
+      version: "9",
+    });
+    renderTab(admin, stubFetch(data) as unknown as typeof fetch);
+    const link = await screen.findByRole("link", { name: "Changelog" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/app/releases/tag/1.2.3");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.getAllByRole("link", { name: "Changelog" })).toHaveLength(1);
   });
 
   it("exposes severity as text badges", async () => {

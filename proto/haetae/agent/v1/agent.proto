@@ -557,6 +557,8 @@ message ImageCandidate {
   int64 candidate_created_unix_ms = 5;
   string status = 6; // ok, tag_gone, unknown, error
   string error = 7;
+  string source_url = 8; // org.opencontainers.image.source, https only
+  string version = 9;    // org.opencontainers.image.version
 }
 
 message ImageCandidates {

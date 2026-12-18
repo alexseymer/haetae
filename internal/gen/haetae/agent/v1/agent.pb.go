@@ -4391,6 +4391,8 @@ type ImageCandidate struct {
 	CandidateCreatedUnixMs int64                  `protobuf:"varint,5,opt,name=candidate_created_unix_ms,json=candidateCreatedUnixMs,proto3" json:"candidate_created_unix_ms,omitempty"`
 	Status                 string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"` // ok, tag_gone, unknown, error
 	Error                  string                 `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	SourceUrl              string                 `protobuf:"bytes,8,opt,name=source_url,json=sourceUrl,proto3" json:"source_url,omitempty"` // org.opencontainers.image.source, https only
+	Version                string                 `protobuf:"bytes,9,opt,name=version,proto3" json:"version,omitempty"`                      // org.opencontainers.image.version
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -4470,6 +4472,20 @@ func (x *ImageCandidate) GetStatus() string {
 func (x *ImageCandidate) GetError() string {
 	if x != nil {
 		return x.Error
+	}
+	return ""
+}
+
+func (x *ImageCandidate) GetSourceUrl() string {
+	if x != nil {
+		return x.SourceUrl
+	}
+	return ""
+}
+
+func (x *ImageCandidate) GetVersion() string {
+	if x != nil {
+		return x.Version
 	}
 	return ""
 }
@@ -4850,7 +4866,7 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x14window_start_unix_ms\x18\x01 \x01(\x03R\x11windowStartUnixMs\x12+\n" +
 	"\x12window_end_unix_ms\x18\x02 \x01(\x03R\x0fwindowEndUnixMs\x123\n" +
 	"\x05conns\x18\x03 \x03(\v2\x1d.haetae.agent.v1.OutboundConnR\x05conns\x12\x18\n" +
-	"\adropped\x18\x04 \x01(\rR\adropped\"\x84\x02\n" +
+	"\adropped\x18\x04 \x01(\rR\adropped\"\xbd\x02\n" +
 	"\x0eImageCandidate\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12%\n" +
@@ -4858,7 +4874,10 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x10candidate_digest\x18\x04 \x01(\tR\x0fcandidateDigest\x129\n" +
 	"\x19candidate_created_unix_ms\x18\x05 \x01(\x03R\x16candidateCreatedUnixMs\x12\x16\n" +
 	"\x06status\x18\x06 \x01(\tR\x06status\x12\x14\n" +
-	"\x05error\x18\a \x01(\tR\x05error\"R\n" +
+	"\x05error\x18\a \x01(\tR\x05error\x12\x1d\n" +
+	"\n" +
+	"source_url\x18\b \x01(\tR\tsourceUrl\x12\x18\n" +
+	"\aversion\x18\t \x01(\tR\aversion\"R\n" +
 	"\x0fImageCandidates\x12?\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\v2\x1f.haetae.agent.v1.ImageCandidateR\n" +

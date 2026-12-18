@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -99,6 +100,10 @@ func (c *RegistryClient) timeout() time.Duration {
 type ManifestInfo struct {
 	Digest    string // sha256:...
 	CreatedAt time.Time
+	// SourceURL and Version are the candidate's OCI labels, already checked:
+	// at most 300 bytes, and SourceURL only when it is an https URL.
+	SourceURL string
+	Version   string
 }
 
 // Lookup resolves ref (name:tag or name without tag → latest) to the current
@@ -137,14 +142,14 @@ func (c *RegistryClient) Lookup(ctx context.Context, ref string) (ManifestInfo, 
 		sum := sha256.Sum256(body)
 		digest = "sha256:" + hex.EncodeToString(sum[:])
 	}
-	created, err := configCreated(ctx, c, scheme, host, repo, body)
+	created, source, version, err := configCreated(ctx, c, scheme, host, repo, body)
 	if errors.Is(err, ErrRateLimited) {
 		return ManifestInfo{}, err
 	}
 	if err != nil {
 		return ManifestInfo{Digest: digest}, nil // digest still useful
 	}
-	return ManifestInfo{Digest: digest, CreatedAt: created}, nil
+	return ManifestInfo{Digest: digest, CreatedAt: created, SourceURL: source, Version: version}, nil
 }
 
 // registryScheme returns http for loopback registries (Docker's default
@@ -415,14 +420,14 @@ func selectPlatform(body []byte) (digest string, err error) {
 	return "", errors.New("registry: empty index")
 }
 
-func configCreated(ctx context.Context, c *RegistryClient, scheme, host, repo string, manifest []byte) (time.Time, error) {
+func configCreated(ctx context.Context, c *RegistryClient, scheme, host, repo string, manifest []byte) (time.Time, string, string, error) {
 	var man struct {
 		Config struct {
 			Digest string `json:"digest"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(manifest, &man); err != nil || man.Config.Digest == "" {
-		return time.Time{}, errors.New("registry: no config digest")
+		return time.Time{}, "", "", errors.New("registry: no config digest")
 	}
 	if scheme == "" {
 		scheme = registryScheme(host)
@@ -430,39 +435,87 @@ func configCreated(ctx context.Context, c *RegistryClient, scheme, host, repo st
 	blobURL := fmt.Sprintf("%s://%s/v2/%s/blobs/%s", scheme, host, repo, man.Config.Digest)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, blobURL, nil)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", "", err
 	}
 	resp, err := c.doAuth(ctx, req, host, repo)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", "", err
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return time.Time{}, &RateLimitError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+		return time.Time{}, "", "", &RateLimitError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return time.Time{}, fmt.Errorf("registry: config blob status %d", resp.StatusCode)
+		return time.Time{}, "", "", fmt.Errorf("registry: config blob status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConfigBytes+1))
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", "", err
 	}
 	if len(body) > maxConfigBytes {
-		return time.Time{}, errors.New("registry: config too large")
+		return time.Time{}, "", "", errors.New("registry: config too large")
 	}
 	// Verify digest of what we fetched.
 	want := strings.TrimPrefix(man.Config.Digest, "sha256:")
 	sum := sha256.Sum256(body)
 	if hex.EncodeToString(sum[:]) != want {
-		return time.Time{}, errors.New("registry: config digest mismatch")
+		return time.Time{}, "", "", errors.New("registry: config digest mismatch")
 	}
 	var cfg struct {
 		Created time.Time `json:"created"`
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", "", err
 	}
-	return cfg.Created, nil
+	source, version := labelsFromConfig(body)
+	return cfg.Created, source, version, nil
+}
+
+// maxChangelogBytes is the cap for an OCI source or version label.
+const maxChangelogBytes = 300
+
+// labelsFromConfig reads org.opencontainers.image.source and
+// org.opencontainers.image.version from an image config JSON (config.Labels).
+// Each value is at most 300 bytes. source is empty unless it is an https URL
+// with a host and no userinfo.
+func labelsFromConfig(body []byte) (source, version string) {
+	var cfg struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		return "", ""
+	}
+	labels := cfg.Config.Labels
+	return sanitizeSourceURL(clipRunes(labels["org.opencontainers.image.source"], maxChangelogBytes)),
+		clipRunes(labels["org.opencontainers.image.version"], maxChangelogBytes)
+}
+
+// sanitizeSourceURL keeps s only when it is an https URL with a host and no userinfo.
+func sanitizeSourceURL(s string) string {
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" {
+		return ""
+	}
+	return s
+}
+
+// clipRunes cuts s to at most n bytes without splitting a rune.
+func clipRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func clip(s string, n int) string {

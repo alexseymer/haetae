@@ -247,6 +247,8 @@ func (g *Gateway) handleImageCandidates(ctx context.Context, s *session, c *agen
 		}
 		u := updates.ApplyCandidate(s.orgID, s.hostID, cand, g.findings, now, findingsImageID, prev)
 		u.Drift = imageDrift(cand)
+		// Check again: the agent is not trusted. An invalid source is stored empty.
+		u.SourceURL, u.Version = store.SanitizeChangelog(cand.GetSourceUrl(), cand.GetVersion())
 		if err := st.UpsertImageUpdate(ctx, u); err != nil {
 			g.log.Error("store image update", "host_id", s.hostID, "err", err)
 		}
