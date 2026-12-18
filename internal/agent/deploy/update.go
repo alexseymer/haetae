@@ -169,6 +169,16 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if detail != "" {
 		return upRefused, detail
 	}
+	// After an earlier update the labels name the agent's own snapshot files.
+	// Use the files it recorded before that first change instead.
+	fromRecord := false
+	if m.ownSnapshotFiles(files) {
+		rec, err := m.loadProjectRecord(project)
+		if err != nil || rec.WorkingDir != labels.ComposeWorkingDir {
+			return upRefused, detailFilesUnknown
+		}
+		files, fromRecord = rec.ConfigFiles, true
+	}
 	wd, fileReals, detail := resolveProjectPaths(labels.ComposeWorkingDir, files)
 	if detail != "" {
 		return upRefused, detail
@@ -209,6 +219,18 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	}
 	if driftReason(doc, svc, project, ctr) != "" {
 		return upRefused, detailDrift
+	}
+
+	// The files are validated and the service is as the file says. Remember
+	// them before the first change; a later update needs them (see
+	// update_project.go). A record from labels that name the project's own
+	// files is renewed each time, so an edit of the project is picked up.
+	if !fromRecord {
+		// The resolved directory and files, not the labels: Compose is given the
+		// resolved directory and writes exactly that into the next label.
+		if err := m.saveProjectRecord(project, projectRecord{WorkingDir: wd, ConfigFiles: fileReals}); err != nil {
+			return upFailed, "cannot record the project files"
+		}
 	}
 
 	m.emitUpdate(runID, upPulling, "pulling")
