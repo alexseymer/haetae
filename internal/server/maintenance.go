@@ -5,6 +5,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/alexseymer/haetae/internal/audit"
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -61,6 +64,10 @@ type MetricsMaintainer interface {
 	ExpireStaleDeploys(ctx context.Context, now time.Time, olderThan time.Duration) (int, error)
 	PruneDeploys(ctx context.Context) error
 	PurgeOutboundOlderThan(ctx context.Context, days int) (int64, error)
+	// MarkStaleUpdateRuns sets non-terminal update runs with no phase for
+	// olderThan to unknown. A nil organisation and host sweeps every row the
+	// connection can see.
+	MarkStaleUpdateRuns(ctx context.Context, orgID, hostID uuid.UUID, now time.Time, olderThan time.Duration) ([]store.UpdateRun, error)
 }
 
 // MaintainMetrics runs partition management, rollups and retention once, then
@@ -110,5 +117,39 @@ func maintainOnce(ctx context.Context, m MetricsMaintainer, r Retention, log *sl
 	}
 	if err := m.PruneDeploys(ctx); err != nil {
 		log.Error("prune deploys", "err", err)
+	}
+	runs, err := m.MarkStaleUpdateRuns(ctx, uuid.Nil, uuid.Nil, now, store.StaleUpdateAge)
+	if err != nil {
+		log.Error("mark stale update runs", "err", err)
+	} else if len(runs) > 0 {
+		log.Info("marked stale update runs unknown", "count", len(runs))
+		auditStaleUpdateRuns(ctx, m, runs, now, log)
+	}
+}
+
+// auditStaleUpdateRuns writes the final system entry for runs the sweep
+// marked unknown. The store implements audit.Inserter; a test double that
+// does not is logged and skipped.
+func auditStaleUpdateRuns(ctx context.Context, m MetricsMaintainer, runs []store.UpdateRun, now time.Time, log *slog.Logger) {
+	ins, ok := m.(audit.Inserter)
+	if !ok {
+		log.Error("audit: record update", "err", "maintainer does not insert audit rows")
+		return
+	}
+	for _, run := range runs {
+		if err := audit.Record(ctx, ins, audit.Entry{
+			OrgID: run.OrgID, At: now, ActorKind: audit.ActorSystem,
+			Trigger: audit.TriggerAuto, ActionKind: audit.ActionUpdateService,
+			Target: run.ContainerID, Result: store.UpdateUnknown,
+			Detail: map[string]any{
+				"run_id":       run.ID.String(),
+				"host_id":      run.HostID.String(),
+				"container_id": run.ContainerID,
+				"from_digest":  run.FromDigest,
+				"to_digest":    run.ToDigest,
+			},
+		}); err != nil {
+			log.Error("audit: record update", "err", err, "run_id", run.ID)
+		}
 	}
 }

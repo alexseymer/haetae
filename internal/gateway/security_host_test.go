@@ -198,6 +198,9 @@ func (securityStoreAdapter) MarkDisconnected(context.Context, uuid.UUID) error  
 func (securityStoreAdapter) ApplyDeployEvent(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, store.DeployEvent) error {
 	panic("unused")
 }
+func (securityStoreAdapter) ApplyUpdateEvent(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (store.UpdateRun, bool, error) {
+	panic("unused")
+}
 func (securityStoreAdapter) AppendDeployLog(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, store.DeployLogChunk) error {
 	panic("unused")
 }

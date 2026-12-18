@@ -212,6 +212,7 @@ func (a *API) Handler() http.Handler {
 	a.registerChat(mux)
 	a.registerSecurity(mux)
 	a.registerRestart(mux)
+	a.registerUpdates(mux)
 	a.registerChanges(mux)
 	a.registerOperator(mux)
 	a.registerDigest(mux)
@@ -488,6 +489,7 @@ var writeClasses = map[string]writeClass{
 	"DELETE /api/vuln-exceptions/{id}":              classAdmin,
 	"POST /api/hosts/{id}/containers/{cid}/scan":    classAdmin,
 	"POST /api/hosts/{id}/containers/{cid}/restart": classRestart,
+	"POST /api/hosts/{id}/containers/{cid}/update":  classUpdate,
 	"PUT /api/settings/updates":                     classAdmin,
 }
 

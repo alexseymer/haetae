@@ -46,6 +46,9 @@ type Store interface {
 	MarkSeen(ctx context.Context, id uuid.UUID, at time.Time) error
 	MarkDisconnected(ctx context.Context, id uuid.UUID) error
 	ApplyDeployEvent(ctx context.Context, orgID, hostID, deployID uuid.UUID, ev store.DeployEvent) error
+	// ApplyUpdateEvent records one update phase. applied is false when the
+	// run is already terminal. ErrNotFound means the run is unknown here.
+	ApplyUpdateEvent(ctx context.Context, orgID, hostID, runID uuid.UUID, status, detail string) (store.UpdateRun, bool, error)
 	AppendDeployLog(ctx context.Context, orgID, hostID, deployID uuid.UUID, log store.DeployLogChunk) error
 	// OrgAutonomy returns the organisation's operator autonomy level.
 	OrgAutonomy(ctx context.Context, orgID uuid.UUID) (string, error)
@@ -422,6 +425,8 @@ func (g *Gateway) receiveLoop(ctx context.Context, stream *connect.BidiStream[ag
 			s.deliver(m.Result)
 		case *agentv1.ConnectRequest_DeployEvent:
 			g.handleDeployEvent(ctx, s, m.DeployEvent)
+		case *agentv1.ConnectRequest_UpdateEvent:
+			g.handleUpdateEvent(ctx, s, m.UpdateEvent)
 		case *agentv1.ConnectRequest_DeployLog:
 			g.handleDeployLog(ctx, s, m.DeployLog)
 		case *agentv1.ConnectRequest_BranchUpdate:

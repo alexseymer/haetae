@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/alexseymer/haetae/internal/store"
 )
 
@@ -15,6 +17,8 @@ type fakeMaintainer struct {
 	outboundDays  []int
 	logWindows    [][2]time.Duration
 	rollupWindows [][2]time.Duration
+	staleAges     []time.Duration
+	staleScoped   bool
 }
 
 func (f *fakeMaintainer) EnsurePartitions(context.Context, time.Time) error { return nil }
@@ -39,6 +43,13 @@ func (f *fakeMaintainer) PurgeOutboundOlderThan(_ context.Context, days int) (in
 	f.outboundDays = append(f.outboundDays, days)
 	return 0, nil
 }
+func (f *fakeMaintainer) MarkStaleUpdateRuns(_ context.Context, orgID, hostID uuid.UUID, _ time.Time, olderThan time.Duration) ([]store.UpdateRun, error) {
+	if orgID != uuid.Nil || hostID != uuid.Nil {
+		f.staleScoped = true
+	}
+	f.staleAges = append(f.staleAges, olderThan)
+	return nil, nil
+}
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
@@ -47,6 +58,9 @@ func TestMaintainOncePurgesOutbound(t *testing.T) {
 	maintainOnce(context.Background(), f, DefaultRetention(), quietLog())
 	if len(f.outboundDays) != 1 || f.outboundDays[0] != 30 {
 		t.Fatalf("PurgeOutboundOlderThan calls = %v, want one call with 30", f.outboundDays)
+	}
+	if f.staleScoped || len(f.staleAges) != 1 || f.staleAges[0] != store.StaleUpdateAge {
+		t.Fatalf("MarkStaleUpdateRuns ages = %v scoped = %v, want one unscoped call of %v", f.staleAges, f.staleScoped, store.StaleUpdateAge)
 	}
 }
 

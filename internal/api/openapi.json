@@ -271,6 +271,46 @@
           }
         }
       },
+      "UpdateRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "containerId", "project", "imageRef", "fromDigest", "toDigest",
+          "status", "detail", "trigger", "createdAt", "updatedAt"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "containerId": { "type": "string" },
+          "project": { "type": "string", "description": "Stack name (com.docker.compose.project). Empty when the container is not a Compose service." },
+          "imageRef": { "type": "string" },
+          "fromDigest": { "type": "string" },
+          "toDigest": { "type": "string" },
+          "status": { "type": "string" },
+          "detail": { "type": "string" },
+          "trigger": { "type": "string", "enum": ["ui", "api", "policy"] },
+          "createdAt": { "$ref": "#/components/schemas/DateTime" },
+          "updatedAt": { "$ref": "#/components/schemas/DateTime" }
+        }
+      },
+      "UpdateRunList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["runs"],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/UpdateRun" }
+          }
+        }
+      },
+      "UpdateStarted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["runId"],
+        "properties": {
+          "runId": { "type": "string", "description": "Idempotency key of the update run." }
+        }
+      },
       "Change": {
         "type": "object",
         "additionalProperties": false,
@@ -1092,6 +1132,97 @@
         "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
         "responses": {
           "200": { "description": "The container was restarted." }
+        }
+      }
+    },
+    "/api/hosts/{id}/containers/{cid}/update": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "cid",
+          "in": "path",
+          "required": true,
+          "description": "Container id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "startContainerUpdate",
+        "summary": "Starts an image update for one container on a Host that is in deploy mode.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "critical": {
+                    "type": "boolean",
+                    "description": "An update token must set this to start an eligible_critical_fix candidate. An administrator session may omit it."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "description": "Optional idempotency key. The same run id does not start a second update."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The update run was accepted. A repeated run id returns the same run and does not start another.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UpdateStarted" }
+              }
+            }
+          },
+          "409": { "description": "No eligible candidate, the Host is not in deploy mode, or an update is already running." },
+          "503": { "description": "The Host is not connected, or the server could not record the run." }
+        }
+      }
+    },
+    "/api/hosts/{id}/update-runs": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "listUpdateRuns",
+        "summary": "Lists image update runs for a Host, newest first.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many runs to return. Default 20, maximum 100.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The update runs.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UpdateRunList" }
+              }
+            }
+          },
+          "404": { "description": "No such Host in this organisation." }
         }
       }
     },

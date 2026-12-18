@@ -200,6 +200,37 @@ function stubFetch(data = payload()) {
         }),
       );
     }
+    if (url.includes("/update-runs")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            runs: [
+              {
+                id: "r1",
+                containerId: "c1",
+                imageRef: "nginx:1",
+                fromDigest: "sha256:a",
+                toDigest: "sha256:b",
+                status: "healthy",
+                detail: "",
+                trigger: "ui",
+                createdAt: "2026-01-01T00:00:00Z",
+                updatedAt: "2026-01-01T00:00:00Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    if (url.endsWith("/update") && init?.method === "POST") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ runId: "r1" }), {
+          status: 202,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
     return Promise.resolve(new Response("{}", { status: 404 }));
   });
 }
@@ -383,5 +414,90 @@ describe("HostSecurityTab", () => {
     const mis = screen.getByText(/privileged:/).closest("li");
     expect(mis).toBeTruthy();
     expect(within(mis!).getByText("high")).toBeInTheDocument();
+  });
+
+  it("starts an update for an administrator and shows the run status", async () => {
+    const data = payload();
+    data.updates = {
+      updates: [
+        {
+          containerId: "c1",
+          containerName: "web",
+          image: "nginx:1",
+          runningDigest: "sha256:a",
+          candidateDigest: "sha256:b",
+          candidateCreated: "2026-01-01T00:00:00Z",
+          decision: "eligible",
+          reason: "old enough",
+          decidedAt: "2026-01-01T00:00:00Z",
+          sourceUrl: "",
+          version: "",
+        },
+        {
+          containerId: "c2",
+          containerName: "db",
+          image: "postgres:16",
+          runningDigest: "sha256:c",
+          candidateDigest: "sha256:d",
+          candidateCreated: "2026-01-01T00:00:00Z",
+          decision: "wait",
+          reason: "young",
+          decidedAt: "2026-01-01T00:00:00Z",
+          sourceUrl: "",
+          version: "",
+        },
+        {
+          containerId: "c3",
+          containerName: "api",
+          image: "app:1",
+          runningDigest: "sha256:e",
+          candidateDigest: "sha256:f",
+          candidateCreated: "2026-01-01T00:00:00Z",
+          decision: "eligible_critical_fix",
+          reason: "critical cve",
+          decidedAt: "2026-01-01T00:00:00Z",
+          sourceUrl: "",
+          version: "",
+        },
+      ],
+    };
+    const periods: number[] = [];
+    const real = window.setInterval.bind(window);
+    const spy = vi.spyOn(window, "setInterval").mockImplementation((fn, ms, ...args) => {
+      if (typeof ms === "number") periods.push(ms);
+      return real(fn, ms, ...args);
+    });
+    const fetchMock = stubFetch(data);
+    const user = userEvent.setup();
+    try {
+      const { unmount } = renderTab(admin, fetchMock as unknown as typeof fetch);
+      const eligibleRow = (await screen.findByText("eligible")).closest("tr");
+      expect(eligibleRow).toBeTruthy();
+      const waitRow = screen.getByText("waiting 48 h").closest("tr");
+      expect(within(waitRow!).queryByRole("button", { name: "Update now" })).not.toBeInTheDocument();
+      expect(within(waitRow!).queryByRole("button", { name: "Apply critical fix" })).not.toBeInTheDocument();
+      expect(screen.getByText(/Younger than 48 hours; it fixes a critical CVE/)).toBeInTheDocument();
+      await user.click(within(eligibleRow!).getByRole("button", { name: "Update now" }));
+      expect(await within(eligibleRow!).findByRole("status")).toHaveTextContent("Update healthy");
+      const started = fetchMock.mock.calls.find((call) => String(call[0]).endsWith("/containers/c1/update"));
+      expect(started?.[1]?.method).toBe("POST");
+      expect(JSON.parse(String(started?.[1]?.body))).toEqual({});
+      await user.click(screen.getByRole("button", { name: "Apply critical fix" }));
+      await waitFor(() => {
+        const critical = fetchMock.mock.calls.find((call) =>
+          String(call[0]).endsWith("/containers/c3/update"),
+        );
+        expect(JSON.parse(String(critical?.[1]?.body))).toEqual({ critical: true });
+      });
+      expect(periods).toContain(3000);
+      unmount();
+
+      renderTab(member, stubFetch(data) as unknown as typeof fetch);
+      await screen.findByRole("heading", { name: "Image updates" });
+      expect(screen.queryByRole("button", { name: "Update now" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Apply critical fix" })).not.toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
