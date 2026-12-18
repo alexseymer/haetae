@@ -1614,3 +1614,93 @@ func TestRollbackBudget(t *testing.T) {
 		t.Fatalf("1000s health: %s", got)
 	}
 }
+
+// scriptHappyUpdate scripts config, pull and up for one successful update.
+func scriptHappyUpdate(f *updateFix) {
+	f.runner.Add(
+		FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeJSON(false, false)}},
+		FakeStep{Match: matchPull()},
+		FakeStep{Match: matchComposeSub("up"), After: func(Cmd) { f.docker.mode.Store(1) }},
+	)
+}
+
+func updateCommandFor(runID string) *agentv1.Command {
+	c := updateCommand()
+	c.GetUpdateService().RunId = runID
+	c.Id = "cmd-" + runID
+	return c
+}
+
+// A real Docker run showed that `compose up -f <snapshot> -f <override>` writes
+// the agent's own files into the config_files label of the new container, and
+// the agent deletes them afterwards. The next update of that service then saw
+// "a config path outside the project" and refused: a service could be updated
+// only once. The agent remembers the project's files from before its first
+// change and uses them when the labels name only its own snapshot.
+func TestUpdateAfterAnUpdateUsesTheRecordedFiles(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	rec := filepath.Join(f.state, "update-projects", "shop.json")
+	st, err := os.Stat(rec)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("project record: mode=%v err=%v", st, err)
+	}
+
+	// The labels Compose wrote when it recreated the container with the
+	// snapshot and the override of the first run.
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.docker.mode.Store(0)
+	f.runner.Calls = nil
+	scriptHappyUpdate(f)
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() != "" {
+		t.Fatalf("second update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	if got := f.ev.phasesFor("run2"); len(got) == 0 || got[len(got)-1] != upHealthy {
+		t.Fatalf("second update phases %v", got)
+	}
+	first := f.runner.Calls[0].Args
+	want := []string{"compose", "-p", "shop", "--project-directory", f.wdReal, "-f", f.fileReal, "config", "--format", "json"}
+	if !reflect.DeepEqual(first, want) {
+		t.Fatalf("the second update read %v, want the project's own file: %v", first, want)
+	}
+	assertNoForbidden(t, f.runner.Calls)
+}
+
+func TestUpdateRefusedWhenTheFilesAreUnknownAfterAnUpdate(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1"))
+	if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "compose files unknown") {
+		t.Fatalf("result %q detail %q, want a refusal that says the files are unknown", res.GetError(), f.ev.lastDetail())
+	}
+	assertPhases(t, f.ev, upRefused)
+	if len(f.runner.Calls) != 0 {
+		t.Fatalf("a refused update ran %v", cmdNames(f.runner.Calls))
+	}
+}
+
+func TestUpdateRefusedWhenTheRecordIsForAnotherDirectory(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q", res.GetError())
+	}
+	// Same project name, now labelled with a different project directory.
+	other := t.TempDir()
+	f.docker.labels.ComposeWorkingDir = other
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.runner.Calls = nil
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "compose files unknown") {
+		t.Fatalf("result %q detail %q, want a refusal", res.GetError(), f.ev.lastDetail())
+	}
+	if len(f.runner.Calls) != 0 {
+		t.Fatalf("a refused update ran %v", cmdNames(f.runner.Calls))
+	}
+}
