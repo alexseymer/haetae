@@ -196,8 +196,8 @@ func (c *RegistryClient) lookupHost(ctx context.Context, host, repo, tag string)
 	if digest == "" {
 		digest = "sha256:" + sha256hex(body)
 	}
-	created, _ := configCreated(ctx, c, "https", host, repo, body)
-	return ManifestInfo{Digest: digest, CreatedAt: created}, nil
+	created, source, version, _ := configCreated(ctx, c, "https", host, repo, body)
+	return ManifestInfo{Digest: digest, CreatedAt: created, SourceURL: source, Version: version}, nil
 }
 
 func (c *Checker) pullHost(ctx context.Context, host, repo, tag string, cmd *agentv1.PullImage) error {

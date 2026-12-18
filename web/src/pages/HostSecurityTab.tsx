@@ -18,6 +18,7 @@ import { SeverityBadge } from "../components/SeverityBadge";
 import { Loading } from "../components/Skeleton";
 import { usePolling } from "../hooks/usePolling";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
+import { changelogLink } from "../lib/updates";
 import { INTROS } from "../lib/help";
 import {
   containerScanStatusLine,
@@ -304,21 +305,32 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                 <tr>
                   <th>Container</th>
                   <th>Image</th>
+                  <th>Changelog</th>
                   <th>Decision</th>
                   <th>Decided</th>
                 </tr>
               </thead>
               <tbody>
-                {updates.updates.map((u) => (
-                  <tr key={u.containerId}>
-                    <td>{u.containerName || u.containerId}</td>
-                    <td className="image-ref">{u.image}</td>
-                    <td>{imageUpdateDecisionLabel(u.decision)}</td>
-                    <td title={formatDateTime(u.decidedAt)}>
-                      {formatRelativeTime(u.decidedAt)}
-                    </td>
-                  </tr>
-                ))}
+                {updates.updates.map((u) => {
+                  const changelog = changelogLink(u.sourceUrl, u.version);
+                  return (
+                    <tr key={u.containerId}>
+                      <td>{u.containerName || u.containerId}</td>
+                      <td className="image-ref">{u.image}</td>
+                      <td>
+                        {changelog ? (
+                          <a href={changelog} rel="noopener noreferrer" target="_blank">
+                            Changelog
+                          </a>
+                        ) : null}
+                      </td>
+                      <td>{imageUpdateDecisionLabel(u.decision)}</td>
+                      <td title={formatDateTime(u.decidedAt)}>
+                        {formatRelativeTime(u.decidedAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

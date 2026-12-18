@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -78,18 +81,71 @@ type ImageUpdate struct {
 	PulledAt          *time.Time
 	PullAttemptDigest string
 	PullAttemptedAt   *time.Time
+	// SourceURL is the candidate's org.opencontainers.image.source label.
+	// Empty unless it is an https URL with a host and no userinfo.
+	SourceURL string
+	// Version is the candidate's org.opencontainers.image.version label.
+	Version string
 }
 
 const imageUpdateCols = `org_id, host_id, container_id, image, running_digest, candidate_digest,
 	candidate_created, candidate_first_seen, decision, reason, decided_at,
-	pulled_digest, pulled_at, pull_attempt_digest, pull_attempted_at, drift`
+	pulled_digest, pulled_at, pull_attempt_digest, pull_attempted_at, drift,
+	COALESCE(source_url, ''), COALESCE(version, '')`
 
 func scanImageUpdate(row pgx.Row) (ImageUpdate, error) {
 	var u ImageUpdate
 	err := row.Scan(&u.OrgID, &u.HostID, &u.ContainerID, &u.Image, &u.RunningDigest, &u.CandidateDigest,
 		&u.CandidateCreated, &u.CandidateFirstSeen, &u.Decision, &u.Reason, &u.DecidedAt,
-		&u.PulledDigest, &u.PulledAt, &u.PullAttemptDigest, &u.PullAttemptedAt, &u.Drift)
+		&u.PulledDigest, &u.PulledAt, &u.PullAttemptDigest, &u.PullAttemptedAt, &u.Drift,
+		&u.SourceURL, &u.Version)
 	return u, err
+}
+
+// maxChangelogBytes is the cap for a candidate source URL or version.
+const maxChangelogBytes = 300
+
+// SanitizeChangelog applies the server's checks to agent-supplied OCI labels.
+// An invalid source is returned empty; the candidate itself is not rejected.
+// Each value is cut to at most 300 bytes on a rune boundary.
+func SanitizeChangelog(source, version string) (string, string) {
+	return sanitizeSourceURL(clipRunes(source, maxChangelogBytes)), cleanLabel(clipRunes(version, maxChangelogBytes))
+}
+
+// cleanLabel returns "" for a label with a control character. A registry
+// controls these labels, PostgreSQL refuses NUL in text and would fail the
+// whole upsert of the candidate, and a newline has no place in a version.
+func cleanLabel(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+func sanitizeSourceURL(s string) string {
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.HasPrefix(s, "https://") || u.User != nil || u.Host == "" || cleanLabel(s) == "" {
+		return ""
+	}
+	return s
+}
+
+func clipRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 const (
@@ -258,11 +314,13 @@ func (s *Store) UpsertImageUpdate(ctx context.Context, u ImageUpdate) error {
 	if drift == "" {
 		drift = DriftUnknown
 	}
+	u.SourceURL, u.Version = SanitizeChangelog(u.SourceURL, u.Version)
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO image_updates (
 			org_id, host_id, container_id, image, running_digest, candidate_digest,
-			candidate_created, candidate_first_seen, decision, reason, decided_at, drift
-		) VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $6 = '' THEN NULL ELSE now() END, $8,$9,now(),$10)
+			candidate_created, candidate_first_seen, decision, reason, decided_at, drift,
+			source_url, version
+		) VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $6 = '' THEN NULL ELSE now() END, $8,$9,now(),$10,$11,$12)
 		ON CONFLICT (host_id, container_id) DO UPDATE SET
 			org_id = EXCLUDED.org_id,
 			image = EXCLUDED.image,
@@ -278,9 +336,11 @@ func (s *Store) UpsertImageUpdate(ctx context.Context, u ImageUpdate) error {
 			decision = EXCLUDED.decision,
 			reason = EXCLUDED.reason,
 			decided_at = now(),
-			drift = EXCLUDED.drift`,
+			drift = EXCLUDED.drift,
+			source_url = EXCLUDED.source_url,
+			version = EXCLUDED.version`,
 		u.OrgID, u.HostID, u.ContainerID, u.Image, u.RunningDigest, u.CandidateDigest,
-		u.CandidateCreated, u.Decision, u.Reason, drift,
+		u.CandidateCreated, u.Decision, u.Reason, drift, u.SourceURL, u.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("store: UpsertImageUpdate: %w", err)

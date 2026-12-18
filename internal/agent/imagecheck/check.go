@@ -170,6 +170,8 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 	if !info.CreatedAt.IsZero() {
 		cand.CandidateCreatedUnixMs = info.CreatedAt.UnixMilli()
 	}
+	cand.SourceUrl = info.SourceURL
+	cand.Version = info.Version
 	cand.Status = "ok"
 	return cand
 }

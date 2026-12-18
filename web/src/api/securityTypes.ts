@@ -138,6 +138,8 @@ export interface ImageUpdate {
   decision: string;
   reason: string;
   decidedAt: string;
+  sourceUrl: string;
+  version: string;
 }
 
 export interface HostImageUpdatesResponse {
