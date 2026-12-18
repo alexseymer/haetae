@@ -280,3 +280,22 @@ func catalogueServer(t *testing.T, body string) *httptest.Server {
 		_, _ = io.WriteString(w, body)
 	}))
 }
+
+// A redirect can name a URL with a password. net/http puts that raw Location
+// into the error, which the loop logs; the password must not get there.
+func TestFetchErrorDoesNotLeakRedirectUserinfo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://user:hunter2secret@mirror.example/kev.json", http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := Fetch(context.Background(), NewClient(time.Second), srv.URL)
+	if err == nil {
+		t.Fatal("redirect with userinfo was followed")
+	}
+	if strings.Contains(err.Error(), "hunter2secret") || strings.Contains(err.Error(), "user:") {
+		t.Fatalf("error leaks the userinfo: %v", err)
+	}
+	if !strings.Contains(err.Error(), "mirror.example") {
+		t.Fatalf("error lost the host: %v", err)
+	}
+}

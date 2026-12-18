@@ -14,6 +14,10 @@ type KEVEntry struct {
 	DateAdded time.Time
 }
 
+// kevShrinkFloor is the size from which a replacement that keeps less than
+// half of the rows is refused. The real catalogue has well over a thousand.
+const kevShrinkFloor = 100
+
 // Same shape as the catalogue check in internal/vuln/kev. A row that fails it
 // is refused before the table is touched.
 var kevCVEID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
@@ -41,6 +45,17 @@ func (s *Store) ReplaceKEV(ctx context.Context, entries []KEVEntry) error {
 		return fmt.Errorf("store: ReplaceKEV: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// A cut-off, stale or hostile file can hold a few valid rows. Replacing a
+	// large catalogue with it would turn every other CVE into "not exploited",
+	// so a big drop is refused and the old catalogue stays.
+	var existing int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM kev_entries`).Scan(&existing); err != nil {
+		return fmt.Errorf("store: ReplaceKEV: %w", err)
+	}
+	if existing >= kevShrinkFloor && len(entries) < existing/2 {
+		return fmt.Errorf("store: ReplaceKEV: refusing to shrink the catalogue from %d to %d entries", existing, len(entries))
+	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM kev_entries`); err != nil {
 		return fmt.Errorf("store: ReplaceKEV: %w", err)

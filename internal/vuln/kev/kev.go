@@ -83,6 +83,22 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// scrubURLError removes a password from the URL inside a *url.Error. net/http
+// puts the raw Location of a redirect there, even one that checkRedirect
+// refuses because it names userinfo, and the loop logs the error.
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil {
+			u.User = nil
+			ue.URL = u.String()
+		} else {
+			ue.URL = "(unparseable URL)"
+		}
+	}
+	return err
+}
+
 func clientFor(c *http.Client) *http.Client {
 	if c == nil {
 		return NewClient(0)
@@ -113,7 +129,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) ([]Entry, er
 	}
 	resp, err := clientFor(client).Do(req) //nolint:gosec // G704: same operator-configured, validated URL; redirects may not leave https
 	if err != nil {
-		return nil, fmt.Errorf("kev: fetch: %w", err)
+		return nil, fmt.Errorf("kev: fetch: %w", scrubURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

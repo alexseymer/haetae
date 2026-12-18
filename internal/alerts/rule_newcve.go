@@ -128,7 +128,7 @@ func ruleNewCVE(snap Snapshot) []Candidate {
 				Container: name,
 				Severity:  mapFindingSev(top.Severity),
 				DedupeKey: k,
-				Summary:   newCVESummary(top, n),
+				Summary:   newCVESummary(top, n, evidenceSet),
 				Evidence:  ev,
 			})
 		}
@@ -170,19 +170,36 @@ func mapFindingSev(s string) string {
 	}
 }
 
-func newCVESummary(top CVEFindingFact, n int) string {
+func newCVESummary(top CVEFindingFact, n int, group []CVEFindingFact) string {
 	fix := top.FixedVersion
 	if fix == "" {
 		fix = "no fix"
 	}
-	exploited := ""
-	if top.KnownExploited {
-		exploited = "; known exploited"
-	}
+	exploited := knownExploitedPhrase(group)
 	if n == 1 {
 		return fmt.Sprintf("%s on %s (fix %s)%s", top.VulnID, top.Package, fix, exploited)
 	}
 	return fmt.Sprintf("%s and %d more on %s (fix %s)%s", top.VulnID, n-1, top.Package, fix, exploited)
+}
+
+// knownExploitedPhrase names the findings of the group that are in the
+// known-exploited catalogue, at most three, so the phrase is never read as
+// applying to the whole group. It only words the alert; whether it fires and
+// its key do not depend on it.
+func knownExploitedPhrase(group []CVEFindingFact) string {
+	var ids []string
+	for _, f := range group {
+		if f.KnownExploited {
+			ids = append(ids, f.VulnID)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	if len(ids) > 3 {
+		return fmt.Sprintf("; known exploited: %s and %d more", strings.Join(ids[:3], ", "), len(ids)-3)
+	}
+	return "; known exploited: " + strings.Join(ids, ", ")
 }
 
 type cveEvidenceVuln struct {

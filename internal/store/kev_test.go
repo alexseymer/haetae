@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -117,5 +118,32 @@ func TestReplaceKEVSwapsAndKeepsOldOnError(t *testing.T) {
 	got = kevRows(t, s)
 	if len(got) != 1 || got["CVE-2020-0001"] != "2020-06-01" {
 		t.Fatalf("app role write changed the catalogue: %v", got)
+	}
+}
+
+// A hostile, stale or cut-off file can hold a few valid rows. Replacing a
+// large catalogue with it would turn every other CVE into "not exploited".
+func TestReplaceKEVRefusesToShrinkALargeCatalogue(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	big := make([]store.KEVEntry, 0, 200)
+	for i := 0; i < 200; i++ {
+		big = append(big, store.KEVEntry{CVEID: fmt.Sprintf("CVE-2024-%04d", 1000+i), DateAdded: kevDate(t, "2024-01-15")})
+	}
+	if err := s.ReplaceKEV(ctx, big); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceKEV(ctx, big[:3]); err == nil {
+		t.Fatal("a catalogue cut from 200 to 3 rows was accepted")
+	}
+	if got := kevRows(t, s); len(got) != 200 {
+		t.Fatalf("the refused replace changed the catalogue: %d rows", len(got))
+	}
+	// A normal change, here a catalogue that lost a few entries, still applies.
+	if err := s.ReplaceKEV(ctx, big[:150]); err != nil {
+		t.Fatalf("a modest change was refused: %v", err)
+	}
+	if got := kevRows(t, s); len(got) != 150 {
+		t.Fatalf("rows = %d, want 150", len(got))
 	}
 }

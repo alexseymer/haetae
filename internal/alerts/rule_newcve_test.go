@@ -273,3 +273,33 @@ func TestRuleNewCVEAcceptedRisk(t *testing.T) {
 		}
 	})
 }
+
+// The phrase names the CVEs that are in the catalogue. With several findings
+// in one alert it must not be read as "all of them", and it must not be
+// missing when only a lower one in the group is exploited.
+func TestRuleNewCVEKnownExploitedNamesTheCVE(t *testing.T) {
+	host := uuid.MustParse("22222222-2222-2222-2222-222222222222")
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	started := now.Add(-time.Hour)
+	mk := func(id string, exploited bool) alerts.CVEFindingFact {
+		return alerts.CVEFindingFact{
+			HostID: host, ContainerID: "c1", Name: "web", Image: "img", StartedAt: &started,
+			VulnID: id, Package: "libfoo", Version: "1.0.0", FixedVersion: "1.0.1",
+			Severity: store.FindingCritical, FirstSeen: now, KnownExploited: exploited,
+		}
+	}
+	snap := alerts.Snapshot{Now: now, CVESince: now.Add(-15 * time.Second), CVEFindings: []alerts.CVEFindingFact{
+		mk("CVE-2024-1000", false), mk("CVE-2024-2000", true),
+	}}
+	got := newCVECandidates(t, snap)
+	hit, ok := got[alerts.NewCVEKey("c1", "CVE-2024-1000")]
+	if !ok {
+		t.Fatalf("no alert: %v", got)
+	}
+	if !strings.Contains(hit.Summary, "known exploited: CVE-2024-2000") {
+		t.Fatalf("summary %q does not name the exploited CVE", hit.Summary)
+	}
+	if strings.Contains(hit.Summary, "known exploited: CVE-2024-1000") {
+		t.Fatalf("summary %q names a CVE that is not in the catalogue", hit.Summary)
+	}
+}
