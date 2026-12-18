@@ -100,6 +100,11 @@ type Manager struct {
 	closed   bool
 	cancel   context.CancelFunc
 	ctx      context.Context
+
+	// snapMu guards liveSnaps, the run ids of update snapshot directories
+	// that are still in use (see update.go).
+	snapMu    sync.Mutex
+	liveSnaps map[string]struct{}
 }
 
 // New returns a Manager. Call Close to cancel in-flight deploys.

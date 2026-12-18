@@ -216,11 +216,17 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 		return upFailed, "pull failed: " + err.Error()
 	}
 
+	// Register before Mkdir. A concurrent update of another project sweeps this
+	// directory by age, and compose up --wait does not touch its mtime.
+	m.registerSnap(runID)
+	defer func() {
+		defer m.unregisterSnap(runID)
+		removeSnapshot(m.cfg.StateDir, filepath.Join(m.cfg.StateDir, "updates", runID))
+	}()
 	snapDir, err := m.snapshotDir(runID, wd)
 	if err != nil {
 		return upFailed, "cannot write snapshot"
 	}
-	defer removeSnapshot(m.cfg.StateDir, snapDir)
 	snap := filepath.Join(snapDir, snapshotName)
 	over := filepath.Join(snapDir, overrideName)
 	if err := writeFile600(snap, []byte(configText)); err != nil {
@@ -497,7 +503,7 @@ func (m *Manager) snapshotDir(runID, wd string) (string, error) {
 	if err != nil || !withinDir(stateReal, rootReal) {
 		return "", errors.New("snapshot directory escaped the state dir")
 	}
-	removeStaleSnapshots(root, rootReal, runID)
+	m.removeStaleSnapshots(root, rootReal, runID)
 	dir := filepath.Join(root, runID)
 	if withinDir(wd, dir) || filepath.Clean(dir) == filepath.Clean(wd) {
 		return "", errors.New("snapshot directory would be inside the project")
@@ -528,10 +534,33 @@ func (m *Manager) snapshotDir(runID, wd string) (string, error) {
 	return dir, nil
 }
 
+// registerSnap marks a snapshot run id as in use. The project lock is per
+// Compose project, so two updates of different projects run together and
+// share StateDir/updates. A directory's mtime does not move while compose up
+// --wait runs, so the age sweep must not delete a run that is still registered.
+func (m *Manager) registerSnap(runID string) {
+	m.snapMu.Lock()
+	defer m.snapMu.Unlock()
+	if m.liveSnaps == nil {
+		m.liveSnaps = map[string]struct{}{}
+	}
+	m.liveSnaps[runID] = struct{}{}
+}
+
+func (m *Manager) unregisterSnap(runID string) {
+	m.snapMu.Lock()
+	defer m.snapMu.Unlock()
+	delete(m.liveSnaps, runID)
+}
+
 // removeStaleSnapshots deletes sibling snapshot directories older than an hour.
-// It keeps the run being created and refuses anything that is not a real
-// directory inside the state dir (symlinks and paths that escape are left alone).
-func removeStaleSnapshots(root, rootReal, keep string) {
+// It keeps the run being created and every run registered as still in use,
+// and leaves symlinks and paths that escape the state dir alone. The live-set
+// check and the delete share snapMu, so a run cannot be registered between them.
+// Directories left by a crashed process are not registered and still age out.
+func (m *Manager) removeStaleSnapshots(root, rootReal, keep string) {
+	m.snapMu.Lock()
+	defer m.snapMu.Unlock()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
@@ -540,6 +569,9 @@ func removeStaleSnapshots(root, rootReal, keep string) {
 	for _, e := range entries {
 		name := e.Name()
 		if name == keep || name == "." || name == ".." || strings.ContainsRune(name, os.PathSeparator) {
+			continue
+		}
+		if _, live := m.liveSnaps[name]; live {
 			continue
 		}
 		path := filepath.Join(root, name)
@@ -732,6 +764,12 @@ func driftReason(doc, svc map[string]any, project string, c dockerapi.ContainerD
 	if hostMode(jsonString(svc["ipc"])) != hostMode(c.HostConfig.IpcMode) {
 		return "ipc"
 	}
+	// Not updated automatically yet: this service shares another container's
+	// network namespace, and the target (service:db versus service:other,
+	// or container:<id>) is part of the mode.
+	if sharesContainerNetNS(jsonString(svc["network_mode"])) || sharesContainerNetNS(c.HostConfig.NetworkMode) {
+		return "network_mode"
+	}
 	if networkClass(jsonString(svc["network_mode"])) != networkClass(c.HostConfig.NetworkMode) {
 		return "network_mode"
 	}
@@ -826,6 +864,8 @@ func expectedBinds(doc, svc map[string]any) (map[string]struct{}, string) {
 // addFileMounts adds bind mounts for file-backed Compose secrets or configs.
 // A reference that is external, environment-backed, inline content, or otherwise
 // has no file path is drift: the running container's mount cannot be known.
+// A file path addBind does not record (a relative path such as db.txt) is the
+// same: the new mount would be invisible to the drift check.
 func addFileMounts(dst map[string]struct{}, doc, svc map[string]any, key string, secret bool) string {
 	raw, exists := svc[key]
 	if !exists || raw == nil {
@@ -845,7 +885,9 @@ func addFileMounts(dst map[string]struct{}, doc, svc map[string]any, key string,
 		if !ok {
 			return key
 		}
-		addBind(dst, file, composeMountTarget(target, source, secret))
+		if !addBind(dst, file, composeMountTarget(target, source, secret)) {
+			return key
+		}
 	}
 	return ""
 }
@@ -959,16 +1001,19 @@ func parseBindMap(m map[string]any, dst map[string]struct{}) {
 	}
 }
 
-func addBind(dst map[string]struct{}, source, target string) {
+// addBind records one bind. It reports false when it drops the mount:
+// an empty path, or a source that is neither absolute nor dot-relative.
+func addBind(dst map[string]struct{}, source, target string) bool {
 	source = strings.TrimSpace(source)
 	target = strings.TrimSpace(target)
 	if source == "" || target == "" {
-		return
+		return false
 	}
 	if !strings.HasPrefix(source, "/") && !strings.HasPrefix(source, ".") {
-		return
+		return false
 	}
 	dst[filepath.Clean(source)+"\x00"+filepath.Clean(target)] = struct{}{}
+	return true
 }
 
 func containerBinds(c dockerapi.ContainerDetail) map[string]struct{} {
@@ -1230,9 +1275,16 @@ func clipBytes(s string, n int) string {
 
 func hostMode(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "host") }
 
-// networkClass folds Compose and runtime network modes into the classes the
-// drift check compares. service:<name> in the file and container:<id> on the
-// running container are the same class.
+// sharesContainerNetNS reports a network mode that joins another container's
+// network namespace (Compose service:<name> or Docker container:<id>).
+func sharesContainerNetNS(mode string) bool {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	return strings.HasPrefix(mode, "service:") || strings.HasPrefix(mode, "container:")
+}
+
+// networkClass folds Compose and runtime network modes into host, none,
+// container and default. driftReason refuses service: and container: before
+// this comparison; those modes name another container's network namespace.
 func networkClass(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	switch {

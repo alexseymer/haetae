@@ -52,6 +52,18 @@ func (u *updateEvents) phases() []agentv1.UpdatePhase {
 	return out
 }
 
+func (u *updateEvents) phasesFor(runID string) []agentv1.UpdatePhase {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var out []agentv1.UpdatePhase
+	for _, e := range u.ev {
+		if e.GetRunId() == runID {
+			out = append(out, e.GetPhase())
+		}
+	}
+	return out
+}
+
 func (u *updateEvents) lastDetail() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -76,11 +88,10 @@ func (u *updateEvents) contains(sub string) bool {
 // one compose ps (HealthWindow is 1ms and the second reading is not before
 // the deadline).
 func stepClock() func() time.Time {
-	var n int64
+	var n atomic.Int64
 	start := time.Unix(1_700_000_000, 0)
 	return func() time.Time {
-		n++
-		return start.Add(time.Duration(n) * time.Millisecond)
+		return start.Add(time.Duration(n.Add(1)) * time.Millisecond)
 	}
 }
 
@@ -301,6 +312,20 @@ func matchComposeSub(sub string) func(Cmd) bool {
 		}
 		for _, a := range c.Args {
 			if a == sub {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func matchProjectSub(project, sub string) func(Cmd) bool {
+	return func(c Cmd) bool {
+		if !matchComposeSub(sub)(c) {
+			return false
+		}
+		for i, a := range c.Args {
+			if a == "-p" && i+1 < len(c.Args) && c.Args[i+1] == project {
 				return true
 			}
 		}
@@ -852,9 +877,10 @@ func mustRepo(t *testing.T, ref string) string {
 }
 
 func TestDriftNetworkClass(t *testing.T) {
-	t.Run("none", func(t *testing.T) {
+	t.Run("none versus default", func(t *testing.T) {
 		doc, svc, c := matchingDrift()
 		svc["network_mode"] = "none"
+		c.HostConfig.NetworkMode = "default"
 		assertDrift(t, doc, svc, c, "network_mode")
 	})
 	t.Run("host versus bridge", func(t *testing.T) {
@@ -868,14 +894,26 @@ func TestDriftNetworkClass(t *testing.T) {
 		svc["network_mode"] = "service:db"
 		c.HostConfig.NetworkMode = "container:abc123"
 		c.NetworkSettings.Networks = map[string]dockerapi.EndpointIP{"other": {}}
-		assertDrift(t, doc, svc, c, "")
+		assertDrift(t, doc, svc, c, "network_mode")
+	})
+	t.Run("service:db", func(t *testing.T) {
+		doc, svc, c := matchingDrift()
+		svc["network_mode"] = "service:db"
+		c.HostConfig.NetworkMode = "service:db"
+		assertDrift(t, doc, svc, c, "network_mode")
+	})
+	t.Run("container id", func(t *testing.T) {
+		doc, svc, c := matchingDrift()
+		svc["network_mode"] = "container:abc123"
+		c.HostConfig.NetworkMode = "container:abc123"
+		assertDrift(t, doc, svc, c, "network_mode")
 	})
 	t.Run("bridge and user network", func(t *testing.T) {
 		doc, svc, c := matchingDrift()
 		svc["network_mode"] = "bridge"
 		assertDrift(t, doc, svc, c, "")
 	})
-	t.Run("host and host", func(t *testing.T) {
+	t.Run("host unchanged", func(t *testing.T) {
 		doc, svc, c := matchingDrift()
 		svc["network_mode"] = "host"
 		c.HostConfig.NetworkMode = "host"
@@ -885,14 +923,57 @@ func TestDriftNetworkClass(t *testing.T) {
 }
 
 func TestUpdateNetworkClassRefused(t *testing.T) {
+	t.Run("none versus default", func(t *testing.T) {
+		f := newUpdateFix(t, nil)
+		f.docker.tweak = func(d *dockerapi.ContainerDetail) {
+			d.HostConfig.NetworkMode = "default"
+		}
+		f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"network_mode":"none"`, "")}})
+		_ = f.m.HandleUpdate(context.Background(), updateCommand())
+		assertPhases(t, f.ev, upRefused)
+		if !strings.Contains(f.ev.lastDetail(), "compose file drifted") {
+			t.Fatalf("detail = %q", f.ev.lastDetail())
+		}
+		assertReadOnly(t, f.runner.Calls)
+	})
+	t.Run("service:db", func(t *testing.T) {
+		f := newUpdateFix(t, nil)
+		f.docker.tweak = func(d *dockerapi.ContainerDetail) {
+			d.HostConfig.NetworkMode = "service:db"
+		}
+		f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"network_mode":"service:db"`, "")}})
+		_ = f.m.HandleUpdate(context.Background(), updateCommand())
+		assertPhases(t, f.ev, upRefused)
+		if !strings.Contains(f.ev.lastDetail(), "compose file drifted") {
+			t.Fatalf("detail = %q", f.ev.lastDetail())
+		}
+		assertReadOnly(t, f.runner.Calls)
+	})
+	t.Run("container id", func(t *testing.T) {
+		f := newUpdateFix(t, nil)
+		f.docker.tweak = func(d *dockerapi.ContainerDetail) {
+			d.HostConfig.NetworkMode = "container:abc123"
+		}
+		f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"network_mode":"container:abc123"`, "")}})
+		_ = f.m.HandleUpdate(context.Background(), updateCommand())
+		assertPhases(t, f.ev, upRefused)
+		if !strings.Contains(f.ev.lastDetail(), "compose file drifted") {
+			t.Fatalf("detail = %q", f.ev.lastDetail())
+		}
+		assertReadOnly(t, f.runner.Calls)
+	})
+}
+
+func TestUpdateHostNetworkUnchanged(t *testing.T) {
 	f := newUpdateFix(t, nil)
-	f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"network_mode":"none"`, "")}})
-	_ = f.m.HandleUpdate(context.Background(), updateCommand())
-	assertPhases(t, f.ev, upRefused)
-	if !strings.Contains(f.ev.lastDetail(), "compose file drifted") {
-		t.Fatalf("detail = %q", f.ev.lastDetail())
+	f.docker.tweak = func(d *dockerapi.ContainerDetail) {
+		d.HostConfig.NetworkMode = "host"
 	}
-	assertReadOnly(t, f.runner.Calls)
+	scriptSuccess(f, composeDoc(`,"network_mode":"host"`, ""))
+	if res := f.m.HandleUpdate(context.Background(), updateCommand()); res.GetError() != "" {
+		t.Fatalf("result %q detail %q", res.GetError(), f.ev.lastDetail())
+	}
+	assertPhases(t, f.ev, upPulling, upStarting, upHealthy)
 }
 
 func TestUpdateFileSecretDrift(t *testing.T) {
@@ -923,6 +1004,16 @@ func TestUpdateFileSecretDrift(t *testing.T) {
 		f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"secrets":[{"source":"db"}]`, `,"secrets":{"db":{"external":true}}`)}})
 		_ = f.m.HandleUpdate(context.Background(), updateCommand())
 		assertPhases(t, f.ev, upRefused)
+		assertReadOnly(t, f.runner.Calls)
+	})
+	t.Run("relative", func(t *testing.T) {
+		f := newUpdateFix(t, nil)
+		f.runner.Add(FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeDoc(`,"secrets":[{"source":"db"}]`, `,"secrets":{"db":{"file":"db.txt"}}`)}})
+		_ = f.m.HandleUpdate(context.Background(), updateCommand())
+		assertPhases(t, f.ev, upRefused)
+		if !strings.Contains(f.ev.lastDetail(), "compose file drifted") {
+			t.Fatalf("detail = %q", f.ev.lastDetail())
+		}
 		assertReadOnly(t, f.runner.Calls)
 	})
 }
@@ -959,6 +1050,12 @@ func TestDriftFileMounts(t *testing.T) {
 		doc["secrets"] = map[string]any{"db": map[string]any{"file": "/secrets/db"}}
 		svc["secrets"] = []any{map[string]any{"source": "db"}}
 		assertDrift(t, doc, svc, c, "bind mounts")
+	})
+	t.Run("relative file", func(t *testing.T) {
+		doc, svc, c := matchingDrift()
+		doc["secrets"] = map[string]any{"db": map[string]any{"file": "db.txt"}}
+		svc["secrets"] = []any{map[string]any{"source": "db"}}
+		assertDrift(t, doc, svc, c, "secrets")
 	})
 }
 
@@ -1094,6 +1191,176 @@ func TestSnapshotSweepsStaleDirs(t *testing.T) {
 	}
 	if _, err := os.Stat(note); err != nil {
 		t.Fatalf("file removed: %v", err)
+	}
+}
+
+// projectDocker serves two Compose projects so their updates can overlap.
+type projectDocker struct {
+	mu    sync.Mutex
+	mode  map[string]int
+	shop  dockerapi.Labels
+	other dockerapi.Labels
+}
+
+func (p *projectDocker) setMode(project string, mode int) {
+	p.mu.Lock()
+	p.mode[project] = mode
+	p.mu.Unlock()
+}
+
+func (p *projectDocker) InspectContainer(_ context.Context, id string) (dockerapi.ContainerDetail, error) {
+	if id != "c1" && id != "c2" {
+		return dockerapi.ContainerDetail{ID: id, State: struct {
+			Status     string `json:"Status"`
+			Running    bool   `json:"Running"`
+			OOMKilled  bool   `json:"OOMKilled"`
+			ExitCode   int    `json:"ExitCode"`
+			StartedAt  string `json:"StartedAt"`
+			FinishedAt string `json:"FinishedAt"`
+			Health     *struct {
+				Status        string `json:"Status"`
+				FailingStreak int    `json:"FailingStreak"`
+			} `json:"Health"`
+		}{Status: "exited"}}, nil
+	}
+	project := "shop"
+	labels := p.shop
+	net := "shop_default"
+	name := "/shop-web-1"
+	if id == "c2" {
+		project = "other"
+		labels = p.other
+		net = "other_default"
+		name = "/other-web-1"
+	}
+	p.mu.Lock()
+	mode := p.mode[project]
+	p.mu.Unlock()
+	img := "sha256:old"
+	if mode == 1 {
+		img = "sha256:new"
+	}
+	d := dockerapi.ContainerDetail{ID: id, Name: name, Image: img}
+	d.State.Status = "running"
+	d.State.Running = true
+	d.State.Health = &struct {
+		Status        string `json:"Status"`
+		FailingStreak int    `json:"FailingStreak"`
+	}{Status: "healthy"}
+	d.Config.Image = "nginx:1.27"
+	d.Config.Labels = labels
+	d.HostConfig.NetworkMode = net
+	d.NetworkSettings.Networks = map[string]dockerapi.EndpointIP{net: {}}
+	return d, nil
+}
+
+func (p *projectDocker) InspectImage(_ context.Context, ref string) (dockerapi.ImageDetail, error) {
+	switch ref {
+	case "sha256:old":
+		return dockerapi.ImageDetail{ID: ref, RepoDigests: []string{"nginx@" + runningDigest}}, nil
+	case "sha256:new":
+		return dockerapi.ImageDetail{ID: ref, RepoDigests: []string{"nginx@" + candidateDigest}}, nil
+	default:
+		if strings.Contains(ref, "@") {
+			return dockerapi.ImageDetail{RepoDigests: []string{ref}}, nil
+		}
+		return dockerapi.ImageDetail{}, errors.New("missing image")
+	}
+}
+
+func (p *projectDocker) ListContainers(context.Context, bool) ([]dockerapi.ContainerSummary, error) {
+	return []dockerapi.ContainerSummary{
+		{ID: "c1", Labels: p.shop},
+		{ID: "c2", Labels: p.other},
+	}, nil
+}
+
+func composeProjectJSON(project string) string {
+	return `{"name":"` + project + `","services":{"web":{"image":"nginx:1.27","networks":{"default":null}}},"networks":{"default":{"name":"` + project + `_default"}}}`
+}
+
+func TestUpdateLiveSnapshotSurvivesSweep(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	otherWD := t.TempDir()
+	otherFile := filepath.Join(otherWD, "compose.yaml")
+	if err := os.WriteFile(otherFile, []byte("services:\n  web:\n    image: nginx:1.27\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherLabels := f.docker.labels
+	otherLabels.ComposeProject = "other"
+	otherLabels.ComposeWorkingDir = otherWD
+	otherLabels.ComposeConfigFiles = otherFile
+	doc := &projectDocker{mode: map[string]int{}, shop: f.docker.labels, other: otherLabels}
+	f.m.cfg.Inspect = doc
+
+	release := make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(letGo)
+	entered := make(chan struct{})
+
+	liveDir := filepath.Join(f.state, "updates", "run1")
+	snapFile := filepath.Join(liveDir, snapshotName)
+	overFile := filepath.Join(liveDir, overrideName)
+
+	f.runner.Add(
+		FakeStep{Match: matchProjectSub("shop", "config"), Stdout: []string{composeJSON(false, false)}},
+		FakeStep{Match: matchPull(), Repeat: -1},
+		FakeStep{Match: matchProjectSub("shop", "up"), Err: errors.New("up failed"), After: func(Cmd) {
+			close(entered)
+			<-release
+		}},
+		FakeStep{Match: matchProjectSub("shop", "up"), After: func(Cmd) {
+			if _, err := os.Stat(snapFile); err != nil {
+				t.Errorf("rollback compose snapshot: %v", err)
+			}
+			if _, err := os.Stat(overFile); err != nil {
+				t.Errorf("rollback override: %v", err)
+			}
+		}},
+		FakeStep{Match: matchProjectSub("other", "config"), Stdout: []string{composeProjectJSON("other")}},
+		FakeStep{Match: matchProjectSub("other", "up"), After: func(Cmd) { doc.setMode("other", 1) }},
+		FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1},
+	)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.m.HandleUpdate(context.Background(), updateCommand())
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first update did not reach compose up")
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(liveDir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	otherCmd := updateCommand()
+	otherCmd.GetUpdateService().RunId = "run2"
+	otherCmd.GetUpdateService().ContainerId = "c2"
+	if res := f.m.HandleUpdate(context.Background(), otherCmd); res.GetError() != "" {
+		t.Fatalf("second update: %s (%s)", res.GetError(), f.ev.lastDetail())
+	}
+	for _, p := range []string{liveDir, snapFile, overFile} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("live snapshot removed while the first update was in compose up: %s: %v", p, err)
+		}
+	}
+	letGo()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first update did not finish")
+	}
+	wantShop := []agentv1.UpdatePhase{upPulling, upStarting, upRolling, upRolled}
+	if got := f.ev.phasesFor("run1"); !reflect.DeepEqual(got, wantShop) {
+		t.Fatalf("first phases = %v, want %v (last %q)", got, wantShop, f.ev.lastDetail())
+	}
+	wantOther := []agentv1.UpdatePhase{upPulling, upStarting, upHealthy}
+	if got := f.ev.phasesFor("run2"); !reflect.DeepEqual(got, wantOther) {
+		t.Fatalf("second phases = %v, want %v (last %q)", got, wantOther, f.ev.lastDetail())
 	}
 }
 
