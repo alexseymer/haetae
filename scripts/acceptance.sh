@@ -36,6 +36,7 @@ step deploy-e2e       make test-deploy
 step alerts-e2e       make test-alerts
 step security-e2e     make test-security
 step operator-e2e     make test-operator
+step update-real      make test-update-real
 if grep -q '^release:' Makefile; then
   step release        make release
   step release-image  make release-image

@@ -9,6 +9,23 @@ Run result: 16 steps; 14 passed in the full run. Two steps failed and were fixed
 
 Final state: build, vet with every tag, lint (0 issues), govulncheck (no called vulnerabilities), web typecheck and unit tests, unit and integration tests with `-race`, load, self-host, web e2e, deploy e2e, alerts e2e, security e2e, operator e2e and release checks all pass.
 
+## Re-run of 2026-12-19
+
+Run with `scripts/acceptance.sh` on the main branch at `885d9e7` (4 GB RAM, 2 cores). It now also runs `test-update-real`. 14 of 18 steps passed in the sequence; the four others failed for causes of the VM, not of the product, and each passed when run on its own:
+
+| Step | In the sequence | Cause | Alone |
+|---|---|---|---|
+| `vuln` | failed | the system Go (1.27.3) is older than `go.mod` (1.27.5) and `make vuln` uses `GOTOOLCHAIN=local` | **pass**: "No vulnerabilities found" with the 1.27.5 toolchain first on PATH |
+| `web-unit` | failed | `web/node_modules` was empty | **pass** after `npm ci`: `tsc` clean, 51 files, 228 tests |
+| `unit-integration` | failed (40 min timeout) | the test database got too slow when every package ran at once (`failed SASL auth: context deadline exceeded`); `test/integration` and `test/install` hit the timeout | **pass**: `test/integration` 175 s, `test/install` 966 s, both with `-race`; the two reconnect tests that failed first pass in 34 s |
+| `update-real` | failed | Docker Hub pull limit (HTTP 429) on `busybox:1.37` | **pass**: all four parts (good update, rollback, second update, drifted file refused), 56 s, no leftover containers |
+
+Passed in the sequence: build, vet with every tag, lint, load (agent RSS 31.1 MiB peak with 20 noisy containers, budget 50), selfhost (install to login 12.1 s, limit 5 min), web e2e, deploy e2e (cached push to healthy 5.0 s, limit 30 s), alerts e2e (crash loop in chat within 1 s, host offline 34 s, limit 60 s), security e2e (new advisory to alert 0.8 s), operator e2e, release, release image, release verify, release RSS.
+
+Not run, as before: any live chat service, a live AI provider, a real systemd host, arm64 execution. The full list and the plan to cover them is in `acceptance-plan.md`, section C.
+
+The sequence run should not be taken as a CI gate on a 4 GB VM: run `unit-integration` per package there.
+
 ## Criteria
 
 | # | Criterion (short) | Test | Measured | Result |
