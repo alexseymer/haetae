@@ -491,3 +491,30 @@ func closeRST(conn net.Conn) {
 	}
 	_ = conn.Close()
 }
+
+// A namespaced ref must reach the socket with literal slashes. The Docker socket
+// proxy refuses any %2F, so an encoded slash makes every org/app image
+// uninspectable on a host that uses the proxy.
+func TestInspectImageKeepsSlashesLiteral(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, ref := range []string{
+		"org/app:1",
+		"ghcr.io/org/app:1",
+		"registry.example.com:5000/org/app@" + digest,
+	} {
+		var escaped string
+		c := startUnixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			escaped = r.URL.EscapedPath()
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "sha256:x"})
+		}))
+		if _, err := c.InspectImage(context.Background(), ref); err != nil {
+			t.Fatalf("InspectImage(%q): %v", ref, err)
+		}
+		if strings.Contains(strings.ToLower(escaped), "%2f") {
+			t.Errorf("InspectImage(%q) sent an encoded slash: %s", ref, escaped)
+		}
+		if want := "/images/" + ref + "/json"; stripAPIVersion(escaped) != want {
+			t.Errorf("InspectImage(%q) path = %s, want %s", ref, escaped, want)
+		}
+	}
+}

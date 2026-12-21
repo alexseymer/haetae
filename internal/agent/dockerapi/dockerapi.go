@@ -315,7 +315,13 @@ func (c *Client) InspectImage(ctx context.Context, ref string) (ImageDetail, err
 		return ImageDetail{}, fmt.Errorf("dockerapi: empty image ref")
 	}
 	var d ImageDetail
-	path := "/images/" + url.PathEscape(ref) + "/json"
+	// Slashes in a ref (org/app, registry/org/app) stay literal: the Docker daemon
+	// accepts them, and the Docker socket proxy refuses an encoded %2F on purpose.
+	segs := strings.Split(ref, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	path := "/images/" + strings.Join(segs, "/") + "/json"
 	if err := c.getJSON(ctx, path, &d); err != nil {
 		return ImageDetail{}, err
 	}
