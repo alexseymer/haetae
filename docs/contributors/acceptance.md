@@ -9,6 +9,25 @@ Run result: 16 steps; 14 passed in the full run. Two steps failed and were fixed
 
 Final state: build, vet with every tag, lint (0 issues), govulncheck (no called vulnerabilities), web typecheck and unit tests, unit and integration tests with `-race`, load, self-host, web e2e, deploy e2e, alerts e2e, security e2e, operator e2e and release checks all pass.
 
+## Re-run of 2026-12-19
+
+Run with `scripts/acceptance.sh` from `docs/acceptance-plan` (the script at `885d9e7` plus the added `update-real` step) on code of `885d9e7`, on a 4 GB RAM, 2 core VM. The raw `summary.txt` and `measures.txt` are not committed (`acceptance-results/` is ignored). 14 of 18 steps passed in the sequence; the four others failed for causes of the VM, not of the product, and each passed when run on its own:
+
+| Step | In the sequence | Cause | Alone |
+|---|---|---|---|
+| `vuln` | failed | the system Go (1.27.3) is older than `go.mod` (1.27.5) and `make vuln` uses `GOTOOLCHAIN=local` | **pass**: "No vulnerabilities found" with the 1.27.5 toolchain first on PATH |
+| `web-unit` | failed | `web/node_modules` was empty | **pass** after `npm ci`: `tsc` clean, 51 files, 228 tests |
+| `unit-integration` | failed (40 min timeout) | the test database got too slow when every package ran at once (`failed SASL auth: context deadline exceeded`); `test/integration` and `test/install` hit the timeout | **pass**: `test/integration` 175 s, `test/install` 966 s, both with `-race` and the script's flags; the two reconnect tests that failed first (`TestReconnectAfterNetworkCut`, `TestReconnectAfterSilentNetworkLoss`) pass in 34 s. The log shows `failed SASL auth: context deadline exceeded` and `drop database: context deadline exceeded` before them. The other packages of `./...` passed in the sequence |
+| `update-real` | failed | Docker Hub pull limit (HTTP 429) on `busybox:1.37` | **pass**: all four parts (good update, rollback, second update, drifted file refused), 56 s, no leftover containers |
+
+Passed in the sequence: build, vet with every tag, lint, load (agent RSS 31.1 MiB peak with 20 noisy containers, budget 50), selfhost (install to login 12.1 s, limit 5 min), web e2e, deploy e2e (cached push to healthy 5.0 s, limit 30 s), alerts e2e (crash loop in chat within 1 s, host offline 34 s, limit 60 s), security e2e (new advisory to alert 0.8 s), operator e2e, release, release image, release verify, release RSS.
+
+Not run, as before: any live chat service, a live AI provider, a real systemd host, arm64 execution. The full list and the plan to cover them is in `acceptance-plan.md`, section C.
+
+The sequence run is therefore **not green** on this VM: its four failures are recorded with their cause, and each step passes alone. It is not a CI gate on a 4 GB VM; run `unit-integration` per package there.
+
+Values of this run for the Criteria table below (the table keeps the October run for the rest): S1 enrollment to online 126 ms (limit 30 s); S2 cached push to healthy 5.0 s (limit 30 s); S3 crash loop in chat 0 s after the alert, host offline 34.0 s (limit 60 s); S5 96.0% of 20 000 corpus lines suppressed, 100% of info lines never sent after green; S6 redaction recall 1.000 secrets and 1.000 PII; S8 new advisory to alert 0.8 s; S10 agent RSS 31.1 MiB peak (budget 50), reconnect after server restart 4.1 s, after agent restart 0.1 s; S11 install to login 12.1 s (limit 5 min). Criteria S4, S7 and S9 passed in `operator-e2e` and `unit-integration` with no new number.
+
 ## Criteria
 
 | # | Criterion (short) | Test | Measured | Result |
@@ -60,7 +79,6 @@ Tracked for after 0.8.0 (issue #13 and below):
 
 - Signal ships as an optional Compose profile `signal`; the bridge is covered by a JSON-RPC contract test against a stub. A live run against a real Signal account is still outstanding (needs a maintainer number).
 - The vulnerability matcher reports a distro it cannot recognise without an explicit "unsupported" state; the `scanned` map of the image-update loop is never pruned.
-- `ai_actions` has no `approved_by` (the pressing account is only linked through the inbound chat message).
 - Reasons for a provider timeout read "provider unreachable".
 - Hosted-service operations (billing, tenancy at scale) are outside this build.
 - Digest evaluation (H11): live model scores are not yet recorded; the fake-provider set is the CI baseline.
@@ -72,4 +90,4 @@ scripts/acceptance.sh          # about 40 minutes; needs Docker, Chromium, cache
 cat acceptance-results/summary.txt acceptance-results/measures.txt
 ```
 
-Individual suites: `make test`, `make test-integration`, `make test-load`, `make test-selfhost`, `make test-e2e`, `make test-deploy`, `make test-alerts`, `make test-security`, `make test-operator`, `make release release-image test-release bench-release-rss`.
+Individual suites: `make test`, `make test-integration`, `make test-load`, `make test-selfhost`, `make test-e2e`, `make test-deploy`, `make test-alerts`, `make test-security`, `make test-operator`, `make test-update-real`, `make release release-image test-release bench-release-rss`.

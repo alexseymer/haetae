@@ -27,7 +27,7 @@ step build            go build ./...
 step vet-all-tags     go vet -tags 'integration deploy e2e e2e_security e2e_deploy e2e_alerts e2e_operator bench selfhost load release' ./...
 step lint             make lint
 step vuln             make vuln
-step web-unit         bash -c 'cd web && npx tsc --noEmit && npx vitest run'
+step web-unit         bash -c 'cd web && npm ci && npx tsc --noEmit && npx vitest run'
 step unit-integration go test -race -count=1 -tags integration -v -timeout 40m ./...
 step load-rss         make test-load
 step selfhost         make test-selfhost
@@ -36,6 +36,7 @@ step deploy-e2e       make test-deploy
 step alerts-e2e       make test-alerts
 step security-e2e     make test-security
 step operator-e2e     make test-operator
+step update-real      make test-update-real
 if grep -q '^release:' Makefile; then
   step release        make release
   step release-image  make release-image
