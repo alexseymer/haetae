@@ -5,7 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
 import { AuthProvider, useAuth } from "../auth";
-import { HostSecurityTab } from "./HostSecurityTab";
+import { expectNoDialogScroll } from "../test/dialogGuard";
+import { HostSecurityTab, UpdateConfirm } from "./HostSecurityTab";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -248,6 +249,22 @@ function renderTab(user: User, fetchImpl: typeof fetch) {
   );
 }
 
+function eligibleUpdate() {
+  return {
+    containerId: "c1",
+    containerName: "web",
+    image: "nginx:1",
+    runningDigest: "sha256:a",
+    candidateDigest: "sha256:b",
+    candidateCreated: "2026-01-01T00:00:00Z",
+    decision: "eligible",
+    reason: "old enough",
+    decidedAt: "2026-01-01T00:00:00Z",
+    sourceUrl: "",
+    version: "",
+  };
+}
+
 describe("HostSecurityTab", () => {
   it("renders vulnerability, misconfig, outbound, and image update sections", async () => {
     renderTab(admin, stubFetch() as unknown as typeof fetch);
@@ -416,6 +433,58 @@ describe("HostSecurityTab", () => {
     expect(within(mis!).getByText("high")).toBeInTheDocument();
   });
 
+  it("keeps the dialog open and shows the reason when the update does not start", async () => {
+    const data = payload();
+    data.updates = { updates: [eligibleUpdate()] };
+    const base = stubFetch(data);
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/update") && init?.method === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: "an update is already running" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return base(input, init);
+    });
+    const user = userEvent.setup();
+    renderTab(admin, fetchMock as unknown as typeof fetch);
+    await user.click(await screen.findByRole("button", { name: "Update now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm update" });
+    expectNoDialogScroll();
+    await user.click(within(dialog).getByRole("button", { name: "Update" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("an update is already running");
+    expect(within(dialog).getByRole("button", { name: "Update" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("shows the version, the full digests on hover and the changelog link", async () => {
+    const data = payload();
+    data.updates = {
+      updates: [
+        {
+          ...eligibleUpdate(),
+          runningDigest: "sha256:" + "a".repeat(64),
+          candidateDigest: "sha256:" + "b".repeat(64),
+          sourceUrl: "https://github.com/acme/app",
+          version: "1.2.3",
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    renderTab(admin, stubFetch(data) as unknown as typeof fetch);
+    await user.click(await screen.findByRole("button", { name: "Update now" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm update" });
+    expect(within(dialog).getByText("sha256:" + "a".repeat(12))).toHaveAttribute("title", "sha256:" + "a".repeat(64));
+    expect(within(dialog).getByText("sha256:" + "b".repeat(12))).toHaveAttribute("title", "sha256:" + "b".repeat(64));
+    expect(within(dialog).getByText(/version 1\.2\.3/)).toBeInTheDocument();
+    const link = within(dialog).getByRole("link", { name: "Read the changelog" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/app/releases/tag/1.2.3");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
   it("starts an update for an administrator and shows the run status", async () => {
     const data = payload();
     data.updates = {
@@ -497,7 +566,7 @@ describe("HostSecurityTab", () => {
       await user.click(screen.getByRole("button", { name: "Apply critical fix" }));
       const crit = await screen.findByRole("dialog", { name: "Confirm critical fix" });
       expect(within(crit).getByText(/fixes a critical CVE/)).toBeInTheDocument();
-      await user.click(within(crit).getByRole("button", { name: "Apply critical fix" }));
+      await user.click(within(crit).getByRole("button", { name: "Apply fix" }));
       await waitFor(() => {
         const critical = fetchMock.mock.calls.find((call) =>
           String(call[0]).endsWith("/containers/c3/update"),
@@ -514,5 +583,29 @@ describe("HostSecurityTab", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("UpdateConfirm", () => {
+  it("offers no confirmation when the update is gone or no longer eligible", async () => {
+    const noop = () => {};
+    const gone = render(
+      <UpdateConfirm update={null} critical={false} busy={false} error="" onCancel={noop} onConfirm={noop} />,
+    );
+    expect(screen.getByText(/no longer offered/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
+    gone.unmount();
+    render(
+      <UpdateConfirm
+        update={{ ...eligibleUpdate(), decision: "wait" }}
+        critical={false}
+        busy={false}
+        error=""
+        onCancel={noop}
+        onConfirm={noop}
+      />,
+    );
+    expect(screen.getByText(/no longer offered/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
   });
 });

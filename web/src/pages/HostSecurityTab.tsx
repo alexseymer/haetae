@@ -51,7 +51,8 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
   const [autoPullBusy, setAutoPullBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState<Record<string, boolean>>({});
   const [updateStatus, setUpdateStatus] = useState<Record<string, string>>({});
-  const [confirmUpdate, setConfirmUpdate] = useState<{ u: ImageUpdate; critical: boolean } | null>(null);
+  const [confirmUpdate, setConfirmUpdate] = useState<{ id: string; critical: boolean } | null>(null);
+  const [confirmErr, setConfirmErr] = useState("");
   const [updateMsg, setUpdateMsg] = useState<Record<string, string>>({});
   const mountedRef = useRef(true);
   const genRef = useRef(0);
@@ -98,24 +99,28 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
     }, 3000);
   };
 
-  const onUpdate = async (cid: string, critical: boolean) => {
+  // onUpdate starts the update and returns why it did not start ("" if it did).
+  const onUpdate = async (cid: string, critical: boolean): Promise<string> => {
     setUpdateBusy((p) => ({ ...p, [cid]: true }));
     try {
       await api.startContainerUpdate(hostId, cid, critical ? { critical: true } : {});
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return "";
       setUpdateMsg((m) => ({ ...m, [cid]: "" }));
       startUpdatePoll();
       await refreshUpdateRuns();
+      return "";
     } catch (err) {
-      if (!mountedRef.current) return;
-      setUpdateMsg((m) => ({
-        ...m,
-        [cid]: err instanceof ApiError ? err.message : "Update failed to start",
-      }));
+      return err instanceof ApiError ? err.message : "Update failed to start";
     } finally {
       if (mountedRef.current) setUpdateBusy((p) => ({ ...p, [cid]: false }));
     }
   };
+
+  // A dialog left open must not come back when the tab or the host changes.
+  useEffect(() => {
+    setConfirmUpdate(null);
+    setConfirmErr("");
+  }, [active, hostId]);
 
   const load = useCallback(async () => {
     if (!hostId) return;
@@ -172,6 +177,11 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
     } finally {
       if (mountedRef.current) setAutoPullBusy(false);
     }
+  };
+
+  const closeConfirm = () => {
+    setConfirmUpdate(null);
+    setConfirmErr("");
   };
 
   if (!active) return null;
@@ -397,7 +407,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                               type="button"
                               className="btn btn-secondary"
                               disabled={!!updateBusy[u.containerId]}
-                              onClick={() => setConfirmUpdate({ u, critical: false })}
+                              onClick={() => setConfirmUpdate({ id: u.containerId, critical: false })}
                             >
                               {updateBusy[u.containerId] ? "Updating…" : "Update now"}
                             </button>
@@ -408,7 +418,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                                 type="button"
                                 className="btn btn-secondary"
                                 disabled={!!updateBusy[u.containerId]}
-                                onClick={() => setConfirmUpdate({ u, critical: true })}
+                                onClick={() => setConfirmUpdate({ id: u.containerId, critical: true })}
                               >
                                 {updateBusy[u.containerId] ? "Updating…" : "Apply critical fix"}
                               </button>
@@ -441,17 +451,25 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
       <Modal
         title={confirmUpdate?.critical ? "Confirm critical fix" : "Confirm update"}
         open={confirmUpdate != null}
-        onClose={() => setConfirmUpdate(null)}
+        onClose={closeConfirm}
       >
         {confirmUpdate ? (
           <UpdateConfirm
-            update={confirmUpdate.u}
+            // The row is read again on every refresh: what the dialog shows is
+            // what the server decides on when the confirmation arrives.
+            update={updates?.updates.find((x) => x.containerId === confirmUpdate.id) ?? null}
             critical={confirmUpdate.critical}
-            onCancel={() => setConfirmUpdate(null)}
+            busy={!!updateBusy[confirmUpdate.id]}
+            error={confirmErr}
+            onCancel={closeConfirm}
             onConfirm={() => {
-              const { u, critical } = confirmUpdate;
-              setConfirmUpdate(null);
-              void onUpdate(u.containerId, critical);
+              const { id, critical } = confirmUpdate;
+              setConfirmErr("");
+              void onUpdate(id, critical).then((why) => {
+                if (!mountedRef.current) return;
+                if (why === "") closeConfirm();
+                else setConfirmErr(why);
+              });
             }}
           />
         ) : null}
@@ -673,21 +691,40 @@ function groupMisconfigs(ms: MisconfigFinding[]): Record<string, MisconfigFindin
 }
 
 function shortDigest(d: string): string {
+  if (d === "") return "—";
   const hex = d.startsWith("sha256:") ? d.slice(7) : d;
   return "sha256:" + hex.slice(0, 12);
 }
 
-function UpdateConfirm({
+export function UpdateConfirm({
   update: u,
   critical,
+  busy,
+  error,
   onCancel,
   onConfirm,
 }: {
-  update: ImageUpdate;
+  update: ImageUpdate | null;
   critical: boolean;
+  busy: boolean;
+  error: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const stillOffered =
+    u != null && (critical ? u.decision === "eligible_critical_fix" : u.decision === "eligible");
+  if (u == null || !stillOffered) {
+    return (
+      <div className="stack">
+        <p>This update is no longer offered. Close the dialog to see the current state.</p>
+        <div className="row">
+          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
   const changelog = changelogLink(u.sourceUrl, u.version);
   return (
     <div className="stack">
@@ -732,9 +769,14 @@ function UpdateConfirm({
         puts the previous image back. Volumes and data are kept; Haetae cannot undo changes the
         new version makes to its data.
       </p>
+      {error ? (
+        <div className="app-error" role="alert">
+          {error}
+        </div>
+      ) : null}
       <div className="row">
-        <button type="button" className="btn" onClick={onConfirm}>
-          {critical ? "Apply critical fix" : "Update"}
+        <button type="button" className="btn" disabled={busy} onClick={onConfirm}>
+          {busy ? "Starting…" : critical ? "Apply fix" : "Update"}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onCancel}>
           Cancel
