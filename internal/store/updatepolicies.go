@@ -266,7 +266,7 @@ func (s *Store) PutUpdatePolicy(ctx context.Context, in UpdatePolicy, resume boo
 // digest. created is false when one of them no longer holds. A change of the
 // policy therefore happens either before the run, and prevents it, or after it.
 //
-// The insert comes before the checks. It waits for a run of the same service
+// The insert comes before the checks. It waits for a run of the same Stack
 // that is just ending (update_runs_one_active), so the checks, being later
 // statements, see how that run ended.
 func (s *Store) CreatePolicyUpdateRun(ctx context.Context, in UpdateRun, seen UpdatePolicy) (UpdateRun, bool, error) {

@@ -324,12 +324,12 @@ func TestUpdatePolicyStaleRunPausesWithSlowServerClock(t *testing.T) {
 	}
 }
 
-// A run of the same service fails while the next one starts: the insert waits
+// A run of another service of the Stack fails while the next one starts: the insert waits
 // for it, and the checks then see the failure.
 func TestCreatePolicyUpdateRunSeesRunThatJustFailed(t *testing.T) {
 	o, in, seen := policyRunFixture(t)
 	ctx := context.Background()
-	ending := startPolicyRun(t, o, "shop", "web", "sha256:other")
+	ending := startPolicyRun(t, o, "shop", "db", "sha256:other")
 	tx, err := o.s.Pool().Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
