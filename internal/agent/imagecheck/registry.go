@@ -98,8 +98,12 @@ func (c *RegistryClient) timeout() time.Duration {
 
 // ManifestInfo is the resolved digest and config creation time for a tag.
 type ManifestInfo struct {
-	Digest    string // sha256:...
-	CreatedAt time.Time
+	Digest string // sha256:... of the platform manifest (the image for this host)
+	// IndexDigest is the digest of the multi-platform index the tag points to, or
+	// empty when the tag is a single manifest. Docker records this one in
+	// RepoDigests for an image it pulled by tag.
+	IndexDigest string
+	CreatedAt   time.Time
 	// SourceURL and Version are the candidate's OCI labels, already checked:
 	// at most 300 bytes, and SourceURL only when it is an https URL.
 	SourceURL string
@@ -117,15 +121,26 @@ func (c *RegistryClient) Lookup(ctx context.Context, ref string) (ManifestInfo, 
 	defer cancel()
 	ctx = withPrivateAllowance(ctx, privateRegistry(ctx, host))
 
-	scheme := registryScheme(host)
+	return c.lookupAt(ctx, registryScheme(host), host, repo, tag)
+}
+
+// lookupAt is Lookup for an already parsed reference. Tests call it with the
+// scheme of their fake registry, so they run the code that runs in production.
+func (c *RegistryClient) lookupAt(ctx context.Context, scheme, host, repo, tag string) (ManifestInfo, error) {
 	manifestURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, url.PathEscape(tag))
 	body, digest, contentType, err := c.getManifest(ctx, manifestURL, host, repo)
 	if err != nil {
 		return ManifestInfo{}, err
 	}
 
+	var indexDigest string
 	switch {
 	case strings.Contains(contentType, "manifest.list") || strings.Contains(contentType, "image.index") || isIndex(body):
+		indexDigest = digest
+		if indexDigest == "" {
+			sum := sha256.Sum256(body)
+			indexDigest = "sha256:" + hex.EncodeToString(sum[:])
+		}
 		d, err := selectPlatform(body)
 		if err != nil {
 			return ManifestInfo{}, err
@@ -147,9 +162,9 @@ func (c *RegistryClient) Lookup(ctx context.Context, ref string) (ManifestInfo, 
 		return ManifestInfo{}, err
 	}
 	if err != nil {
-		return ManifestInfo{Digest: digest}, nil // digest still useful
+		return ManifestInfo{Digest: digest, IndexDigest: indexDigest}, nil // digest still useful
 	}
-	return ManifestInfo{Digest: digest, CreatedAt: created, SourceURL: source, Version: version}, nil
+	return ManifestInfo{Digest: digest, IndexDigest: indexDigest, CreatedAt: created, SourceURL: source, Version: version}, nil
 }
 
 // registryScheme returns http for loopback registries (Docker's default
