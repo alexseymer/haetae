@@ -66,6 +66,9 @@ func TestRegistryLookupTokenIndexAndLimits(t *testing.T) {
 	if info.Digest != manifestDigest {
 		t.Fatalf("digest=%s want %s", info.Digest, manifestDigest)
 	}
+	if want := "sha256:" + sha256hex(index); info.IndexDigest != want {
+		t.Fatalf("index digest=%s want %s", info.IndexDigest, want)
+	}
 	if info.CreatedAt.Year() != 2026 {
 		t.Fatalf("created=%v", info.CreatedAt)
 	}
@@ -176,28 +179,7 @@ func TestPullRefusesDigestMismatchAndYoung(t *testing.T) {
 }
 
 func (c *RegistryClient) lookupHost(ctx context.Context, host, repo, tag string) (ManifestInfo, error) {
-	manifestURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", host, repo, tag)
-	body, digest, contentType, err := c.getManifest(ctx, manifestURL, host, repo)
-	if err != nil {
-		return ManifestInfo{}, err
-	}
-	if strings.Contains(contentType, "manifest.list") || strings.Contains(contentType, "image.index") || isIndex(body) {
-		d, err := selectPlatform(body)
-		if err != nil {
-			return ManifestInfo{}, err
-		}
-		childURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", host, repo, d)
-		body, digest, contentType, err = c.getManifest(ctx, childURL, host, repo)
-		if err != nil {
-			return ManifestInfo{}, err
-		}
-		_ = contentType
-	}
-	if digest == "" {
-		digest = "sha256:" + sha256hex(body)
-	}
-	created, source, version, _ := configCreated(ctx, c, "https", host, repo, body)
-	return ManifestInfo{Digest: digest, CreatedAt: created, SourceURL: source, Version: version}, nil
+	return c.lookupAt(ctx, "https", host, repo, tag)
 }
 
 func (c *Checker) pullHost(ctx context.Context, host, repo, tag string, cmd *agentv1.PullImage) error {

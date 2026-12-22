@@ -143,3 +143,29 @@ func TestCandidateLookupCapPerRound(t *testing.T) {
 		t.Fatalf("last candidate %+v", last)
 	}
 }
+
+func TestCandidateDigestMultiPlatformIndex(t *testing.T) {
+	info := ManifestInfo{Digest: "sha256:child", IndexDigest: "sha256:index"}
+	for _, tc := range []struct {
+		name, running, want string
+	}{
+		{"running is the index digest: same image", "sha256:index", "sha256:index"},
+		{"running is the platform manifest: same image", "sha256:child", "sha256:child"},
+		{"running is an older index: changed", "sha256:oldindex", "sha256:child"},
+		{"running unknown", "", "sha256:child"},
+	} {
+		if got := candidateDigest(info, tc.running); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	single := ManifestInfo{Digest: "sha256:m"}
+	if got := candidateDigest(single, "sha256:m"); got != "sha256:m" {
+		t.Errorf("single manifest: got %s", got)
+	}
+	if got := candidateDigest(single, ""); got != "sha256:m" {
+		t.Errorf("single manifest, running unknown: got %s", got)
+	}
+	if got := candidateDigest(single, "sha256:old"); got != "sha256:m" {
+		t.Errorf("single manifest, tag changed: got %s", got)
+	}
+}
