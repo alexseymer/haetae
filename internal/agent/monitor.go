@@ -232,12 +232,18 @@ func containerState(c dockerapi.ContainerSummary) *agentv1.ContainerState {
 	if len(c.Names) > 0 {
 		name = strings.TrimPrefix(c.Names[0], "/")
 	}
+	// A container an update pinned to a digest still has the reference of its
+	// Compose file; the update itself is not a change of that reference.
+	image := c.Image
+	if ref, ok := c.UpdatedRef(); ok {
+		image = ref
+	}
 	cs := &agentv1.ContainerState{
 		Id:            c.ID,
 		Name:          name,
 		Stack:         c.Labels.ComposeProject,
 		Service:       c.Labels.ComposeService,
-		Image:         c.Image,
+		Image:         image,
 		ImageVersion:  c.Labels.ImageVersion,
 		State:         c.State,
 		Status:        c.Status,

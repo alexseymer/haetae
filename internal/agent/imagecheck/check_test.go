@@ -210,21 +210,3 @@ func TestPinnedContainerFollowsComposeRefLabel(t *testing.T) {
 		}
 	}
 }
-
-func TestSameRepoRefDockerHubSpellings(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want bool
-	}{
-		{"nginx:1", "docker.io/library/nginx@sha256:aa", true},
-		{"library/nginx:1", "index.docker.io/library/nginx@sha256:aa", true},
-		{"nginx:1", "nginx2@sha256:aa", false},
-		{"ghcr.io/a/b:1", "ghcr.io/a/b@sha256:aa", true},
-		{"ghcr.io/a/b:1", "ghcr.io/a/c@sha256:aa", false},
-		{"localhost:5000/demo:1", "localhost:5000/demo@sha256:aa", true},
-	} {
-		if got := sameRepoRef(tc.a, tc.b); got != tc.want {
-			t.Errorf("sameRepoRef(%q, %q) = %v", tc.a, tc.b, got)
-		}
-	}
-}

@@ -584,3 +584,48 @@ func (c *Client) RestartContainer(ctx context.Context, id string) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
 	return nil
 }
+
+// UpdatedRef returns the Compose file reference of a container that a Haetae
+// update pinned to a digest (the image runs as repo@digest). The label alone is
+// not trusted: a base image can carry any label. An update also records the
+// digest it pinned, and an image cannot name its own digest, so only a pin
+// written by an update matches. ok is false for every other container.
+func (c ContainerSummary) UpdatedRef() (ref string, ok bool) {
+	pin := c.Image
+	i := strings.Index(pin, "@sha256:")
+	if i < 0 {
+		return "", false
+	}
+	tag := c.Labels.HaetaeImageRef
+	if tag == "" || strings.Contains(tag, "@") || !SameRepoRef(tag, pin) ||
+		c.Labels.HaetaePinnedDigest != pin[i+1:] {
+		return "", false
+	}
+	return tag, true
+}
+
+// SameRepoRef reports whether two references name the same repository,
+// ignoring tag and digest.
+func SameRepoRef(a, b string) bool {
+	strip := func(r string) string {
+		if i := strings.Index(r, "@"); i >= 0 {
+			r = r[:i]
+		}
+		if c := strings.LastIndex(r, ":"); c > strings.LastIndex(r, "/") {
+			r = r[:c]
+		}
+		return r
+	}
+	return strip(a) != "" && canonicalRepo(strip(a)) == canonicalRepo(strip(b))
+}
+
+// canonicalRepo maps the Docker Hub spellings of a repository to one form.
+func canonicalRepo(r string) string {
+	for _, p := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		r = strings.TrimPrefix(r, p)
+	}
+	if !strings.Contains(r, "/") {
+		r = "library/" + r
+	}
+	return r
+}
