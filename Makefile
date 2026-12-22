@@ -15,8 +15,17 @@ test:
 	go test -race -count=1 ./...
 
 # Needs Docker, or HAETAE_TEST_DATABASE_URL pointing at a PostgreSQL admin connection.
+INTEGRATION_TIMEOUT ?= 15m
+GOTESTFLAGS ?=
+
+# test/install (about 10 to 16 minutes, one docker run per case) is left out here and runs
+# once in CI, in the selfhost job; run it alone with `make test-install`.
 test-integration:
-	go test -race -count=1 -tags integration -timeout 15m ./...
+	go test -race -count=1 -tags integration -timeout $(INTEGRATION_TIMEOUT) $(GOTESTFLAGS) $$(go list -tags integration ./... | grep -v '/test/install$$')
+
+# The agent installer script tests. Needs Docker.
+test-install:
+	go test -count=1 -tags integration -timeout 30m ./test/install/
 
 # Real-browser acceptance against the embedded UI (needs Docker, Chromium, Playwright).
 test-e2e:
