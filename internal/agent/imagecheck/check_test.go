@@ -169,3 +169,62 @@ func TestCandidateDigestMultiPlatformIndex(t *testing.T) {
 		t.Errorf("single manifest, tag changed: got %s", got)
 	}
 }
+
+// An update pins the container to repo@digest and leaves the Compose file
+// reference in a label; the check must follow it, and only it.
+func TestPinnedContainerFollowsComposeRefLabel(t *testing.T) {
+	manifest := []byte(`{"schemaVersion":2,"layers":[]}`)
+	newDigest := "sha256:" + sha256hex(manifest)
+	oldDigest := "sha256:" + strings.Repeat("a", 64)
+	var path atomic.Value
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		path.Store(r.URL.Path)
+		w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+		w.Header().Set("Docker-Content-Digest", newDigest)
+		_, _ = w.Write(manifest)
+	})
+	repo := ref[:strings.LastIndex(ref, ":")]
+	pinned := repo + "@" + oldDigest
+	mk := func(label, pin string) []dockerapi.ContainerSummary {
+		return []dockerapi.ContainerSummary{{ID: "c1", Image: pinned, Labels: dockerapi.Labels{HaetaeImageRef: label, HaetaePinnedDigest: pin}}}
+	}
+
+	got := chk.round(context.Background(), mk(ref, oldDigest))
+	if len(got) != 1 || got[0].Status != "ok" || got[0].RunningDigest != oldDigest || got[0].CandidateDigest != newDigest || got[0].Image != ref {
+		t.Fatalf("with label: got %+v", got)
+	}
+	if p, _ := path.Load().(string); !strings.Contains(p, "/manifests/latest") {
+		t.Errorf("looked up %q, want the tag from the label", p)
+	}
+
+	for name, c := range map[string][2]string{
+		"no label":                           {"", oldDigest},
+		"other repository":                   {"127.0.0.1:1/other/app:latest", oldDigest},
+		"label is itself a pin":              {pinned, oldDigest},
+		"label from an image, no pin digest": {ref, ""},
+		"pin digest of another image":        {ref, newDigest},
+	} {
+		got := chk.round(context.Background(), mk(c[0], c[1]))
+		if len(got) != 1 || got[0].Status != "unknown" || got[0].Error != "digest-pinned reference cannot change" || got[0].RunningDigest != oldDigest {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}
+
+func TestSameRepoRefDockerHubSpellings(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"nginx:1", "docker.io/library/nginx@sha256:aa", true},
+		{"library/nginx:1", "index.docker.io/library/nginx@sha256:aa", true},
+		{"nginx:1", "nginx2@sha256:aa", false},
+		{"ghcr.io/a/b:1", "ghcr.io/a/b@sha256:aa", true},
+		{"ghcr.io/a/b:1", "ghcr.io/a/c@sha256:aa", false},
+		{"localhost:5000/demo:1", "localhost:5000/demo@sha256:aa", true},
+	} {
+		if got := sameRepoRef(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameRepoRef(%q, %q) = %v", tc.a, tc.b, got)
+		}
+	}
+}

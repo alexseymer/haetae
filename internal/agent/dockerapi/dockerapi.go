@@ -179,6 +179,12 @@ type Labels struct {
 	ComposeConfigFiles string `json:"com.docker.compose.project.config_files"`
 	ComposeOneoff      string `json:"com.docker.compose.oneoff"`
 	ImageVersion       string `json:"org.opencontainers.image.version"`
+	// HaetaeImageRef is the Compose file reference an update replaced by a
+	// digest; the image check follows it.
+	HaetaeImageRef string `json:"io.haetae.image-ref"`
+	// HaetaePinnedDigest is the digest the update pinned; the check trusts
+	// HaetaeImageRef only when it matches the running image.
+	HaetaePinnedDigest string `json:"io.haetae.pinned-digest"`
 }
 
 // ListContainers returns container summaries (GET /containers/json?all=1|0).

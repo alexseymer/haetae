@@ -126,11 +126,25 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 		ContainerId: ctr.ID,
 		Image:       ref,
 	}
+	pinnedDigest := ""
 	if isDigestPinned(ref) {
-		cand.Status = "unknown"
-		cand.Error = "digest-pinned reference cannot change"
-		cand.RunningDigest = digestFromRef(ref)
-		return cand
+		// A container that Haetae updated runs repo@digest and carries the
+		// reference of the Compose file in a label; the check follows that
+		// reference. Anything else pinned by the user cannot change.
+		tagRef := ctr.Labels.HaetaeImageRef
+		// The label alone is not trusted: a base image can carry any label.
+		// An update also records the digest it pinned; an image cannot name
+		// its own digest, so only a pin written by an update matches.
+		if tagRef == "" || isDigestPinned(tagRef) || !sameRepoRef(tagRef, ref) ||
+			ctr.Labels.HaetaePinnedDigest != digestFromRef(ref) {
+			cand.Status = "unknown"
+			cand.Error = "digest-pinned reference cannot change"
+			cand.RunningDigest = digestFromRef(ref)
+			return cand
+		}
+		pinnedDigest = digestFromRef(ref)
+		ref = tagRef
+		cand.Image = tagRef
 	}
 	if isLocalOnly(ref) {
 		cand.Status = "unknown"
@@ -138,7 +152,9 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 		return cand
 	}
 
-	if c.Docker != nil {
+	if pinnedDigest != "" {
+		cand.RunningDigest = pinnedDigest
+	} else if c.Docker != nil {
 		img, err := c.Docker.InspectImage(ctx, ref)
 		if err == nil {
 			cand.RunningDigest = repoDigest(img.RepoDigests, ref)
@@ -180,6 +196,32 @@ func unknownCandidate(cand *agentv1.ImageCandidate, reason string) *agentv1.Imag
 	cand.Status = "unknown"
 	cand.Error = reason
 	return cand
+}
+
+// sameRepoRef reports whether two references name the same repository,
+// ignoring tag and digest.
+func sameRepoRef(a, b string) bool {
+	strip := func(r string) string {
+		if i := strings.Index(r, "@"); i >= 0 {
+			r = r[:i]
+		}
+		if c := strings.LastIndex(r, ":"); c > strings.LastIndex(r, "/") {
+			r = r[:c]
+		}
+		return r
+	}
+	return strip(a) != "" && canonicalRepo(strip(a)) == canonicalRepo(strip(b))
+}
+
+// canonicalRepo maps the Docker Hub spellings of a repository to one form.
+func canonicalRepo(r string) string {
+	for _, p := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		r = strings.TrimPrefix(r, p)
+	}
+	if !strings.Contains(r, "/") {
+		r = "library/" + r
+	}
+	return r
 }
 
 func isDigestPinned(ref string) bool {
