@@ -132,7 +132,11 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 		// reference of the Compose file in a label; the check follows that
 		// reference. Anything else pinned by the user cannot change.
 		tagRef := ctr.Labels.HaetaeImageRef
-		if tagRef == "" || isDigestPinned(tagRef) || !sameRepoRef(tagRef, ref) {
+		// The label alone is not trusted: a base image can carry any label.
+		// An update also records the digest it pinned; an image cannot name
+		// its own digest, so only a pin written by an update matches.
+		if tagRef == "" || isDigestPinned(tagRef) || !sameRepoRef(tagRef, ref) ||
+			ctr.Labels.HaetaePinnedDigest != digestFromRef(ref) {
 			cand.Status = "unknown"
 			cand.Error = "digest-pinned reference cannot change"
 			cand.RunningDigest = digestFromRef(ref)
@@ -206,7 +210,18 @@ func sameRepoRef(a, b string) bool {
 		}
 		return r
 	}
-	return strip(a) != "" && strip(a) == strip(b)
+	return strip(a) != "" && canonicalRepo(strip(a)) == canonicalRepo(strip(b))
+}
+
+// canonicalRepo maps the Docker Hub spellings of a repository to one form.
+func canonicalRepo(r string) string {
+	for _, p := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		r = strings.TrimPrefix(r, p)
+	}
+	if !strings.Contains(r, "/") {
+		r = "library/" + r
+	}
+	return r
 }
 
 func isDigestPinned(ref string) bool {

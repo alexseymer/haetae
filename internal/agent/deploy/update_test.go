@@ -1764,7 +1764,7 @@ func TestSaveProjectRecordSurvivesALeftoverTemporaryFile(t *testing.T) {
 // check can look for the next candidate after the image is pinned to a digest.
 func TestOverrideYAMLKeepsComposeRefLabel(t *testing.T) {
 	got := string(overrideYAML("web", "reg.example/app@sha256:abc", "reg.example/app:1"))
-	for _, want := range []string{`image: "reg.example/app@sha256:abc"`, "pull_policy: never", `"io.haetae.image-ref": "reg.example/app:1"`} {
+	for _, want := range []string{`image: "reg.example/app@sha256:abc"`, "pull_policy: never", `"io.haetae.image-ref": "reg.example/app:1"`, `"io.haetae.pinned-digest": "sha256:abc"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("override lacks %q:\n%s", want, got)
 		}

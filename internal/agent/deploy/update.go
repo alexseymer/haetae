@@ -655,13 +655,17 @@ func writeFile600(path string, data []byte) error {
 
 // imageRefLabel keeps the Compose file reference on a container that an update
 // pinned to a digest, so the image check can look for the next candidate.
-const imageRefLabel = "io.haetae.image-ref"
+const (
+	imageRefLabel     = "io.haetae.image-ref"
+	pinnedDigestLabel = "io.haetae.pinned-digest"
+)
 
 func overrideYAML(service, image, ref string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "services:\n  %s:\n    image: %s\n    pull_policy: never\n", strconv.Quote(service), strconv.Quote(image))
 	if ref != "" {
-		fmt.Fprintf(&b, "    labels:\n      %s: %s\n", strconv.Quote(imageRefLabel), strconv.Quote(ref))
+		_, digest, _ := strings.Cut(image, "@")
+		fmt.Fprintf(&b, "    labels:\n      %s: %s\n      %s: %s\n", strconv.Quote(imageRefLabel), strconv.Quote(ref), strconv.Quote(pinnedDigestLabel), strconv.Quote(digest))
 	}
 	return []byte(b.String())
 }

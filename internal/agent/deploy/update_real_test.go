@@ -239,6 +239,10 @@ func (e *realEnv) wantImageRefLabel(cid string) {
 	if want := e.repo + ":latest"; got != want {
 		e.t.Fatalf("image-ref label %q, want %q", got, want)
 	}
+	pin := e.docker("inspect", "--format", `{{index .Config.Labels "io.haetae.pinned-digest"}}`, cid)
+	if img := e.docker("inspect", "--format", "{{.Config.Image}}", cid); !strings.HasSuffix(img, "@"+pin) {
+		e.t.Fatalf("pinned-digest label %q does not match image %q", pin, img)
+	}
 }
 
 func (e *realEnv) manager(c *collected) *deploy.Manager {
