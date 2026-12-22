@@ -3,6 +3,7 @@ import { ApiError, api } from "../api/client";
 import type {
   ContainerVuln,
   HostImageUpdatesResponse,
+  ImageUpdate,
   HostOutboundResponse,
   HostSecurityResponse,
   HostVulnerabilitiesResponse,
@@ -13,6 +14,7 @@ import { Badge } from "../components/Badge";
 import { AcceptRiskControl } from "../components/AcceptRiskControl";
 import { DigestPanel } from "../components/DigestPanel";
 import { EmptyState } from "../components/EmptyState";
+import { Modal } from "../components/Modal";
 import { InfoTip } from "../components/InfoTip";
 import { SeverityBadge } from "../components/SeverityBadge";
 import { Loading } from "../components/Skeleton";
@@ -49,6 +51,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
   const [autoPullBusy, setAutoPullBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState<Record<string, boolean>>({});
   const [updateStatus, setUpdateStatus] = useState<Record<string, string>>({});
+  const [confirmUpdate, setConfirmUpdate] = useState<{ u: ImageUpdate; critical: boolean } | null>(null);
   const [updateMsg, setUpdateMsg] = useState<Record<string, string>>({});
   const mountedRef = useRef(true);
   const genRef = useRef(0);
@@ -394,7 +397,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                               type="button"
                               className="btn btn-secondary"
                               disabled={!!updateBusy[u.containerId]}
-                              onClick={() => void onUpdate(u.containerId, false)}
+                              onClick={() => setConfirmUpdate({ u, critical: false })}
                             >
                               {updateBusy[u.containerId] ? "Updating…" : "Update now"}
                             </button>
@@ -405,7 +408,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                                 type="button"
                                 className="btn btn-secondary"
                                 disabled={!!updateBusy[u.containerId]}
-                                onClick={() => void onUpdate(u.containerId, true)}
+                                onClick={() => setConfirmUpdate({ u, critical: true })}
                               >
                                 {updateBusy[u.containerId] ? "Updating…" : "Apply critical fix"}
                               </button>
@@ -434,6 +437,25 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
           </div>
         )}
       </section>
+
+      <Modal
+        title={confirmUpdate?.critical ? "Confirm critical fix" : "Confirm update"}
+        open={confirmUpdate != null}
+        onClose={() => setConfirmUpdate(null)}
+      >
+        {confirmUpdate ? (
+          <UpdateConfirm
+            update={confirmUpdate.u}
+            critical={confirmUpdate.critical}
+            onCancel={() => setConfirmUpdate(null)}
+            onConfirm={() => {
+              const { u, critical } = confirmUpdate;
+              setConfirmUpdate(null);
+              void onUpdate(u.containerId, critical);
+            }}
+          />
+        ) : null}
+      </Modal>
     </div>
   );
 }
@@ -648,4 +670,76 @@ function groupMisconfigs(ms: MisconfigFinding[]): Record<string, MisconfigFindin
     (out[key] ??= []).push(m);
   }
   return out;
+}
+
+function shortDigest(d: string): string {
+  const hex = d.startsWith("sha256:") ? d.slice(7) : d;
+  return "sha256:" + hex.slice(0, 12);
+}
+
+function UpdateConfirm({
+  update: u,
+  critical,
+  onCancel,
+  onConfirm,
+}: {
+  update: ImageUpdate;
+  critical: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const changelog = changelogLink(u.sourceUrl, u.version);
+  return (
+    <div className="stack">
+      <div className="stack">
+        <p style={{ margin: 0 }}>
+          <span className="muted">Container </span>
+          {u.containerName || u.containerId}
+        </p>
+        <p style={{ margin: 0 }}>
+          <span className="muted">Image </span>
+          <span className="image-ref">{u.image}</span>
+        </p>
+        <p style={{ margin: 0 }}>
+          <span className="muted">Running </span>
+          <span className="mono" title={u.runningDigest}>
+            {shortDigest(u.runningDigest)}
+          </span>
+        </p>
+        <p style={{ margin: 0 }}>
+          <span className="muted">Update to </span>
+          <span className="mono" title={u.candidateDigest}>
+            {shortDigest(u.candidateDigest)}
+          </span>
+          {u.version ? <span className="muted"> (version {u.version})</span> : null}
+        </p>
+        <p style={{ margin: 0 }}>
+          <span className="muted">Changelog </span>
+          {changelog ? (
+            <a href={changelog} rel="noopener noreferrer" target="_blank">
+              Read the changelog
+            </a>
+          ) : (
+            <span className="muted">the image names none</span>
+          )}
+        </p>
+      </div>
+      {critical ? (
+        <p className="muted">This image is younger than 48 hours; it fixes a critical CVE.</p>
+      ) : null}
+      <p className="muted">
+        The container is recreated with the new image. If it does not become healthy, Haetae
+        puts the previous image back. Volumes and data are kept; Haetae cannot undo changes the
+        new version makes to its data.
+      </p>
+      <div className="row">
+        <button type="button" className="btn" onClick={onConfirm}>
+          {critical ? "Apply critical fix" : "Update"}
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 }

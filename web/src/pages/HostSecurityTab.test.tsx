@@ -478,11 +478,26 @@ describe("HostSecurityTab", () => {
       expect(within(waitRow!).queryByRole("button", { name: "Apply critical fix" })).not.toBeInTheDocument();
       expect(screen.getByText(/Younger than 48 hours; it fixes a critical CVE/)).toBeInTheDocument();
       await user.click(within(eligibleRow!).getByRole("button", { name: "Update now" }));
+      // The button only opens the dialog; nothing is sent before the confirmation.
+      const dialog = await screen.findByRole("dialog", { name: "Confirm update" });
+      expect(within(dialog).getByText("nginx:1")).toBeInTheDocument();
+      expect(within(dialog).getByText("sha256:a")).toBeInTheDocument();
+      expect(within(dialog).getByText("sha256:b")).toBeInTheDocument();
+      expect(within(dialog).getByText(/the image names none/)).toBeInTheDocument();
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/update"))).toBe(false);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/update"))).toBe(false);
+      await user.click(within(eligibleRow!).getByRole("button", { name: "Update now" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Update" }));
       expect(await within(eligibleRow!).findByRole("status")).toHaveTextContent("Update healthy");
       const started = fetchMock.mock.calls.find((call) => String(call[0]).endsWith("/containers/c1/update"));
       expect(started?.[1]?.method).toBe("POST");
       expect(JSON.parse(String(started?.[1]?.body))).toEqual({});
       await user.click(screen.getByRole("button", { name: "Apply critical fix" }));
+      const crit = await screen.findByRole("dialog", { name: "Confirm critical fix" });
+      expect(within(crit).getByText(/fixes a critical CVE/)).toBeInTheDocument();
+      await user.click(within(crit).getByRole("button", { name: "Apply critical fix" }));
       await waitFor(() => {
         const critical = fetchMock.mock.calls.find((call) =>
           String(call[0]).endsWith("/containers/c3/update"),
