@@ -165,4 +165,7 @@ func TestCandidateDigestMultiPlatformIndex(t *testing.T) {
 	if got := candidateDigest(single, ""); got != "sha256:m" {
 		t.Errorf("single manifest, running unknown: got %s", got)
 	}
+	if got := candidateDigest(single, "sha256:old"); got != "sha256:m" {
+		t.Errorf("single manifest, tag changed: got %s", got)
+	}
 }

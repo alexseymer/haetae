@@ -230,6 +230,10 @@ func repoDigest(digests []string, ref string) string {
 // records the index digest for an image it pulled by tag. When the running digest
 // is the index digest, the platform manifest below it is the same image: report
 // the running digest back so an unchanged image is not reported as changed.
+//
+// Invariant: the candidate is the index digest only when it equals the running
+// digest, that is when nothing changes. For a changed image it stays the platform
+// manifest digest, which is what a pull by digest and verifyCandidate check.
 func candidateDigest(info ManifestInfo, running string) string {
 	if info.IndexDigest != "" && running == info.IndexDigest {
 		return running

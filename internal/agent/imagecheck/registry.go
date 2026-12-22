@@ -124,8 +124,10 @@ func (c *RegistryClient) Lookup(ctx context.Context, ref string) (ManifestInfo, 
 	return c.lookupAt(ctx, registryScheme(host), host, repo, tag)
 }
 
-// lookupAt is Lookup for an already parsed reference. Tests call it with the
-// scheme of their fake registry, so they run the code that runs in production.
+// lookupAt fetches and resolves the manifest of an already parsed reference. Lookup
+// calls it after parsing, the timeout and the private-address check; tests call it
+// with the scheme of their fake registry, so the manifest handling is the code that
+// runs in production.
 func (c *RegistryClient) lookupAt(ctx context.Context, scheme, host, repo, tag string) (ManifestInfo, error) {
 	manifestURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, url.PathEscape(tag))
 	body, digest, contentType, err := c.getManifest(ctx, manifestURL, host, repo)
