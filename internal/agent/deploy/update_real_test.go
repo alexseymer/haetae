@@ -228,6 +228,19 @@ volumes:
 	return e
 }
 
+// wantImageRefLabel checks that an updated container is pinned to a digest and
+// still names the Compose file reference, which the image check follows.
+func (e *realEnv) wantImageRefLabel(cid string) {
+	e.t.Helper()
+	if got := e.docker("inspect", "--format", "{{.Config.Image}}", cid); !strings.Contains(got, "@sha256:") {
+		e.t.Fatalf("container image %q is not pinned to a digest", got)
+	}
+	got := e.docker("inspect", "--format", `{{index .Config.Labels "io.haetae.image-ref"}}`, cid)
+	if want := e.repo + ":latest"; got != want {
+		e.t.Fatalf("image-ref label %q, want %q", got, want)
+	}
+}
+
 func (e *realEnv) manager(c *collected) *deploy.Manager {
 	m := deploy.New(deploy.Config{
 		StateDir:   e.state,
@@ -316,6 +329,7 @@ func TestUpdateRealDocker(t *testing.T) {
 		if got := e.docker("exec", cid2, "cat", "/version"); got != "2" {
 			t.Fatalf("version in container %q, want 2", got)
 		}
+		e.wantImageRefLabel(cid2)
 		volumeIntact("after the good update")
 	})
 
@@ -338,6 +352,7 @@ func TestUpdateRealDocker(t *testing.T) {
 		if state := e.docker("inspect", "--format", "{{.State.Health.Status}}", cid3); state != "healthy" {
 			t.Fatalf("health after the rollback is %q", state)
 		}
+		e.wantImageRefLabel(cid3)
 		volumeIntact("after the rollback")
 	})
 

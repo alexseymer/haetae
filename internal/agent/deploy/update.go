@@ -214,7 +214,8 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if v, exists := svc["build"]; exists && v != nil {
 		return upRefused, detailBuild
 	}
-	if image, _ := svc["image"].(string); !sameRepo(image, up.GetImageRef()) {
+	composeRef, _ := svc["image"].(string)
+	if !sameRepo(composeRef, up.GetImageRef()) {
 		return upRefused, "image ref does not match the compose service"
 	}
 	if driftReason(doc, svc, project, ctr) != "" {
@@ -254,7 +255,7 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if err := writeFile600(snap, []byte(configText)); err != nil {
 		return upFailed, "cannot write snapshot"
 	}
-	if err := writeFile600(over, overrideYAML(service, repo+"@"+candidate)); err != nil {
+	if err := writeFile600(over, overrideYAML(service, repo+"@"+candidate, composeRef)); err != nil {
 		return upFailed, "cannot write override"
 	}
 
@@ -275,12 +276,12 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 		}
 		startErr = verr
 	}
-	return m.rollback(ctx, runID, project, service, wd, snap, over, repo, running, timeout, vols, startErr)
+	return m.rollback(ctx, runID, project, service, wd, snap, over, repo, composeRef, running, timeout, vols, startErr)
 }
 
 // rollback puts the previous digest back with the same compose up and checks
 // that every container of the service runs it and is healthy.
-func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, snap, over, repo, running string, timeout uint32, vols []string, startErr error) (agentv1.UpdatePhase, string) {
+func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, snap, over, repo, composeRef, running string, timeout uint32, vols []string, startErr error) (agentv1.UpdatePhase, string) {
 	m.emitUpdate(runID, upRolling, "start failed: "+startErr.Error())
 	// The update context may already be cancelled (agent stopping, or the
 	// deadline cut the up). Rollback still has to put the old digest back.
@@ -292,7 +293,7 @@ func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, sna
 			return upRollbackFailed, withVols(bothErr(startErr, perr), vols)
 		}
 	}
-	if err := writeFile600(over, overrideYAML(service, pinned)); err != nil {
+	if err := writeFile600(over, overrideYAML(service, pinned, composeRef)); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
 	if err := m.composeUp(rbCtx, project, wd, snap, over, service, timeout); err != nil {
@@ -652,9 +653,16 @@ func writeFile600(path string, data []byte) error {
 	return os.Chmod(path, 0o600)
 }
 
-func overrideYAML(service, image string) []byte {
+// imageRefLabel keeps the Compose file reference on a container that an update
+// pinned to a digest, so the image check can look for the next candidate.
+const imageRefLabel = "io.haetae.image-ref"
+
+func overrideYAML(service, image, ref string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "services:\n  %s:\n    image: %s\n    pull_policy: never\n", strconv.Quote(service), strconv.Quote(image))
+	if ref != "" {
+		fmt.Fprintf(&b, "    labels:\n      %s: %s\n", strconv.Quote(imageRefLabel), strconv.Quote(ref))
+	}
 	return []byte(b.String())
 }
 
