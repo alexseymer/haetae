@@ -119,6 +119,10 @@ func (m *memStore) RecentFailedDeploys(context.Context, uuid.UUID, time.Time) ([
 	return append([]store.Deploy{}, m.deploys...), nil
 }
 
+func (m *memStore) ListPausedUpdatePolicies(context.Context, uuid.UUID) ([]store.UpdatePolicy, error) {
+	return []store.UpdatePolicy{}, nil
+}
+
 func (m *memStore) ActiveMutes(_ context.Context, orgID uuid.UUID, now time.Time) ([]store.Mute, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

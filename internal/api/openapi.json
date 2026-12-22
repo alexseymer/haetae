@@ -1332,6 +1332,55 @@
         }
       }
     },
+    "/api/hosts/{id}/update-policies": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "listUpdatePolicies",
+        "summary": "Lists stored update policies for the Stacks of a Host.",
+        "responses": {
+          "200": { "description": "The stored policies." },
+          "404": { "description": "No such Host in this organisation." }
+        }
+      }
+    },
+    "/api/hosts/{id}/stacks/{stack}/update-policy": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Host id.",
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "stack",
+          "in": "path",
+          "required": true,
+          "description": "Stack name.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "put": {
+        "operationId": "putUpdatePolicy",
+        "summary": "Sets the update policy of one Stack on one Host.",
+        "parameters": [{ "$ref": "#/components/parameters/CsrfHeader" }],
+        "responses": {
+          "200": { "description": "The stored policy." },
+          "400": { "description": "The mode, window or Stack is invalid." },
+          "403": { "description": "Administrator only." },
+          "404": { "description": "No such Host or Stack in this organisation." },
+          "409": { "description": "The Host is not in deploy mode." }
+        }
+      }
+    },
     "/api/incidents": {
       "get": {
         "operationId": "listIncidents",

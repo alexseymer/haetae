@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
+import type { UpdatePolicy } from "../api/securityTypes";
 import type {
   Container,
   HostSummary,
@@ -24,6 +25,7 @@ import { LogSummary } from "../components/LogSummary";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Loading } from "../components/Skeleton";
+import { StackUpdatePolicy } from "../components/StackUpdatePolicy";
 import { useAuth } from "../auth";
 import { usePolling } from "../hooks/usePolling";
 import { INTROS } from "../lib/help";
@@ -95,6 +97,8 @@ export function HostPage() {
   const [metricsError, setMetricsError] = useState<string | null>(null);
 
   const [containers, setContainers] = useState<Container[]>([]);
+  const [containersReady, setContainersReady] = useState(false);
+  const [policies, setPolicies] = useState<UpdatePolicy[] | null>(null);
   const [selectedCid, setSelectedCid] = useState<string | null>(null);
   const [cMetrics, setCMetrics] = useState<Record<string, MetricPoint[]>>({});
   const [cMetricsLoading, setCMetricsLoading] = useState(false);
@@ -109,6 +113,7 @@ export function HostPage() {
   const logsGenRef = useRef(0);
   const cMetricsGenRef = useRef(0);
   const containersGenRef = useRef(0);
+  const policiesGenRef = useRef(0);
   const hostGenRef = useRef(0);
 
   useEffect(() => {
@@ -209,17 +214,37 @@ export function HostPage() {
   useEffect(() => {
     if (tab !== "containers" || !id) return;
     const gen = ++containersGenRef.current;
+    setContainersReady(false);
     void api
       .containers(id)
       .then((res) => {
         if (gen !== containersGenRef.current || !mountedRef.current) return;
         setContainers(res.containers);
+        setContainersReady(true);
       })
       .catch((err: unknown) => {
         if (gen !== containersGenRef.current || !mountedRef.current) return;
         setError(err instanceof ApiError ? err.message : "Failed to load containers");
       });
   }, [tab, id]);
+
+  const loadPolicies = useCallback(async () => {
+    if (!id) return;
+    const gen = ++policiesGenRef.current;
+    try {
+      const res = await api.hostUpdatePolicies(id);
+      if (gen !== policiesGenRef.current || !mountedRef.current) return;
+      setPolicies(res.policies);
+    } catch {
+      // Keep what was loaded last: clearing it would close an open dialog.
+    }
+  }, [id]);
+
+  useEffect(() => {
+    setPolicies(null);
+  }, [id]);
+
+  usePolling(loadPolicies, 10_000, tab === "containers" && !!id, id);
 
   useEffect(() => {
     if (!selectedCid || !id) {
@@ -289,6 +314,25 @@ export function HostPage() {
     }
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [containers]);
+
+  const liveStacks = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of containers) {
+      if (c.stack) names.add(c.stack);
+    }
+    return names;
+  }, [containers]);
+
+  const orphanPolicies = useMemo(() => {
+    if (!policies || !containersReady) return [];
+    return policies
+      .filter((p) => p.stack && !liveStacks.has(p.stack))
+      .slice()
+      .sort((a, b) => a.stack.localeCompare(b.stack));
+  }, [policies, containersReady, liveStacks]);
+
+  const policyFor = (stack: string): UpdatePolicy | null =>
+    policies?.find((p) => p.stack === stack) ?? null;
 
   const containerNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -615,6 +659,16 @@ export function HostPage() {
                     <Badge variant="info">not managed by Haetae</Badge>
                   ) : null}
                 </h2>
+                {stack !== "(no stack)" && policies ? (
+                  <StackUpdatePolicy
+                    hostId={id}
+                    stack={stack}
+                    policy={policyFor(stack)}
+                    isAdmin={isAdmin}
+                    deployMode={host?.mode === "deploy"}
+                    onSaved={() => void loadPolicies()}
+                  />
+                ) : null}
                 <div className="table-wrap">
                   <table className="data">
                     <thead>
@@ -676,6 +730,19 @@ export function HostPage() {
               </div>
             ))
           )}
+          {orphanPolicies.map((p) => (
+            <div key={`orphan-${p.stack}`}>
+              <h2>{p.stack}</h2>
+              <StackUpdatePolicy
+                hostId={id}
+                stack={p.stack}
+                policy={p}
+                isAdmin={isAdmin}
+                deployMode={host?.mode === "deploy"}
+                onSaved={() => void loadPolicies()}
+              />
+            </div>
+          ))}
           {selected ? (
             <div className="panel">
               <div className="row" style={{ justifyContent: "space-between" }}>

@@ -25,6 +25,8 @@ func (m *memSender) Send(_ context.Context, _ uuid.UUID, cmd *agentv1.Command) (
 	return &agentv1.CommandResult{}, nil
 }
 
+func (m *memSender) Connected(uuid.UUID) bool { return true }
+
 type memLoopStore struct {
 	auto    bool
 	updates map[string][]store.ImageUpdate
@@ -58,6 +60,25 @@ func (m *memLoopStore) UpsertImageUpdate(_ context.Context, u store.ImageUpdate)
 	}
 	m.updates[u.Decision] = append(m.updates[u.Decision], u)
 	return nil
+}
+
+func (m *memLoopStore) GetHost(context.Context, uuid.UUID, uuid.UUID) (store.Host, error) {
+	return store.Host{}, store.ErrNotFound
+}
+func (m *memLoopStore) ContainerByID(context.Context, uuid.UUID, string) (store.Container, error) {
+	return store.Container{}, store.ErrNotFound
+}
+func (m *memLoopStore) GetUpdatePolicy(_ context.Context, org, host uuid.UUID, stack string) (store.UpdatePolicy, error) {
+	return store.UpdatePolicy{OrgID: org, HostID: host, Stack: stack, Mode: store.UpdatePolicyManual, PatchOnly: true}, nil
+}
+func (m *memLoopStore) UpdateBlocked(context.Context, uuid.UUID, uuid.UUID, string, string, string) (bool, error) {
+	return false, nil
+}
+func (m *memLoopStore) CreateUpdateRun(context.Context, store.UpdateRun) (store.UpdateRun, bool, error) {
+	return store.UpdateRun{}, false, errors.New("unused")
+}
+func (m *memLoopStore) ApplyUpdateEvent(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (store.UpdateRun, bool, error) {
+	return store.UpdateRun{}, false, errors.New("unused")
 }
 
 func (m *memLoopStore) MarkImagePull(_ context.Context, _, host uuid.UUID, cid, digest string, ok bool) error {

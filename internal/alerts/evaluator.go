@@ -617,6 +617,16 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	if err != nil {
 		return Snapshot{}, err
 	}
+	paused, err := e.r.ListPausedUpdatePolicies(ctx, orgID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	pausedFacts := make([]PausedUpdateFact, 0, len(paused))
+	for _, p := range paused {
+		pausedFacts = append(pausedFacts, PausedUpdateFact{
+			HostID: p.HostID, HostName: p.HostName, Stack: p.Stack, Status: p.PausedStatus,
+		})
+	}
 	var deployFacts []DeployFact
 	for _, d := range deploys {
 		deployFacts = append(deployFacts, DeployFact{
@@ -673,13 +683,14 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	cveSince := e.cveWatermark(ctx, orgID, now)
 
 	return Snapshot{
-		Now:         now,
-		Settings:    settings,
-		Hosts:       hostFacts,
-		Containers:  containers,
-		Deploys:     deployFacts,
-		CVEFindings: cveFacts,
-		CVESince:    cveSince,
+		Now:           now,
+		Settings:      settings,
+		Hosts:         hostFacts,
+		Containers:    containers,
+		Deploys:       deployFacts,
+		PausedUpdates: pausedFacts,
+		CVEFindings:   cveFacts,
+		CVESince:      cveSince,
 	}, nil
 }
 
