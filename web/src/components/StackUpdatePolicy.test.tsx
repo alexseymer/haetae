@@ -194,7 +194,7 @@ describe("StackUpdatePolicy", () => {
     const put = fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === "PUT");
     expect(JSON.parse(String((put?.[1] as RequestInit).body))).toEqual({
       mode: "manual",
-      window: "",
+      window: "02:00-05:00",
       patchOnly: false,
     });
   });

@@ -71,10 +71,7 @@ func (m *memLoopStore) ContainerByID(context.Context, uuid.UUID, string) (store.
 func (m *memLoopStore) GetUpdatePolicy(_ context.Context, org, host uuid.UUID, stack string) (store.UpdatePolicy, error) {
 	return store.UpdatePolicy{OrgID: org, HostID: host, Stack: stack, Mode: store.UpdatePolicyManual, PatchOnly: true}, nil
 }
-func (m *memLoopStore) UpdateBlocked(context.Context, uuid.UUID, uuid.UUID, string, string, string) (bool, error) {
-	return false, nil
-}
-func (m *memLoopStore) CreateUpdateRun(context.Context, store.UpdateRun) (store.UpdateRun, bool, error) {
+func (m *memLoopStore) CreatePolicyUpdateRun(context.Context, store.UpdateRun, store.UpdatePolicy) (store.UpdateRun, bool, error) {
 	return store.UpdateRun{}, false, errors.New("unused")
 }
 func (m *memLoopStore) ApplyUpdateEvent(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (store.UpdateRun, bool, error) {

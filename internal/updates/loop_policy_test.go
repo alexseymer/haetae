@@ -47,7 +47,7 @@ type policyStore struct {
 	policy     store.UpdatePolicy
 	blocked    bool
 	runs       []store.UpdateRun
-	getPolicyN int
+	seen       store.UpdatePolicy
 }
 
 func (p *policyStore) ListOrgIDs(context.Context) ([]uuid.UUID, error) {
@@ -82,17 +82,15 @@ func (p *policyStore) ContainerByID(_ context.Context, _ uuid.UUID, id string) (
 	return ct, nil
 }
 func (p *policyStore) GetUpdatePolicy(context.Context, uuid.UUID, uuid.UUID, string) (store.UpdatePolicy, error) {
-	p.getPolicyN++
 	return p.policy, nil
 }
-func (p *policyStore) UpdateBlocked(context.Context, uuid.UUID, uuid.UUID, string, string, string) (bool, error) {
-	return p.blocked, nil
-}
-func (p *policyStore) CreateUpdateRun(_ context.Context, in store.UpdateRun) (store.UpdateRun, bool, error) {
-	if in.ID == uuid.Nil {
-		in.ID = uuid.New()
+func (p *policyStore) CreatePolicyUpdateRun(_ context.Context, in store.UpdateRun, seen store.UpdatePolicy) (store.UpdateRun, bool, error) {
+	p.seen = seen
+	if p.blocked {
+		return store.UpdateRun{}, false, nil
 	}
-	in.Status = store.UpdatePending
+	in.ID = uuid.New()
+	in.Status, in.Trigger = store.UpdatePending, store.UpdateTriggerPolicy
 	p.runs = append(p.runs, in)
 	return in, true, nil
 }
@@ -155,8 +153,8 @@ func TestPolicyHappyPathSendsRequireHealthCheck(t *testing.T) {
 	if len(st.runs) != 1 || st.runs[0].Trigger != store.UpdateTriggerPolicy || st.runs[0].StartedBy != nil {
 		t.Fatalf("run %+v", st.runs)
 	}
-	if st.getPolicyN < 2 {
-		t.Fatalf("policy reads %d, want re-read before create", st.getPolicyN)
+	if st.seen != st.policy {
+		t.Fatalf("store got policy %+v, want the one decided on", st.seen)
 	}
 }
 

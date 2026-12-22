@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -257,32 +258,93 @@ func (s *Store) PutUpdatePolicy(ctx context.Context, in UpdatePolicy, resume boo
 	return s.GetUpdatePolicy(ctx, in.OrgID, in.HostID, in.Stack)
 }
 
-// UpdateBlocked reports whether rule 6 forbids a policy run: a run for the
-// same host, stack and digest already ended refused, rolled_back,
-// rollback_failed, failed or unknown; any run exists for the same container
-// and digest; or the stack already has an active run.
-func (s *Store) UpdateBlocked(ctx context.Context, orgID, hostID uuid.UUID, stack, containerID, toDigest string) (bool, error) {
-	var blocked bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM update_runs
-			WHERE org_id = $1 AND host_id = $2 AND project = $3 AND to_digest = $4
-			  AND status = ANY($5)
-		) OR EXISTS (
-			SELECT 1 FROM update_runs
-			WHERE org_id = $1 AND host_id = $2 AND container_id = $6 AND to_digest = $4
-		) OR EXISTS (
-			SELECT 1 FROM update_runs
-			WHERE org_id = $1 AND host_id = $2
-			  AND COALESCE(NULLIF(project, ''), container_id) = COALESCE(NULLIF($3, ''), $6)
-			  AND status = ANY($7)
-		)`,
-		orgID, hostID, stack, toDigest, blockedRunStatuses, containerID, nonTerminalUpdateStatuses,
-	).Scan(&blocked)
-	if err != nil {
-		return false, fmt.Errorf("store: UpdateBlocked: %w", err)
+// CreatePolicyUpdateRun inserts the pending run of an automatic update. seen is
+// the policy the caller decided on. In one transaction, with the policy row
+// locked, it checks again that the policy is unchanged, auto and not paused,
+// that the image update is still eligible with the same digests, that every
+// container of the service is healthy, and that no earlier run forbids this
+// digest. created is false when one of them no longer holds. A change of the
+// policy therefore happens either before the run, and prevents it, or after it.
+func (s *Store) CreatePolicyUpdateRun(ctx context.Context, in UpdateRun, seen UpdatePolicy) (UpdateRun, bool, error) {
+	fail := func(err error) (UpdateRun, bool, error) {
+		return UpdateRun{}, false, fmt.Errorf("store: CreatePolicyUpdateRun: %w", err)
 	}
-	return blocked, nil
+	if in.OrgID == uuid.Nil || in.HostID == uuid.Nil || in.ContainerID == "" || in.Project == "" {
+		return fail(errors.New("organisation, host, container and stack are required"))
+	}
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return fail(err)
+	}
+	in.ID, in.Trigger, in.StartedBy = id, UpdateTriggerPolicy, nil
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	cur, err := scanUpdatePolicy(tx.QueryRow(ctx, `
+		SELECT `+policyCols+`
+		FROM update_policies p
+		`+pausedJoin("$4")+`
+		WHERE p.org_id = $1 AND p.host_id = $2 AND p.stack = $3
+		FOR UPDATE OF p`,
+		in.OrgID, in.HostID, in.Project, pauseRunStatuses))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UpdateRun{}, false, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if cur.Mode != UpdatePolicyAuto || cur.Paused || cur.Window != seen.Window || cur.PatchOnly != seen.PatchOnly {
+		return UpdateRun{}, false, nil
+	}
+
+	var allowed bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM image_updates
+			WHERE org_id = $1 AND host_id = $2 AND container_id = $3
+			  AND decision = 'eligible' AND running_digest = $5 AND candidate_digest = $6
+		) AND EXISTS (
+			SELECT 1 FROM containers
+			WHERE org_id = $1 AND host_id = $2 AND container_id = $3 AND removed_at IS NULL
+			  AND stack = $4
+		) AND NOT EXISTS (
+			SELECT 1 FROM containers c
+			JOIN containers me ON me.org_id = c.org_id AND me.host_id = c.host_id
+			  AND me.container_id = $3 AND me.stack = c.stack AND me.service = c.service
+			WHERE c.org_id = $1 AND c.host_id = $2 AND c.removed_at IS NULL
+			  AND c.health <> 'healthy'
+		) AND NOT EXISTS (
+			SELECT 1 FROM update_runs
+			WHERE org_id = $1 AND host_id = $2 AND project = $4 AND to_digest = $6
+			  AND status = ANY($7)
+		) AND NOT EXISTS (
+			SELECT 1 FROM update_runs
+			WHERE org_id = $1 AND host_id = $2 AND container_id = $3 AND to_digest = $6
+		)`,
+		in.OrgID, in.HostID, in.ContainerID, in.Project, in.FromDigest, in.ToDigest, blockedRunStatuses,
+	).Scan(&allowed)
+	if err != nil {
+		return fail(err)
+	}
+	if !allowed {
+		return UpdateRun{}, false, nil
+	}
+	run, err := insertUpdateRun(ctx, tx, in)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "update_runs_one_active" {
+			return UpdateRun{}, false, nil
+		}
+		return fail(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	return run, true, nil
 }
 
 // CountPolicyUpdates returns healthy runs started by a policy at or after since.

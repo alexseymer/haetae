@@ -197,7 +197,8 @@ func (s *Store) BriefingFacts(ctx context.Context, orgID uuid.UUID, since time.T
 
 	n, err := s.CountPolicyUpdates(ctx, orgID, since)
 	if err != nil {
-		return BriefingFacts{}, fmt.Errorf("store: BriefingFacts auto updates: %w", err)
+		// An extra, like the change report: the Briefing goes out without it.
+		slog.Warn("briefing: automatic updates unavailable", "err", err)
 	}
 	f.AutoUpdates = n
 

@@ -203,7 +203,8 @@ function ChangePolicyForm({
       setLocalError("Automatic updates need deploy mode on this host.");
       return;
     }
-    let window = "";
+    // Manual keeps the stored window, so switching back does not lose it.
+    let window = mode === "manual" ? (policy?.window ?? "") : "";
     if (mode === "auto" && windowOn) {
       const start = hhmm(from);
       const end = hhmm(to);

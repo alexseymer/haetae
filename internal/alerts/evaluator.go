@@ -178,6 +178,9 @@ func (e *Evaluator) evalOrg(ctx context.Context, orgID uuid.UUID) error {
 
 	// Resolve alerts whose condition has been false for 2 consecutive evaluations.
 	for key, a := range existingByKey {
+		if snap.PausedUnknown && a.Rule == store.RuleAutoUpdateFailed {
+			continue
+		}
 		if _, still := firingKeys[key]; still {
 			e.mu.Lock()
 			delete(falseMap, key)
@@ -617,9 +620,10 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	if err != nil {
 		return Snapshot{}, err
 	}
-	paused, err := e.r.ListPausedUpdatePolicies(ctx, orgID)
-	if err != nil {
-		return Snapshot{}, err
+	paused, pausedErr := e.r.ListPausedUpdatePolicies(ctx, orgID)
+	if pausedErr != nil {
+		// The other rules must keep working; see PausedUnknown.
+		e.log.Error("alerts paused updates", "org_id", orgID, "err", pausedErr)
 	}
 	pausedFacts := make([]PausedUpdateFact, 0, len(paused))
 	for _, p := range paused {
@@ -689,6 +693,7 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 		Containers:    containers,
 		Deploys:       deployFacts,
 		PausedUpdates: pausedFacts,
+		PausedUnknown: pausedErr != nil,
 		CVEFindings:   cveFacts,
 		CVESince:      cveSince,
 	}, nil

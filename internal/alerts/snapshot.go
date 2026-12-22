@@ -18,6 +18,9 @@ type Snapshot struct {
 	Deploys    []DeployFact
 	// PausedUpdates feeds the auto_update_failed rule.
 	PausedUpdates []PausedUpdateFact
+	// PausedUnknown means PausedUpdates could not be read: open
+	// auto_update_failed alerts then stay as they are.
+	PausedUnknown bool
 	// CVEFindings feeds the new_cve rule (high/critical on running containers).
 	CVEFindings []CVEFindingFact
 	// CVESince is the previous-evaluation watermark for ranking "new" advisories.

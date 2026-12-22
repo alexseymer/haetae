@@ -33,6 +33,8 @@ type memStore struct {
 	offline   []store.Host
 	deploys   []store.Deploy
 	cve       []store.ContainerFinding
+	paused    []store.UpdatePolicy
+	pausedErr error
 
 	evalState map[string]store.AlertEvalState // org|kind|key
 }
@@ -120,7 +122,7 @@ func (m *memStore) RecentFailedDeploys(context.Context, uuid.UUID, time.Time) ([
 }
 
 func (m *memStore) ListPausedUpdatePolicies(context.Context, uuid.UUID) ([]store.UpdatePolicy, error) {
-	return []store.UpdatePolicy{}, nil
+	return append([]store.UpdatePolicy{}, m.paused...), m.pausedErr
 }
 
 func (m *memStore) ActiveMutes(_ context.Context, orgID uuid.UUID, now time.Time) ([]store.Mute, error) {

@@ -196,3 +196,130 @@ func finishRun(t *testing.T, o twoOrgs, run store.UpdateRun, status string) {
 		t.Fatalf("apply %s: applied=%v err=%v", status, applied, err)
 	}
 }
+
+const (
+	polFrom = "sha256:from"
+	polTo   = "sha256:to"
+)
+
+// policyRunFixture has an auto policy for shop and one eligible, healthy
+// container web of service web.
+func policyRunFixture(t *testing.T) (twoOrgs, store.UpdateRun, store.UpdatePolicy) {
+	t.Helper()
+	o := seedTwoOrgs(t)
+	putAuto(t, o, "shop")
+	setPolicyContainers(t, o, store.Container{ContainerID: "web", Name: "web-1", Stack: "shop", Service: "web", State: "running", Health: "healthy"})
+	setPolicyCandidate(t, o, "eligible", polTo)
+	seen, err := o.s.GetUpdatePolicy(context.Background(), o.orgA.ID, o.hostA.ID, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, store.UpdateRun{
+		OrgID: o.orgA.ID, HostID: o.hostA.ID, ContainerID: "web", Project: "shop",
+		ImageRef: "nginx:1", FromDigest: polFrom, ToDigest: polTo,
+	}, seen
+}
+
+func setPolicyContainers(t *testing.T, o twoOrgs, cs ...store.Container) {
+	t.Helper()
+	if err := o.s.ReplaceContainers(context.Background(), o.orgA.ID, o.hostA.ID, cs, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setPolicyCandidate(t *testing.T, o twoOrgs, decision, digest string) {
+	t.Helper()
+	if err := o.s.UpsertImageUpdate(context.Background(), store.ImageUpdate{
+		OrgID: o.orgA.ID, HostID: o.hostA.ID, ContainerID: "web", Image: "nginx:1",
+		RunningDigest: polFrom, CandidateDigest: digest, Decision: decision, Reason: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreatePolicyUpdateRun(t *testing.T) {
+	o, in, seen := policyRunFixture(t)
+	run, created, err := o.s.CreatePolicyUpdateRun(context.Background(), in, seen)
+	if err != nil || !created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	if run.Trigger != store.UpdateTriggerPolicy || run.StartedBy != nil || run.Status != store.UpdatePending {
+		t.Fatalf("run %+v", run)
+	}
+	if _, created, err = o.s.CreatePolicyUpdateRun(context.Background(), in, seen); err != nil || created {
+		t.Fatalf("second: created=%v err=%v", created, err)
+	}
+}
+
+// Everything that can change between the decision and the insert stops the run.
+func TestCreatePolicyUpdateRunRechecks(t *testing.T) {
+	ctx := context.Background()
+	put := func(t *testing.T, o twoOrgs, mode, window string, patchOnly bool) {
+		t.Helper()
+		if _, err := o.s.PutUpdatePolicy(ctx, store.UpdatePolicy{
+			OrgID: o.orgA.ID, HostID: o.hostA.ID, Stack: "shop",
+			Mode: mode, Window: window, PatchOnly: patchOnly,
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web := store.Container{ContainerID: "web", Name: "web-1", Stack: "shop", Service: "web", State: "running", Health: "healthy"}
+	cases := map[string]func(t *testing.T, o twoOrgs){
+		"manual":        func(t *testing.T, o twoOrgs) { put(t, o, store.UpdatePolicyManual, "", true) },
+		"window edited": func(t *testing.T, o twoOrgs) { put(t, o, store.UpdatePolicyAuto, "01:00-02:00", true) },
+		"patch edited":  func(t *testing.T, o twoOrgs) { put(t, o, store.UpdatePolicyAuto, "", false) },
+		"paused": func(t *testing.T, o twoOrgs) {
+			finishRun(t, o, startPolicyRun(t, o, "shop", "db", "sha256:other"), store.UpdateFailed)
+		},
+		"no longer eligible": func(t *testing.T, o twoOrgs) { setPolicyCandidate(t, o, "wait", polTo) },
+		"newer candidate":    func(t *testing.T, o twoOrgs) { setPolicyCandidate(t, o, "eligible", "sha256:newer") },
+		"container removed":  func(t *testing.T, o twoOrgs) { setPolicyContainers(t, o) },
+		"unhealthy replica": func(t *testing.T, o twoOrgs) {
+			two := web
+			two.ContainerID, two.Name, two.Health = "web2", "web-2", "unhealthy"
+			setPolicyContainers(t, o, web, two)
+		},
+		"digest refused before": func(t *testing.T, o twoOrgs) {
+			finishRun(t, o, startPolicyRun(t, o, "shop", "old", polTo), store.UpdateRefused)
+		},
+		"container had this digest": func(t *testing.T, o twoOrgs) {
+			finishRun(t, o, startPolicyRun(t, o, "shop", "web", polTo), store.UpdateHealthy)
+		},
+		"active run": func(t *testing.T, o twoOrgs) { startPolicyRun(t, o, "shop", "web", "sha256:other") },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			o, in, seen := policyRunFixture(t)
+			change(t, o)
+			if _, created, err := o.s.CreatePolicyUpdateRun(ctx, in, seen); err != nil || created {
+				t.Fatalf("created=%v err=%v", created, err)
+			}
+		})
+	}
+	t.Run("unhealthy other service", func(t *testing.T) {
+		o, in, seen := policyRunFixture(t)
+		db := store.Container{ContainerID: "db", Name: "db-1", Stack: "shop", Service: "db", State: "running", Health: "unhealthy"}
+		setPolicyContainers(t, o, web, db)
+		if _, created, err := o.s.CreatePolicyUpdateRun(ctx, in, seen); err != nil || !created {
+			t.Fatalf("created=%v err=%v", created, err)
+		}
+	})
+}
+
+// A stale run pauses even when the clock of the server is behind the database.
+func TestUpdatePolicyStaleRunPausesWithSlowServerClock(t *testing.T) {
+	o := seedTwoOrgs(t)
+	ctx := context.Background()
+	run := startPolicyRun(t, o, "shop", "web", "sha256:stale")
+	if _, err := o.s.Pool().Exec(ctx, `UPDATE update_runs SET updated_at = now() - interval '3 hours' WHERE id = $1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	putAuto(t, o, "shop")
+	if _, err := o.s.MarkStaleUpdateRuns(ctx, o.orgA.ID, o.hostA.ID, time.Now().Add(-time.Hour), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, err := o.s.GetUpdatePolicy(ctx, o.orgA.ID, o.hostA.ID, "shop")
+	if err != nil || !got.Paused {
+		t.Fatalf("paused=%v err=%v", got.Paused, err)
+	}
+}

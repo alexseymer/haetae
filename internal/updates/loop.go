@@ -32,8 +32,7 @@ type Store interface {
 	GetHost(ctx context.Context, orgID, id uuid.UUID) (store.Host, error)
 	ContainerByID(ctx context.Context, orgID uuid.UUID, containerID string) (store.Container, error)
 	GetUpdatePolicy(ctx context.Context, orgID, hostID uuid.UUID, stack string) (store.UpdatePolicy, error)
-	UpdateBlocked(ctx context.Context, orgID, hostID uuid.UUID, stack, containerID, toDigest string) (bool, error)
-	CreateUpdateRun(ctx context.Context, in store.UpdateRun) (store.UpdateRun, bool, error)
+	CreatePolicyUpdateRun(ctx context.Context, in store.UpdateRun, seen store.UpdatePolicy) (store.UpdateRun, bool, error)
 	ApplyUpdateEvent(ctx context.Context, orgID, hostID, runID uuid.UUID, status, detail string) (store.UpdateRun, bool, error)
 }
 
@@ -220,38 +219,17 @@ func (l *Loop) tryPolicy(ctx context.Context, u store.ImageUpdate) bool {
 	if l.Sender == nil || !l.Sender.Connected(u.HostID) {
 		return false
 	}
-	blocked, err := l.Store.UpdateBlocked(ctx, u.OrgID, u.HostID, ct.Stack, ct.ContainerID, u.CandidateDigest)
-	if err != nil {
-		l.Log.Debug("updates blocked lookup", "host", u.HostID, "err", err)
-		return false
-	}
-	if blocked {
-		return false
-	}
 
-	// Re-read so a policy switched to manual or paused since the first read
-	// does not start a run.
-	pol, err = l.Store.GetUpdatePolicy(ctx, u.OrgID, u.HostID, ct.Stack)
-	if err != nil {
-		l.Log.Debug("updates re-read policy", "host", u.HostID, "err", err)
-		return false
-	}
-	if !l.policyAllows(pol) {
-		return false
-	}
-	if pol.PatchOnly && !PatchOnly(ct.ImageVersion, u.Version) {
-		return false
-	}
-
-	run, created, err := l.Store.CreateUpdateRun(ctx, store.UpdateRun{
+	// The store checks the rules again in the transaction that creates the run.
+	run, created, err := l.Store.CreatePolicyUpdateRun(ctx, store.UpdateRun{
 		OrgID: u.OrgID, HostID: u.HostID, ContainerID: ct.ContainerID,
 		Project: ct.Stack, ImageRef: u.Image, FromDigest: u.RunningDigest, ToDigest: u.CandidateDigest,
-		Trigger: store.UpdateTriggerPolicy,
-	})
-	if err != nil || !created {
-		if err != nil {
-			l.Log.Warn("updates create policy run", "host", u.HostID, "err", err)
-		}
+	}, pol)
+	if err != nil {
+		l.Log.Warn("updates create policy run", "host", u.HostID, "err", err)
+		return false
+	}
+	if !created {
 		return false
 	}
 
