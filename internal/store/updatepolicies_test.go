@@ -323,3 +323,40 @@ func TestUpdatePolicyStaleRunPausesWithSlowServerClock(t *testing.T) {
 		t.Fatalf("paused=%v err=%v", got.Paused, err)
 	}
 }
+
+// A run of the same service fails while the next one starts: the insert waits
+// for it, and the checks then see the failure.
+func TestCreatePolicyUpdateRunSeesRunThatJustFailed(t *testing.T) {
+	o, in, seen := policyRunFixture(t)
+	ctx := context.Background()
+	ending := startPolicyRun(t, o, "shop", "web", "sha256:other")
+	tx, err := o.s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE update_runs SET status = 'failed', updated_at = now() WHERE id = $1`, ending.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		created bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		_, created, err := o.s.CreatePolicyUpdateRun(ctx, in, seen)
+		done <- result{created, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("did not wait for the ending run: %+v", r)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.created {
+		t.Fatalf("created=%v err=%v, want no run after a failure", r.created, r.err)
+	}
+}

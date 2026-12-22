@@ -28,7 +28,7 @@ For each container Haetae decides whether a newer image is available and whether
 
 ### Automatic updates
 
-On the **Containers** tab each Stack shows `Updates: manual`. For a host in deploy mode an administrator can set a Stack to automatic with **Change**. Haetae then applies an eligible image by itself, waits for the container to become healthy, and puts the previous image back if it does not.
+On the **Containers** tab each Stack shows `Updates: manual`. For a host in deploy mode an administrator can set a Stack to automatic with **Change**. Haetae then applies an eligible image by itself, waits until the service is healthy, and puts the previous image back if it does not.
 
 - **Patch versions only** is on by default: 1.2.3 to 1.2.4, not to 1.3.0. It compares the version labels of the images; an image without one is not updated automatically.
 - A daily time window limits when an update may start. The times are UTC.

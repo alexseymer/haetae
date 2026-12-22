@@ -265,6 +265,10 @@ func (s *Store) PutUpdatePolicy(ctx context.Context, in UpdatePolicy, resume boo
 // container of the service is healthy, and that no earlier run forbids this
 // digest. created is false when one of them no longer holds. A change of the
 // policy therefore happens either before the run, and prevents it, or after it.
+//
+// The insert comes before the checks. It waits for a run of the same service
+// that is just ending (update_runs_one_active), so the checks, being later
+// statements, see how that run ended.
 func (s *Store) CreatePolicyUpdateRun(ctx context.Context, in UpdateRun, seen UpdatePolicy) (UpdateRun, bool, error) {
 	fail := func(err error) (UpdateRun, bool, error) {
 		return UpdateRun{}, false, fmt.Errorf("store: CreatePolicyUpdateRun: %w", err)
@@ -284,16 +288,34 @@ func (s *Store) CreatePolicyUpdateRun(ctx context.Context, in UpdateRun, seen Up
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var locked int
+	err = tx.QueryRow(ctx, `
+		SELECT 1 FROM update_policies
+		WHERE org_id = $1 AND host_id = $2 AND stack = $3
+		FOR UPDATE`,
+		in.OrgID, in.HostID, in.Project).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UpdateRun{}, false, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+
+	run, err := insertUpdateRun(ctx, tx, in)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "update_runs_one_active" {
+			return UpdateRun{}, false, nil
+		}
+		return fail(err)
+	}
+
 	cur, err := scanUpdatePolicy(tx.QueryRow(ctx, `
 		SELECT `+policyCols+`
 		FROM update_policies p
 		`+pausedJoin("$4")+`
-		WHERE p.org_id = $1 AND p.host_id = $2 AND p.stack = $3
-		FOR UPDATE OF p`,
+		WHERE p.org_id = $1 AND p.host_id = $2 AND p.stack = $3`,
 		in.OrgID, in.HostID, in.Project, pauseRunStatuses))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return UpdateRun{}, false, nil
-	}
 	if err != nil {
 		return fail(err)
 	}
@@ -324,22 +346,15 @@ func (s *Store) CreatePolicyUpdateRun(ctx context.Context, in UpdateRun, seen Up
 		) AND NOT EXISTS (
 			SELECT 1 FROM update_runs
 			WHERE org_id = $1 AND host_id = $2 AND container_id = $3 AND to_digest = $6
+			  AND id <> $8
 		)`,
-		in.OrgID, in.HostID, in.ContainerID, in.Project, in.FromDigest, in.ToDigest, blockedRunStatuses,
+		in.OrgID, in.HostID, in.ContainerID, in.Project, in.FromDigest, in.ToDigest, blockedRunStatuses, run.ID,
 	).Scan(&allowed)
 	if err != nil {
 		return fail(err)
 	}
 	if !allowed {
 		return UpdateRun{}, false, nil
-	}
-	run, err := insertUpdateRun(ctx, tx, in)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.ConstraintName == "update_runs_one_active" {
-			return UpdateRun{}, false, nil
-		}
-		return fail(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fail(err)
