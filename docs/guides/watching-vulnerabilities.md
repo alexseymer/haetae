@@ -24,7 +24,19 @@ Besides vulnerabilities, the tab reports risky settings of your containers: publ
 
 ## Image updates
 
-For each container Haetae decides whether a newer image is available and whether it is old enough to trust. A new image waits 48 hours before it counts as eligible, unless it fixes a critical vulnerability of the running image. An administrator can tick **Automatically pull eligible image updates** on the tab. This is off by default. Even when on, Haetae only pulls the image; it never restarts anything. You redeploy when you are ready.
+For each container Haetae decides whether a newer image is available and whether it is old enough to trust. A new image waits 48 hours before it counts as eligible, unless it fixes a critical vulnerability of the running image. An administrator can tick **Automatically pull eligible image updates** on the tab. This is off by default. Even when on, this setting only pulls the image; it restarts nothing. You apply the image with **Update now**, or let a Stack update itself.
+
+### Automatic updates
+
+On the **Containers** tab each Stack shows `Updates: manual`. For a host in deploy mode an administrator can set a Stack to automatic with **Change**. Haetae then applies an eligible image by itself, waits until the service is healthy, and puts the previous image back if it does not.
+
+- **Patch versions only** is on by default: 1.2.3 to 1.2.4, not to 1.3.0. It compares the version labels of the images; an image without one is not updated automatically.
+- A daily time window limits when an update may start. The times are UTC.
+- Only containers that report `healthy` are updated. A service without a health check is not updated automatically.
+- After a failed update the Stack pauses and you get an alert. **Resume** continues with the next image; the failed one is not tried again automatically.
+- Volumes are never touched, so Haetae cannot undo what a new version changed in its data. Keep databases on manual, and keep backups.
+
+The daily Briefing says how many automatic updates succeeded.
 
 ## Asking about security
 

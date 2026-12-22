@@ -1542,6 +1542,49 @@ func TestUpdateNoHealthCheck(t *testing.T) {
 	}
 }
 
+func TestUpdateRequireHealthCheckRefusesBeforePull(t *testing.T) {
+	cases := []struct {
+		name  string
+		tweak func(*dockerapi.ContainerDetail)
+	}{
+		{"health absent", func(d *dockerapi.ContainerDetail) { d.State.Health = nil }},
+		{"health none", func(d *dockerapi.ContainerDetail) {
+			d.State.Health = &struct {
+				Status        string `json:"Status"`
+				FailingStreak int    `json:"FailingStreak"`
+			}{Status: "none"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFix(t, nil)
+			f.docker.tweak = tc.tweak
+			scriptSuccess(f, composeJSON(false, false))
+			cmd := updateCommand()
+			cmd.GetUpdateService().RequireHealthCheck = true
+			res := f.m.HandleUpdate(context.Background(), cmd)
+			if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "service has no health check") {
+				t.Fatalf("result %q detail %q", res.GetError(), f.ev.lastDetail())
+			}
+			assertPhases(t, f.ev, upRefused)
+			for _, c := range f.runner.Calls {
+				if len(c.Args) > 0 && (c.Args[0] == "pull" || (len(c.Args) > 1 && c.Args[0] == "compose" && containsArg(c.Args, "up"))) {
+					t.Fatalf("docker change recorded: %v", c.Args)
+				}
+			}
+		})
+	}
+}
+
+func containsArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestUpdateRollbackPullsOldDigest(t *testing.T) {
 	f := newUpdateFix(t, nil)
 	pinned := "nginx@" + runningDigest

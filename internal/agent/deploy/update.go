@@ -221,6 +221,9 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if driftReason(doc, svc, project, ctr) != "" {
 		return upRefused, detailDrift
 	}
+	if up.GetRequireHealthCheck() && noHealthCheck(ctr) {
+		return upRefused, "service has no health check"
+	}
 
 	// The files are validated and the service is as the file says. Remember
 	// them before the first change; a later update needs them (see
@@ -1107,12 +1110,16 @@ func addDev(dst map[string]struct{}, host, cont string) {
 	dst[host+"\x00"+cont] = struct{}{}
 }
 
+func noHealthCheck(d dockerapi.ContainerDetail) bool {
+	return d.State.Health == nil || d.State.Health.Status == "" || strings.EqualFold(d.State.Health.Status, "none")
+}
+
 func containerOK(d dockerapi.ContainerDetail) (ok, noCheck bool) {
 	status := strings.ToLower(d.State.Status)
 	if !d.State.Running && status != "running" {
 		return false, false
 	}
-	if d.State.Health == nil || d.State.Health.Status == "" || strings.EqualFold(d.State.Health.Status, "none") {
+	if noHealthCheck(d) {
 		return true, true
 	}
 	if strings.EqualFold(d.State.Health.Status, "healthy") {

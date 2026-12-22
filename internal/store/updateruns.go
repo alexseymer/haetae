@@ -165,15 +165,7 @@ func (s *Store) CreateUpdateRun(ctx context.Context, in UpdateRun) (UpdateRun, b
 		in.ID = id
 	}
 	in.Detail = clipUpdateDetail(in.Detail)
-	row, err := scanUpdateRun(s.pool.QueryRow(ctx, `
-		INSERT INTO update_runs (
-			id, org_id, host_id, container_id, project, image_ref, from_digest, to_digest,
-			status, detail, started_by, trigger
-		) VALUES ($1,$2,$3,$4,NULLIF($5, ''),$6,$7,$8,$9,$10,$11,$12)
-		RETURNING `+updateRunCols,
-		in.ID, in.OrgID, in.HostID, in.ContainerID, in.Project, in.ImageRef, in.FromDigest, in.ToDigest,
-		UpdatePending, in.Detail, in.StartedBy, in.Trigger,
-	))
+	row, err := insertUpdateRun(ctx, s.pool, in)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -189,6 +181,23 @@ func (s *Store) CreateUpdateRun(ctx context.Context, in UpdateRun) (UpdateRun, b
 		return UpdateRun{}, false, fmt.Errorf("store: CreateUpdateRun: %w", err)
 	}
 	return row, true, nil
+}
+
+// rowQuerier is the pool or a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func insertUpdateRun(ctx context.Context, q rowQuerier, in UpdateRun) (UpdateRun, error) {
+	return scanUpdateRun(q.QueryRow(ctx, `
+		INSERT INTO update_runs (
+			id, org_id, host_id, container_id, project, image_ref, from_digest, to_digest,
+			status, detail, started_by, trigger
+		) VALUES ($1,$2,$3,$4,NULLIF($5, ''),$6,$7,$8,$9,$10,$11,$12)
+		RETURNING `+updateRunCols,
+		in.ID, in.OrgID, in.HostID, in.ContainerID, in.Project, in.ImageRef, in.FromDigest, in.ToDigest,
+		UpdatePending, in.Detail, in.StartedBy, in.Trigger,
+	))
 }
 
 // GetUpdateRun returns one run in the organisation, or ErrNotFound.
@@ -292,7 +301,8 @@ func (s *Store) ApplyUpdateEvent(ctx context.Context, orgID, hostID, runID uuid.
 // MarkStaleUpdateRuns sets non-terminal runs whose updated_at is older than
 // olderThan before now to unknown. A nil organisation or host means every
 // row the connection can see (the sweep). The returned rows are the ones
-// this call changed.
+// this call changed. updated_at is the database clock, like every other write
+// to it: the pause of an update policy compares it with resumed_at.
 func (s *Store) MarkStaleUpdateRuns(ctx context.Context, orgID, hostID uuid.UUID, now time.Time, olderThan time.Duration) ([]UpdateRun, error) {
 	if olderThan <= 0 {
 		olderThan = StaleUpdateAge
@@ -302,13 +312,13 @@ func (s *Store) MarkStaleUpdateRuns(ctx context.Context, orgID, hostID uuid.UUID
 		UPDATE update_runs SET
 			status = $1,
 			detail = $2,
-			updated_at = $3
-		WHERE status = ANY($4)
-		  AND updated_at < $5
-		  AND ($6::uuid IS NULL OR org_id = $6)
-		  AND ($7::uuid IS NULL OR host_id = $7)
+			updated_at = now()
+		WHERE status = ANY($3)
+		  AND updated_at < $4
+		  AND ($5::uuid IS NULL OR org_id = $5)
+		  AND ($6::uuid IS NULL OR host_id = $6)
 		RETURNING `+updateRunCols,
-		UpdateUnknown, "no terminal event", now.UTC(),
+		UpdateUnknown, "no terminal event",
 		nonTerminalUpdateStatuses, cutoff.UTC(), uuidOrNull(orgID), uuidOrNull(hostID))
 	if err != nil {
 		return nil, fmt.Errorf("store: MarkStaleUpdateRuns: %w", err)

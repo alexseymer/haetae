@@ -49,6 +49,15 @@ The agent holds one lock per Compose project name that update, deploy, remove an
 
 Per Host and Stack: `manual` (default) or `auto`; optionally a daily window `HH:MM-HH:MM` in UTC (a window that crosses midnight is allowed) and `patch_only`. `patch_only` reads `org.opencontainers.image.version` of both images; it allows the run only when both parse as semantic versions and only the patch part differs; anything else (no label, `latest`, a digest tag, a minor or major change) stays `manual`. If the Host and Stack settings disagree, `manual` wins; a `patch_only` on either side applies. `auto_pull` (pulling) and the policy (applying) are separate switches. The changelog is a **link** from the OCI labels `org.opencontainers.image.source` and `.version`; the server fetches no release text.
 
+#### Amendment, 2026-12-22 (decided by the product owner before U-05)
+
+- A policy belongs to one Stack on one Host. There is no host-wide policy, so there is nothing that can disagree with it.
+- `patch_only` is **on** when a policy is created and can be switched off.
+- `patch_only` compares `containers.image_version` with `image_updates.version`: both `X.Y.Z` (optional `v`), same major and minor, a **higher** patch, and the same suffix (`1.2.3-alpine` to `1.2.4-alpine`).
+- **Pause.** After a policy run ends `rolled_back`, `rollback_failed`, `failed` or `unknown`, the Stack starts no further automatic update until an administrator resumes it. The pause is derived from `update_runs` (a policy run in one of these states that changed after `update_policies.resumed_at`), not stored, so no writer can forget it and a late `healthy` ends it. A `refused` run changed nothing on the host and does not pause; its digest is not tried again.
+- **Health check.** A policy starts a run only for a container that reports `healthy`, and sends `require_health_check`; the agent then refuses a service without one.
+- **Messages.** A paused Stack fires the alert `auto_update_failed` (high; critical after `rollback_failed`), which resolves when it is resumed or set to `manual`. Successful policy runs are counted in the daily Briefing.
+
 ### Deferred
 
 A canary, an operator proposal for updates, and a narrower deploy profile for updates.

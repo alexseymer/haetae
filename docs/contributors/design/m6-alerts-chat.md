@@ -39,6 +39,7 @@ Evaluated every 15 s per org by a single background loop on the server role (not
 | `deploy_failed` | deploy ended `failed`, `rolled_back` or `rollback_failed` | high |
 | `new_cve` | reserved; M7 | |
 | `cert_expiring` | host client certificate expires in under 29 days (renewal did not happen) | medium, high under 7 days or expired |
+| `auto_update_failed` | a policy update paused the stack (`rolled_back`, `rollback_failed`, `failed` or `unknown`) | high, critical after `rollback_failed` |
 
 Thresholds and time zone come from `org_settings` (defaults in the migration). Mutes (`mutes`, org + optional host + optional rule) suppress notification, never evaluation: a muted alert is still stored and shown. No rule calls an AI or any network service.
 

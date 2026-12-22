@@ -178,6 +178,9 @@ func (e *Evaluator) evalOrg(ctx context.Context, orgID uuid.UUID) error {
 
 	// Resolve alerts whose condition has been false for 2 consecutive evaluations.
 	for key, a := range existingByKey {
+		if snap.PausedUnknown && a.Rule == store.RuleAutoUpdateFailed {
+			continue
+		}
 		if _, still := firingKeys[key]; still {
 			e.mu.Lock()
 			delete(falseMap, key)
@@ -617,6 +620,17 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	if err != nil {
 		return Snapshot{}, err
 	}
+	paused, pausedErr := e.r.ListPausedUpdatePolicies(ctx, orgID)
+	if pausedErr != nil {
+		// The other rules must keep working; see PausedUnknown.
+		e.log.Error("alerts paused updates", "org_id", orgID, "err", pausedErr)
+	}
+	pausedFacts := make([]PausedUpdateFact, 0, len(paused))
+	for _, p := range paused {
+		pausedFacts = append(pausedFacts, PausedUpdateFact{
+			HostID: p.HostID, HostName: p.HostName, Stack: p.Stack, Status: p.PausedStatus,
+		})
+	}
 	var deployFacts []DeployFact
 	for _, d := range deploys {
 		deployFacts = append(deployFacts, DeployFact{
@@ -673,13 +687,15 @@ func (e *Evaluator) buildSnapshot(ctx context.Context, orgID uuid.UUID, now time
 	cveSince := e.cveWatermark(ctx, orgID, now)
 
 	return Snapshot{
-		Now:         now,
-		Settings:    settings,
-		Hosts:       hostFacts,
-		Containers:  containers,
-		Deploys:     deployFacts,
-		CVEFindings: cveFacts,
-		CVESince:    cveSince,
+		Now:           now,
+		Settings:      settings,
+		Hosts:         hostFacts,
+		Containers:    containers,
+		Deploys:       deployFacts,
+		PausedUpdates: pausedFacts,
+		PausedUnknown: pausedErr != nil,
+		CVEFindings:   cveFacts,
+		CVESince:      cveSince,
 	}, nil
 }
 

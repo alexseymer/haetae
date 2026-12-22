@@ -17,6 +17,7 @@ func RunUpdatesLoop(ctx context.Context, st *store.Store, sender updates.Sender,
 	}
 	l := updates.NewLoop(st, sender, log)
 	l.Lookup = updates.StoreFindings{Store: st}
+	l.Audit = st
 	l.Every = time.Minute
 	l.Run(ctx)
 }

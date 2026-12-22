@@ -16,6 +16,11 @@ type Snapshot struct {
 	Hosts      []HostFact
 	Containers []ContainerFact
 	Deploys    []DeployFact
+	// PausedUpdates feeds the auto_update_failed rule.
+	PausedUpdates []PausedUpdateFact
+	// PausedUnknown means PausedUpdates could not be read: open
+	// auto_update_failed alerts then stay as they are.
+	PausedUnknown bool
 	// CVEFindings feeds the new_cve rule (high/critical on running containers).
 	CVEFindings []CVEFindingFact
 	// CVESince is the previous-evaluation watermark for ranking "new" advisories.
@@ -53,6 +58,15 @@ type DeployFact struct {
 	HostName string
 	Status   string
 	Error    string
+}
+
+// PausedUpdateFact is a stack whose automatic updates are paused after a
+// policy run failed.
+type PausedUpdateFact struct {
+	HostID   uuid.UUID
+	HostName string
+	Stack    string
+	Status   string
 }
 
 // Candidate is one firing condition produced by a rule.
