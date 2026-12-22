@@ -232,15 +232,6 @@ func (m *Manager) CheckOnce(ctx context.Context) error {
 		return res.Error
 	}
 
-	m.log.Info("vuln db checked", "updated", res.Updated, "built_at", res.BuiltAt, "message", res.Message)
-	built := res.BuiltAt
-	if built.IsZero() && prev.BuiltAt != nil {
-		built = *prev.BuiltAt
-	}
-	var builtPtr *time.Time
-	if !built.IsZero() {
-		builtPtr = &built
-	}
 	updatedAt := prev.UpdatedAt
 	if res.Updated {
 		updatedAt = &res.CheckedAt
@@ -259,6 +250,21 @@ func (m *Manager) CheckOnce(ctx context.Context) error {
 	} else if !m.Ready() {
 		_ = m.openActive()
 	}
+
+	// Ask the open database first: Refresh reads the date while the replaced
+	// file is still open and then gets the old one (see openActive).
+	built := res.BuiltAt
+	if b, ok := m.Matcher().(interface{ BuiltAt() time.Time }); ok && !b.BuiltAt().IsZero() {
+		built = b.BuiltAt()
+	}
+	if built.IsZero() && prev.BuiltAt != nil {
+		built = *prev.BuiltAt
+	}
+	var builtPtr *time.Time
+	if !built.IsZero() {
+		builtPtr = &built
+	}
+	m.log.Info("vuln db checked", "updated", res.Updated, "built_at", built, "message", res.Message)
 
 	status := store.VulnDBOK
 	if !m.Ready() {
