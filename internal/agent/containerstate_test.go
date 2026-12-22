@@ -29,4 +29,13 @@ func TestContainerStateNamesTheComposeRefAfterAnUpdate(t *testing.T) {
 	if got := containerState(plain).GetImage(); got != "reg.example/app:1" {
 		t.Errorf("plain tag reported as %q", got)
 	}
+	for name, l := range map[string]dockerapi.Labels{
+		"pin of another image": {HaetaeImageRef: "reg.example/app:1", HaetaePinnedDigest: "sha256:bbbb"},
+		"other repository":     {HaetaeImageRef: "reg.example/other:1", HaetaePinnedDigest: d},
+	} {
+		c := dockerapi.ContainerSummary{ID: "c4", Image: "reg.example/app@" + d, Labels: l}
+		if got := containerState(c).GetImage(); got != "reg.example/app@"+d {
+			t.Errorf("%s reported as %q", name, got)
+		}
+	}
 }
