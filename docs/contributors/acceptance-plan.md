@@ -17,7 +17,8 @@ The rule: the coordinator runs everything that can run on a development VM, and 
 |---|---|---|---|
 | A1 | Build, static checks | `go build ./...`, `go vet` with every tag (as in `scripts/acceptance.sh`), `make lint`, `make vuln` (needs the Go toolchain `go.mod` names first on PATH) | code health; no called vulnerabilities |
 | A2 | Web unit and types | `cd web && npm ci && npx tsc --noEmit && npx vitest run` | UI |
-| A3 | Unit and integration tests with the race detector | `go test -race -count=1 -tags integration -timeout 40m ./...` | S1 (enrollment, metrics), S4 to S9 logic, S10 reconnect, H1 to H4, audit log, tenant isolation, KEV |
+| A3 | Unit and integration tests with the race detector | `make test-integration` (every integration package except `test/install`) | S1 (enrollment, metrics), S4 to S9 logic, S10 reconnect, H1 to H4, audit log, tenant isolation, KEV |
+| A3b | Agent installer script tests | `make test-install` | installer failure paths (B3) |
 | A4 | Agent memory under load | `make test-load` | S10 (under 50 MB) |
 | A5 | Self-hosted install to login | `make test-selfhost` | S11 |
 | A6 | Real browser against the embedded UI | `make test-e2e` | UI flows |
