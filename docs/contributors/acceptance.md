@@ -24,6 +24,8 @@ Passed in the sequence: build, vet with every tag, lint, load (agent RSS 31.1 Mi
 
 Not run, as before: any live chat service, a live AI provider, a real systemd host, arm64 execution. The full list and the plan to cover them is in `acceptance-plan.md`, section C.
 
+After this run `test/install` became its own step (`install`, `make test-install`), so `unit-integration` no longer includes it. The rows above describe the run as it was.
+
 The sequence run is therefore **not green** on this VM: its four failures are recorded with their cause, and each step passes alone. It is not a CI gate on a 4 GB VM; run `unit-integration` per package there.
 
 Values of this run for the Criteria table below (the table keeps the October run for the rest): S1 enrollment to online 126 ms (limit 30 s); S2 cached push to healthy 5.0 s (limit 30 s); S3 crash loop in chat 0 s after the alert, host offline 34.0 s (limit 60 s); S5 96.0% of 20 000 corpus lines suppressed, 100% of info lines never sent after green; S6 redaction recall 1.000 secrets and 1.000 PII; S8 new advisory to alert 0.8 s; S10 agent RSS 31.1 MiB peak (budget 50), reconnect after server restart 4.1 s, after agent restart 0.1 s; S11 install to login 12.1 s (limit 5 min). Criteria S4, S7 and S9 passed in `operator-e2e` and `unit-integration` with no new number.
@@ -90,4 +92,4 @@ scripts/acceptance.sh          # about 40 minutes; needs Docker, Chromium, cache
 cat acceptance-results/summary.txt acceptance-results/measures.txt
 ```
 
-Individual suites: `make test`, `make test-integration`, `make test-load`, `make test-selfhost`, `make test-e2e`, `make test-deploy`, `make test-alerts`, `make test-security`, `make test-operator`, `make test-update-real`, `make release release-image test-release bench-release-rss`.
+Individual suites: `make test`, `make test-integration`, `make test-install`, `make test-load`, `make test-selfhost`, `make test-e2e`, `make test-deploy`, `make test-alerts`, `make test-security`, `make test-operator`, `make test-update-real`, `make release release-image test-release bench-release-rss`.

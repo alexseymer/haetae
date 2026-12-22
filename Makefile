@@ -21,11 +21,11 @@ GOTESTFLAGS ?=
 # test/install (about 10 to 16 minutes, one docker run per case) is left out here and runs
 # once in CI, in the selfhost job; run it alone with `make test-install`.
 test-integration:
-	go test -race -count=1 -tags integration -timeout $(INTEGRATION_TIMEOUT) $(GOTESTFLAGS) $$(go list -tags integration ./... | grep -v '/test/install$$')
+	set -e; all=$$(go list -tags integration ./...); pkgs=$$(printf '%s\n' "$$all" | grep -v '/test/install$$'); go test -race -count=1 -tags integration -timeout $(INTEGRATION_TIMEOUT) $(GOTESTFLAGS) $$pkgs
 
-# The agent installer script tests. Needs Docker.
+# The agent installer script tests, with the race detector as before. Needs Docker.
 test-install:
-	go test -count=1 -tags integration -timeout 30m ./test/install/
+	go test -race -count=1 -tags integration -timeout 30m ./test/install/
 
 # Real-browser acceptance against the embedded UI (needs Docker, Chromium, Playwright).
 test-e2e:
