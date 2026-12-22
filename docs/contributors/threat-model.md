@@ -52,6 +52,18 @@ Related: [architecture.md](architecture.md) (trust model overview), [design/m7-s
 - **What stops them today.** Logs treated as quoted untrusted data; injection cannot trigger an action (`test/operator` injection cases; acceptance.md S7). Approvals only from verified linked accounts. Redaction fails closed (`TestRedactBatchFailClosed`). Rule-based Alerts keep working when the AI is unreachable (S9; operator unreachable tests).
 - **Gaps.** Redaction is pattern-based with a time budget; novel secret shapes can slip through (**gap**: tracked as ongoing corpus work, not closed by H5).
 
+### 6. Compose files as input (`include`, `extends`, `env_file`)
+
+The agent resolves Compose files with the Docker Compose CLI, as `haetae-agent`: in a deploy (`build`, `up`), and in an image update, where `docker compose config` writes one private snapshot (ADR 0005). Behaviour below was checked on 2026-12-22 with Docker Compose v5.8.1.
+
+- **Who can reach it.** For a deploy: whoever can push to the tracked Git branch, or edit the project as an administrator. For an update: whoever can write to the project directory on the host, or create containers there (the paths come from container labels).
+- **What an attacker gains.** On a deploy, nothing new: a Compose file can already bind-mount `/` or ask for `privileged`, so its author is root-equivalent on that host. These keys add ways that are easy to miss in a review:
+  - `include`, `extends` and `env_file` may name files outside the project directory. An included file can add services, also privileged ones.
+  - `env_file` puts every `KEY=value` or `key: value` line of a file that `haetae-agent` can read into the container's environment. A file only root can read fails with "permission denied". A PEM file such as the agent's own key fails to parse; the error names the file and can quote its first line, not the key.
+  - `include` also takes Git and `oci://` references. Compose fetches them from the network while it resolves the project, so the result can change without a change on the host.
+- **What stops them today.** The main Compose file must be inside the source or project directory, symlinks resolved (`assertComposeInside`, `resolveProjectPaths`). The child process gets a fixed environment, never the agent's own (`DockerCLIEnv`), so interpolation cannot read agent variables. The update snapshot holds resolved values, including secrets from env files: it is mode `0600` in a `0700` directory in the agent state dir, is removed after the run, and is never sent to the server. Error text goes through redaction. An update is refused when privileged, pid, ipc, network mode, capabilities, security options, devices, bind mounts or networks of the service differ from the running container (`driftReason`), and only that service is recreated (`--no-deps`).
+- **Gaps.** The directory check covers the main file only, not what it includes (**gap**, accepted: the author is trusted as root on that host, and projects do share files such as `../common.env`). An update may fetch a remote `include`, also when a policy starts it (**gap**, #273). A changed environment, command, entrypoint or user is not treated as drift and is applied together with the image (**gap**, #273).
+
 ## Allowed Docker Engine API calls
 
 Source of truth: `var AllowedCalls` in `internal/agent/dockerapi/allowed.go`. The table between the markers must match that list (`TestAllowedCallsDocTable`).
@@ -112,3 +124,5 @@ H6 step B (in-agent filter) is implemented in `internal/agent/dockerapi`. Step A
 | Inventory/Syft socket calls listed | **gap** |
 | Query strings constrained on allowed paths | **gap** (e.g. `fromSrc` on `/images/create`) |
 | Refused Docker call counter exported to gateway | **gap** (needs protobuf; `RefusedCalls` is local only) |
+| Compose file inside the source, fixed child environment, drift refusal | `internal/agent/deploy` `TestSymlinkedComposeRefused`, `TestExecRunnerMinimalEnv`, `TestDriftRemainingFields`, `TestDriftFileMounts` |
+| Remote `include` refused in an update; changed env/command reported as drift | **gap** (#273) |
