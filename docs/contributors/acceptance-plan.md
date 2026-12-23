@@ -56,7 +56,7 @@ These can be exercised, but not completely, on the development VM.
 | C7 | Look and feel on a phone and a desktop; whether the wording of operator answers and Digest reads well | A human judgement. |
 | C8 | A first real run of the update chain on a real project, before automatic update policies (U-05) are built | Your go on the feature. |
 | C9 | Read the threat model and the ICP; confirm nothing is false | A human read. |
-| C10 | Decisions still open: the rows of #161 phase 4 not yet answered, `include`/`env_file` in compose config, confirmation dialog on "Update now", #236, #251 (ICP). ADR 0002 is decided (option B) and not on this list | Product decisions, not tests. |
+| C10 | Decisions still open: the rows of #161 phase 4 not yet answered, #251 (ICP). ADR 0002 is decided (option B) and not on this list | Product decisions, not tests. |
 
 ## D. Not accepted by design
 

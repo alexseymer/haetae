@@ -52,6 +52,20 @@ Related: [architecture.md](architecture.md) (trust model overview), [design/m7-s
 - **What stops them today.** Logs treated as quoted untrusted data; injection cannot trigger an action (`test/operator` injection cases; acceptance.md S7). Approvals only from verified linked accounts. Redaction fails closed (`TestRedactBatchFailClosed`). Rule-based Alerts keep working when the AI is unreachable (S9; operator unreachable tests).
 - **Gaps.** Redaction is pattern-based with a time budget; novel secret shapes can slip through (**gap**: tracked as ongoing corpus work, not closed by H5).
 
+### 6. Compose files as input (`include`, `extends`, `env_file`)
+
+The agent resolves Compose files with the Docker Compose CLI, as `haetae-agent`. A deploy runs `build`, `up` and `ps` on the original files, and each command resolves them again. An image update runs `docker compose config` once and writes the result to a private snapshot (ADR 0005). Behaviour marked *checked* was observed on 2026-12-22 with Docker Compose v5.8.1 and dummy files.
+
+- **Who can reach it.** For a deploy: whoever can push to the tracked Git branch, or edit the project as an administrator. For an update of any Compose project on the host, also one Haetae did not deploy: whoever can write its Compose files or a file they include, extend or read, inside or outside the project directory; and whoever can create containers, because the paths come from container labels.
+- **What an attacker gains.**
+  - `include`, `extends`, `env_file` and `label_file` may name files outside the project directory (*checked* for `include` and `env_file`). An included file can add services, also privileged ones; in a deploy they start.
+  - `env_file` puts the `KEY=value` and `key: value` lines of a file that `haetae-agent` can read into the container's environment (*checked*). `label_file` does the same for labels. A file only root can read fails with "permission denied". A PEM file such as the agent's own key fails to parse, and its body is not copied (*checked*).
+  - `include` also takes Git and `oci://` references. Compose 2.34 and newer, including v5, fetches them by default while it resolves the project (*checked* with v5.8.1: it tried to connect). Older versions refuse them unless an experimental variable is set, which the agent does not do. The content can then change without a commit or a change on the host, even between two commands of one deploy.
+  - For a deploy the author is root-equivalent on that host already: a Compose file can bind-mount `/` or ask for `privileged`. A remote `include` extends that trust to whoever controls the remote.
+  - For an update this does not hold. A local user who can edit one project, but has no Docker access, can point `env_file` or `label_file` at a file that only the agent can read, or change the command, and the next update applies it.
+- **What stops them today.** The main Compose file must be inside the source or project directory, symlinks resolved (`assertComposeInside`, `resolveProjectPaths`). The child process gets `PATH`, `HOME` in the agent state dir, `LANG`, `DOCKER_HOST` and `XDG_RUNTIME_DIR`, nothing else from the agent (`DockerCLIEnv`). An update is refused, and nothing is changed, when the service differs from the running container in privileged, host mode for pid or ipc, network mode, capabilities, security options, devices, bind mounts or networks (`driftReason`); only that service is recreated (`--no-deps`), so an included service does not start. The snapshot and the override file have mode `0600` in a `0700` directory in the agent state dir and are not sent to the server; they are removed after the run, or after a crash by the sweep of a later update once they are an hour old. Compose output in deploy logs goes through redaction; an update reports only the exit status of a failed `config`.
+- **Gaps.** The directory check covers the main file only (**gap**; accepted for a deploy, where the author is trusted as root; projects do share files such as `../common.env`). In an update, a changed environment, command, entrypoint, user or label is not drift and is applied with the image, including values from an `env_file` or `label_file` the editor could not read (**gap**, #273). A remote `include` is fetched in a deploy and in an update, also when a policy starts it (**gap**, #273).
+
 ## Allowed Docker Engine API calls
 
 Source of truth: `var AllowedCalls` in `internal/agent/dockerapi/allowed.go`. The table between the markers must match that list (`TestAllowedCallsDocTable`).
@@ -112,3 +126,5 @@ H6 step B (in-agent filter) is implemented in `internal/agent/dockerapi`. Step A
 | Inventory/Syft socket calls listed | **gap** |
 | Query strings constrained on allowed paths | **gap** (e.g. `fromSrc` on `/images/create`) |
 | Refused Docker call counter exported to gateway | **gap** (needs protobuf; `RefusedCalls` is local only) |
+| Compose file inside the source, fixed child environment, drift refusal, private snapshot | `internal/agent/deploy` `TestSymlinkedComposeRefused`, `TestExecRunnerMinimalEnv`, `TestUpdateRefusedBeforeChange`, `TestDriftNetworkClass`, `TestDriftRemainingFields`, `TestDriftFileMounts`, `TestUpdateHappyPath`, `TestSnapshotSweepsStaleDirs` |
+| Remote `include` refused; changed env, command, entrypoint, user or labels seen as drift in an update | **gap** (#273) |
