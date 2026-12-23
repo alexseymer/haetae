@@ -20,6 +20,6 @@ Imagine you fix a bug in `shop-api` and push to `main`. Within about ten seconds
 
 ## Limits
 
-Git over `https://` only: no SSH addresses, and no user name or password in the URL. Use the **Access token** field for private repositories. If your Compose file loads another file from the network (`include` or `extends` with a Git or `oci://` address), a deploy can fetch it at that moment, depending on the version of Docker Compose; whoever controls that address then decides what runs on your host. There are no buildpacks and no preview deployments. If the host is offline when you remove a project, tick **Force delete records (host is offline)**.
+Git over `https://` only: no SSH addresses, and no user name or password in the URL. Use the **Access token** field for private repositories. If your Compose file loads another file from the network (`include` or `extends` with a Git or `oci://` address), a deploy can fetch it at that moment, depending on the version of Docker Compose; whoever controls that address then decides what runs on your host. The same holds for a pasted `compose.yaml`. Haetae does not apply [image updates](./watching-vulnerabilities) to such a project. There are no buildpacks and no preview deployments. If the host is offline when you remove a project, tick **Force delete records (host is offline)**.
 
 See also [Rolling back](./rolling-back) and, when something fails, [A deploy fails](../problems/#a-deploy-fails).
