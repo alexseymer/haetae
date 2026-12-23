@@ -178,7 +178,10 @@ type Labels struct {
 	ComposeWorkingDir  string `json:"com.docker.compose.project.working_dir"`
 	ComposeConfigFiles string `json:"com.docker.compose.project.config_files"`
 	ComposeOneoff      string `json:"com.docker.compose.oneoff"`
-	ImageVersion       string `json:"org.opencontainers.image.version"`
+	// ComposeConfigHash is Compose's hash of the service the container was
+	// created from. It says that something changed, never what.
+	ComposeConfigHash string `json:"com.docker.compose.config-hash"`
+	ImageVersion      string `json:"org.opencontainers.image.version"`
 	// HaetaeImageRef is the Compose file reference an update replaced by a
 	// digest; the image check follows it.
 	HaetaeImageRef string `json:"io.haetae.image-ref"`

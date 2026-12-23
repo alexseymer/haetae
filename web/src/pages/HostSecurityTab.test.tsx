@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
 import { AuthProvider, useAuth } from "../auth";
 import { expectNoDialogScroll } from "../test/dialogGuard";
-import { HostSecurityTab, UpdateConfirm } from "./HostSecurityTab";
+import { HostSecurityTab, UpdateConfirm, updateRunLabel } from "./HostSecurityTab";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -583,6 +583,46 @@ describe("HostSecurityTab", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("result of an update", () => {
+  it("stays visible with its note after the container was replaced", async () => {
+    const data = { ...payload(), updates: { updates: [eligibleUpdate()] } };
+    const base = stubFetch(data);
+    const note = "healthy; the compose configuration of the service changed";
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const res: Response = await base(url, init);
+      if (!url.includes("/update-runs")) return res;
+      const body = await res.json();
+      body.runs[0].detail = note;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const user = userEvent.setup();
+    renderTab(admin, fetchMock as unknown as typeof fetch);
+    await user.click(await screen.findByRole("button", { name: "Update now" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Update" }));
+    expect(await screen.findByText(`Update ${note}`)).toBeInTheDocument();
+    expect(screen.queryByText(`web: Update ${note}`)).not.toBeInTheDocument();
+
+    data.updates = { updates: [] };
+    // Leaving the page and coming back reads the list again.
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText(`web: Update ${note}`)).toBeInTheDocument();
+  });
+});
+
+describe("updateRunLabel", () => {
+  it("adds the detail of a final run without repeating the status", () => {
+    expect(updateRunLabel("pulling", "pulling")).toBe("Update pulling");
+    expect(updateRunLabel("starting", "x")).toBe("Update starting");
+    expect(updateRunLabel("healthy", "")).toBe("Update healthy");
+    expect(updateRunLabel("healthy", "healthy; labels changed")).toBe("Update healthy; labels changed");
+    expect(updateRunLabel("rolled_back", "rolled back")).toBe("Update rolled back");
+    expect(updateRunLabel("refused", "compose file drifted")).toBe("Update refused: compose file drifted");
   });
 });
 
