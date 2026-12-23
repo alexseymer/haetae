@@ -21,6 +21,7 @@ type Reader interface {
 	HostDiskPct(ctx context.Context, orgID, hostID uuid.UUID) (float64, error)
 	HostsOfflineSince(ctx context.Context, orgID uuid.UUID, cutoff time.Time) ([]store.Host, error)
 	RecentFailedDeploys(ctx context.Context, orgID uuid.UUID, since time.Time) ([]store.Deploy, error)
+	ListPausedUpdatePolicies(ctx context.Context, orgID uuid.UUID) ([]store.UpdatePolicy, error)
 	ActiveMutes(ctx context.Context, orgID uuid.UUID, now time.Time) ([]store.Mute, error)
 
 	OpenIncidentForHost(ctx context.Context, orgID, hostID uuid.UUID, title, severity string) (store.Incident, bool, error)

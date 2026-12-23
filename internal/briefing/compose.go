@@ -63,6 +63,11 @@ func Compose(facts store.BriefingFacts, now time.Time, loc *time.Location) strin
 
 	line1 := fmt.Sprintf("%s briefing, %d hosts, %d containers, %s",
 		hour, facts.Hosts, total, status)
+	if facts.AutoUpdates == 1 {
+		line1 += " 1 automatic update."
+	} else if facts.AutoUpdates > 1 {
+		line1 += fmt.Sprintf(" %d automatic updates.", facts.AutoUpdates)
+	}
 
 	items := rankItems(facts.Items)
 	change := changeLine(facts.Changes)

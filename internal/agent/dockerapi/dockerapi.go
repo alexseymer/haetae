@@ -178,7 +178,16 @@ type Labels struct {
 	ComposeWorkingDir  string `json:"com.docker.compose.project.working_dir"`
 	ComposeConfigFiles string `json:"com.docker.compose.project.config_files"`
 	ComposeOneoff      string `json:"com.docker.compose.oneoff"`
-	ImageVersion       string `json:"org.opencontainers.image.version"`
+	// ComposeConfigHash is Compose's hash of the service the container was
+	// created from. It says that something changed, never what.
+	ComposeConfigHash string `json:"com.docker.compose.config-hash"`
+	ImageVersion      string `json:"org.opencontainers.image.version"`
+	// HaetaeImageRef is the Compose file reference an update replaced by a
+	// digest; the image check follows it.
+	HaetaeImageRef string `json:"io.haetae.image-ref"`
+	// HaetaePinnedDigest is the digest the update pinned; the check trusts
+	// HaetaeImageRef only when it matches the running image.
+	HaetaePinnedDigest string `json:"io.haetae.pinned-digest"`
 }
 
 // ListContainers returns container summaries (GET /containers/json?all=1|0).
@@ -315,7 +324,13 @@ func (c *Client) InspectImage(ctx context.Context, ref string) (ImageDetail, err
 		return ImageDetail{}, fmt.Errorf("dockerapi: empty image ref")
 	}
 	var d ImageDetail
-	path := "/images/" + url.PathEscape(ref) + "/json"
+	// Slashes in a ref (org/app, registry/org/app) stay literal: the Docker daemon
+	// accepts them, and the Docker socket proxy refuses an encoded %2F on purpose.
+	segs := strings.Split(ref, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	path := "/images/" + strings.Join(segs, "/") + "/json"
 	if err := c.getJSON(ctx, path, &d); err != nil {
 		return ImageDetail{}, err
 	}
@@ -571,4 +586,49 @@ func (c *Client) RestartContainer(ctx context.Context, id string) error {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
 	return nil
+}
+
+// UpdatedRef returns the Compose file reference of a container that a Haetae
+// update pinned to a digest (the image runs as repo@digest). The label alone is
+// not trusted: a base image can carry any label. An update also records the
+// digest it pinned, and an image cannot name its own digest, so only a pin
+// written by an update matches. ok is false for every other container.
+func (c ContainerSummary) UpdatedRef() (ref string, ok bool) {
+	pin := c.Image
+	i := strings.Index(pin, "@sha256:")
+	if i < 0 {
+		return "", false
+	}
+	tag := c.Labels.HaetaeImageRef
+	if tag == "" || strings.Contains(tag, "@") || !SameRepoRef(tag, pin) ||
+		c.Labels.HaetaePinnedDigest != pin[i+1:] {
+		return "", false
+	}
+	return tag, true
+}
+
+// SameRepoRef reports whether two references name the same repository,
+// ignoring tag and digest.
+func SameRepoRef(a, b string) bool {
+	strip := func(r string) string {
+		if i := strings.Index(r, "@"); i >= 0 {
+			r = r[:i]
+		}
+		if c := strings.LastIndex(r, ":"); c > strings.LastIndex(r, "/") {
+			r = r[:c]
+		}
+		return r
+	}
+	return strip(a) != "" && canonicalRepo(strip(a)) == canonicalRepo(strip(b))
+}
+
+// canonicalRepo maps the Docker Hub spellings of a repository to one form.
+func canonicalRepo(r string) string {
+	for _, p := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		r = strings.TrimPrefix(r, p)
+	}
+	if !strings.Contains(r, "/") {
+		r = "library/" + r
+	}
+	return r
 }

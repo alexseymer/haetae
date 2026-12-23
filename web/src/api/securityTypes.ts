@@ -166,3 +166,28 @@ export interface UpdateRunsResponse {
 export interface UpdateSettings {
   autoPull: boolean;
 }
+
+export type UpdatePolicyMode = "manual" | "auto";
+
+/** GET /api/hosts/{id}/update-policies and PUT .../update-policy. */
+export interface UpdatePolicy {
+  stack: string;
+  mode: UpdatePolicyMode | string;
+  window: string;
+  patchOnly: boolean;
+  paused: boolean;
+  pausedReason: string;
+  pausedAt: string;
+  updatedAt: string;
+}
+
+export interface UpdatePoliciesResponse {
+  policies: UpdatePolicy[];
+}
+
+export interface PutUpdatePolicyRequest {
+  mode: UpdatePolicyMode;
+  window: string;
+  patchOnly: boolean;
+  resume?: boolean;
+}

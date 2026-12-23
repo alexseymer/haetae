@@ -458,6 +458,10 @@ message UpdateService {
   string running_digest = 4;   // sha256:… the container runs now
   string candidate_digest = 5; // sha256:… to move the service to
   uint32 health_seconds = 6;   // 0 means 120
+  // Set for runs a policy started. Before it changes anything, the agent
+  // refuses a service without a health check, and one whose Compose
+  // configuration changed since the container was started.
+  bool require_health_check = 7;
 }
 
 // UpdatePhase is one step of an update_service run. The server records

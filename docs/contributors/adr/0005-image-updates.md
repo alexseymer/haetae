@@ -25,8 +25,10 @@ Labels are set by whoever created the container. The agent takes the project nam
 ### What the agent does
 
 1. **Refuse** (`refused`, before any change, with the reason) when: a label or path check fails; the resolved service has `build:`; the running image is not `running_digest` any more; the running image already is `candidate_digest`; the project already has an operation running on this host (below); the service has no health check and the run was started by a policy (a manual run proceeds and ends as "running, no health check"); or the resolved service **differs from the running container in anything but the image** (extra `privileged`, `pid`/`ipc`/`network_mode: host`, devices, capabilities, `security_opt`, bind mounts, the Docker socket, other networks): "compose file drifted".
+   Two more refusals protect what the list above does not see (#273). A project that loads a file from the network (`include` or `extends` with a Git or `oci://` reference) is refused before anything is fetched. And a run started by a policy is refused when the **Compose configuration of the service changed** since the container was started, for example environment, command, entrypoint, user or labels. The agent compares Compose's `com.docker.compose.config-hash` label with `docker compose config --hash` of its snapshot, so it does not inspect the container's environment and cannot name the changed key. A manual run proceeds and says so in its result. A Compose upgrade can change the hash without a change in the files; automatic updates of that service are then refused until a person updates or redeploys it.
 2. **Pull** `<repo>@<candidate_digest>` (the same registry digest check as `verifyCandidate`).
 3. Write an override file with only this service: `image: <repo>@<candidate_digest>` and `pull_policy: never`. **No `docker tag`**: tags are host-wide and would change what other projects with the same tag mean, and a rollback by tag would put the wrong image back.
+   The override also sets the label `io.haetae.image-ref` to the reference the Compose file uses (for example `repo:1`). The container then runs `repo@digest`, and the image check follows that label, so the next candidate is found; a pinned container without the label (or with a label for another repository) is still reported as "digest-pinned reference cannot change".
 4. `docker compose -p <project> --project-directory <working_dir> -f <snapshot> -f <override> up -d --no-deps --pull never --wait --wait-timeout <health_seconds> <service>`.
 5. **Verify**: inspect every container of the service; each must run `candidate_digest` and be healthy. Otherwise roll back.
 6. **Roll back**: the same `up` with `image: <repo>@<running_digest>` (pulled by digest if it is gone locally). `rolled_back` only when every container of the service runs the previous digest and is healthy; if not, `rollback_failed`. If no terminal event arrives after the start the server marks the run `unknown`: it never concludes `healthy` or `rolled_back` from a timeout.
@@ -47,6 +49,15 @@ The agent holds one lock per Compose project name that update, deploy, remove an
 ### Update policy (D-64)
 
 Per Host and Stack: `manual` (default) or `auto`; optionally a daily window `HH:MM-HH:MM` in UTC (a window that crosses midnight is allowed) and `patch_only`. `patch_only` reads `org.opencontainers.image.version` of both images; it allows the run only when both parse as semantic versions and only the patch part differs; anything else (no label, `latest`, a digest tag, a minor or major change) stays `manual`. If the Host and Stack settings disagree, `manual` wins; a `patch_only` on either side applies. `auto_pull` (pulling) and the policy (applying) are separate switches. The changelog is a **link** from the OCI labels `org.opencontainers.image.source` and `.version`; the server fetches no release text.
+
+#### Amendment, 2026-12-22 (decided by the product owner before U-05)
+
+- A policy belongs to one Stack on one Host. There is no host-wide policy, so there is nothing that can disagree with it.
+- `patch_only` is **on** when a policy is created and can be switched off.
+- `patch_only` compares `containers.image_version` with `image_updates.version`: both `X.Y.Z` (optional `v`), same major and minor, a **higher** patch, and the same suffix (`1.2.3-alpine` to `1.2.4-alpine`).
+- **Pause.** After a policy run ends `rolled_back`, `rollback_failed`, `failed` or `unknown`, the Stack starts no further automatic update until an administrator resumes it. The pause is derived from `update_runs` (a policy run in one of these states that changed after `update_policies.resumed_at`), not stored, so no writer can forget it and a late `healthy` ends it. A `refused` run changed nothing on the host and does not pause; its digest is not tried again.
+- **Health check.** A policy starts a run only for a container that reports `healthy`, and sends `require_health_check`; the agent then refuses a service without one.
+- **Messages.** A paused Stack fires the alert `auto_update_failed` (high; critical after `rollback_failed`), which resolves when it is resumed or set to `manual`. Successful policy runs are counted in the daily Briefing.
 
 ### Deferred
 

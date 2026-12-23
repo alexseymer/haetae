@@ -299,3 +299,56 @@ func TestRefreshAndRematchWithCraftedDB(t *testing.T) {
 	_ = start
 	_ = errors.New
 }
+
+// The build date is that of the database now in use, also when the previous
+// one was still open while the new one was installed.
+func TestCheckOnceStoresBuildDateOfNewDB(t *testing.T) {
+	first := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	second := first.Add(30 * time.Minute)
+	archive := func(built time.Time) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := grypedb.BuildDB(dir, built, nil); err != nil {
+			t.Fatal(err)
+		}
+		arch := filepath.Join(t.TempDir(), "db.tar.gz")
+		if err := grypedb.ArchiveDir(dir, arch); err != nil {
+			t.Fatal(err)
+		}
+		return arch
+	}
+	arch, built := archive(first), first
+	mux := http.NewServeMux()
+	mux.HandleFunc("/latest.json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = grypedb.WriteLatestDocument(w, arch, built, "db.tar.gz")
+	})
+	mux.HandleFunc("/db.tar.gz", func(w http.ResponseWriter, _ *http.Request) {
+		b, _ := os.ReadFile(arch)
+		_, _ = w.Write(b)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := newMemVulnStore()
+	mgr := vuln.NewManager(st, vuln.Config{
+		ListingURL: srv.URL + "/latest.json",
+		DataDir:    t.TempDir(),
+		OpenMatcher: func(dbDir string) (vuln.Matcher, error) {
+			return vuln.OpenGrypeMatcher(dbDir)
+		},
+	}, nil, nil)
+	check := func(want time.Time) {
+		t.Helper()
+		if err := mgr.CheckOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		v, _ := st.GetVulnDB(context.Background())
+		if v.Status != store.VulnDBOK || v.BuiltAt == nil || !v.BuiltAt.Equal(want) {
+			t.Fatalf("status %s built_at %v, want %v", v.Status, v.BuiltAt, want)
+		}
+	}
+	check(first)
+	arch, built = archive(second), second
+	check(second)
+	check(second)
+}

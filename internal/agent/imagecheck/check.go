@@ -126,11 +126,21 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 		ContainerId: ctr.ID,
 		Image:       ref,
 	}
+	pinnedDigest := ""
 	if isDigestPinned(ref) {
-		cand.Status = "unknown"
-		cand.Error = "digest-pinned reference cannot change"
-		cand.RunningDigest = digestFromRef(ref)
-		return cand
+		// A container that Haetae updated runs repo@digest and carries the
+		// reference of the Compose file in a label; the check follows that
+		// reference. Anything else pinned by the user cannot change.
+		tagRef, ok := ctr.UpdatedRef()
+		if !ok {
+			cand.Status = "unknown"
+			cand.Error = "digest-pinned reference cannot change"
+			cand.RunningDigest = digestFromRef(ref)
+			return cand
+		}
+		pinnedDigest = digestFromRef(ref)
+		ref = tagRef
+		cand.Image = tagRef
 	}
 	if isLocalOnly(ref) {
 		cand.Status = "unknown"
@@ -138,7 +148,9 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 		return cand
 	}
 
-	if c.Docker != nil {
+	if pinnedDigest != "" {
+		cand.RunningDigest = pinnedDigest
+	} else if c.Docker != nil {
 		img, err := c.Docker.InspectImage(ctx, ref)
 		if err == nil {
 			cand.RunningDigest = repoDigest(img.RepoDigests, ref)
@@ -166,7 +178,7 @@ func (c *Checker) one(ctx context.Context, ctr dockerapi.ContainerSummary, st *r
 	case err != nil:
 		return unknownCandidate(cand, clip("registry unreachable: "+err.Error(), 200))
 	}
-	cand.CandidateDigest = info.Digest
+	cand.CandidateDigest = candidateDigest(info, cand.RunningDigest)
 	if !info.CreatedAt.IsZero() {
 		cand.CandidateCreatedUnixMs = info.CreatedAt.UnixMilli()
 	}
@@ -223,6 +235,22 @@ func repoDigest(digests []string, ref string) string {
 		}
 	}
 	return ""
+}
+
+// candidateDigest is the digest to compare with the running one. A tag that
+// points to a multi-platform index resolves to the platform manifest, but Docker
+// records the index digest for an image it pulled by tag. When the running digest
+// is the index digest, the platform manifest below it is the same image: report
+// the running digest back so an unchanged image is not reported as changed.
+//
+// Invariant: the candidate is the index digest only when it equals the running
+// digest, that is when nothing changes. For a changed image it stays the platform
+// manifest digest, which is what a pull by digest and verifyCandidate check.
+func candidateDigest(info ManifestInfo, running string) string {
+	if info.IndexDigest != "" && running == info.IndexDigest {
+		return running
+	}
+	return info.Digest
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {

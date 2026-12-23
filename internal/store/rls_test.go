@@ -91,7 +91,19 @@ func seedTwoOrgs(t *testing.T) twoOrgs {
 	seedA05TenantRows(t, s, o.orgB, o.hostB)
 	seedUpdateRunRows(t, s, o.orgA, o.hostA, "a")
 	seedUpdateRunRows(t, s, o.orgB, o.hostB, "b")
+	seedUpdatePolicyRows(t, s, o.orgA, o.hostA, "a")
+	seedUpdatePolicyRows(t, s, o.orgB, o.hostB, "b")
 	return o
+}
+
+func seedUpdatePolicyRows(t *testing.T, s *store.Store, org store.Org, host store.Host, tag string) {
+	t.Helper()
+	if _, err := s.PutUpdatePolicy(context.Background(), store.UpdatePolicy{
+		OrgID: org.ID, HostID: host.ID, Stack: tag + "-stack",
+		Mode: store.UpdatePolicyManual, PatchOnly: true,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func seedUpdateRunRows(t *testing.T, s *store.Store, org store.Org, host store.Host, tag string) {
@@ -232,6 +244,8 @@ var tenantTables = []string{
 	"finding_counts_daily",
 	// Image update runs (0030).
 	"update_runs",
+	// Image update policies (0032).
+	"update_policies",
 }
 
 // A query with no WHERE clause at all, run as the scoped role, returns only

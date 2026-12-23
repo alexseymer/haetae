@@ -1542,6 +1542,49 @@ func TestUpdateNoHealthCheck(t *testing.T) {
 	}
 }
 
+func TestUpdateRequireHealthCheckRefusesBeforePull(t *testing.T) {
+	cases := []struct {
+		name  string
+		tweak func(*dockerapi.ContainerDetail)
+	}{
+		{"health absent", func(d *dockerapi.ContainerDetail) { d.State.Health = nil }},
+		{"health none", func(d *dockerapi.ContainerDetail) {
+			d.State.Health = &struct {
+				Status        string `json:"Status"`
+				FailingStreak int    `json:"FailingStreak"`
+			}{Status: "none"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFix(t, nil)
+			f.docker.tweak = tc.tweak
+			scriptSuccess(f, composeJSON(false, false))
+			cmd := updateCommand()
+			cmd.GetUpdateService().RequireHealthCheck = true
+			res := f.m.HandleUpdate(context.Background(), cmd)
+			if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "service has no health check") {
+				t.Fatalf("result %q detail %q", res.GetError(), f.ev.lastDetail())
+			}
+			assertPhases(t, f.ev, upRefused)
+			for _, c := range f.runner.Calls {
+				if len(c.Args) > 0 && (c.Args[0] == "pull" || (len(c.Args) > 1 && c.Args[0] == "compose" && containsArg(c.Args, "up"))) {
+					t.Fatalf("docker change recorded: %v", c.Args)
+				}
+			}
+		})
+	}
+}
+
+func containsArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestUpdateRollbackPullsOldDigest(t *testing.T) {
 	f := newUpdateFix(t, nil)
 	pinned := "nginx@" + runningDigest
@@ -1612,5 +1655,164 @@ func TestRollbackBudget(t *testing.T) {
 	}
 	if got := rollbackBudget(1000); got != 5*time.Minute {
 		t.Fatalf("1000s health: %s", got)
+	}
+}
+
+// scriptHappyUpdate scripts config, pull and up for one successful update.
+func scriptHappyUpdate(f *updateFix) {
+	f.runner.Add(
+		FakeStep{Match: matchComposeSub("config"), Stdout: []string{composeJSON(false, false)}},
+		FakeStep{Match: matchPull()},
+		FakeStep{Match: matchComposeSub("up"), After: func(Cmd) { f.docker.mode.Store(1) }},
+	)
+}
+
+func updateCommandFor(runID string) *agentv1.Command {
+	c := updateCommand()
+	c.GetUpdateService().RunId = runID
+	c.Id = "cmd-" + runID
+	return c
+}
+
+// A real Docker run showed that `compose up -f <snapshot> -f <override>` writes
+// the agent's own files into the config_files label of the new container, and
+// the agent deletes them afterwards. The next update of that service then saw
+// "a config path outside the project" and refused: a service could be updated
+// only once. The agent remembers the project's files from before its first
+// change and uses them when the labels name only its own snapshot.
+func TestUpdateAfterAnUpdateUsesTheRecordedFiles(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	rec := filepath.Join(f.state, "update-projects", "shop.json")
+	st, err := os.Stat(rec)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("project record: mode=%v err=%v", st, err)
+	}
+
+	// The labels Compose wrote when it recreated the container with the
+	// snapshot and the override of the first run.
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.docker.mode.Store(0)
+	f.runner.Calls = nil
+	scriptHappyUpdate(f)
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() != "" {
+		t.Fatalf("second update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	if got := f.ev.phasesFor("run2"); len(got) == 0 || got[len(got)-1] != upHealthy {
+		t.Fatalf("second update phases %v", got)
+	}
+	first := f.runner.Calls[0].Args
+	want := []string{"compose", "-p", "shop", "--project-directory", f.wdReal, "-f", f.fileReal, "config", "--format", "json"}
+	if !reflect.DeepEqual(first, want) {
+		t.Fatalf("the second update read %v, want the project's own file: %v", first, want)
+	}
+	assertNoForbidden(t, f.runner.Calls)
+}
+
+func TestUpdateRefusedWhenTheFilesAreUnknownAfterAnUpdate(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1"))
+	if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "compose files unknown") {
+		t.Fatalf("result %q detail %q, want a refusal that says the files are unknown", res.GetError(), f.ev.lastDetail())
+	}
+	assertPhases(t, f.ev, upRefused)
+	if len(f.runner.Calls) != 0 {
+		t.Fatalf("a refused update ran %v", cmdNames(f.runner.Calls))
+	}
+}
+
+func TestUpdateRefusedWhenTheRecordIsForAnotherDirectory(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q", res.GetError())
+	}
+	// Same project name, now labelled with a different project directory.
+	other := t.TempDir()
+	f.docker.labels.ComposeWorkingDir = other
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.runner.Calls = nil
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() == "" || !strings.Contains(f.ev.lastDetail(), "compose files unknown") {
+		t.Fatalf("result %q detail %q, want a refusal", res.GetError(), f.ev.lastDetail())
+	}
+	if len(f.runner.Calls) != 0 {
+		t.Fatalf("a refused update ran %v", cmdNames(f.runner.Calls))
+	}
+}
+
+// The agent hands Compose the resolved project directory, and Compose writes
+// exactly that into the new container's working_dir label. The record must
+// therefore hold the resolved directory and files, not the labels of the first
+// run: with a symlinked project directory the second update would otherwise
+// find a different working_dir and be refused again.
+func TestUpdateAfterAnUpdateWithASymlinkedProjectDirectory(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	link := filepath.Join(t.TempDir(), "project")
+	if err := os.Symlink(f.wd, link); err != nil {
+		t.Fatal(err)
+	}
+	f.docker.labels.ComposeWorkingDir = link
+	f.docker.labels.ComposeConfigFiles = filepath.Join(link, "compose.yaml")
+	f.runner.Add(FakeStep{Match: matchComposeSub("ps"), Stdout: []string{psOut("shop-web-1")}, Repeat: -1})
+	scriptHappyUpdate(f)
+	if res := f.m.HandleUpdate(context.Background(), updateCommandFor("run1")); res.GetError() != "" {
+		t.Fatalf("first update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	// Compose was given the resolved directory (f.wdReal) and wrote that.
+	f.docker.labels.ComposeWorkingDir = f.wdReal
+	f.docker.labels.ComposeConfigFiles = f.snap + "," + f.over
+	f.docker.mode.Store(0)
+	f.runner.Calls = nil
+	scriptHappyUpdate(f)
+	res := f.m.HandleUpdate(context.Background(), updateCommandFor("run2"))
+	if res.GetError() != "" {
+		t.Fatalf("second update: %q %q", res.GetError(), f.ev.lastDetail())
+	}
+	want := []string{"compose", "-p", "shop", "--project-directory", f.wdReal, "-f", f.fileReal, "config", "--format", "json"}
+	if got := f.runner.Calls[0].Args; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the second update read %v, want %v", got, want)
+	}
+}
+
+// A crash between creating and renaming the temporary file must not block the
+// record for good: the temporary name is not a fixed one.
+func TestSaveProjectRecordSurvivesALeftoverTemporaryFile(t *testing.T) {
+	f := newUpdateFix(t, nil)
+	dir := filepath.Join(f.state, "update-projects")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shop.json.tmp"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := projectRecord{WorkingDir: f.wdReal, ConfigFiles: []string{f.fileReal}}
+	if err := f.m.saveProjectRecord("shop", rec); err != nil {
+		t.Fatalf("save with a leftover temporary file: %v", err)
+	}
+	got, err := f.m.loadProjectRecord("shop")
+	if err != nil || got.WorkingDir != rec.WorkingDir || !reflect.DeepEqual(got.ConfigFiles, rec.ConfigFiles) {
+		t.Fatalf("loaded %+v err %v", got, err)
+	}
+}
+
+// The override carries the Compose file reference as a label so the image
+// check can look for the next candidate after the image is pinned to a digest.
+func TestOverrideYAMLKeepsComposeRefLabel(t *testing.T) {
+	got := string(overrideYAML("web", "reg.example/app@sha256:abc", "reg.example/app:1"))
+	for _, want := range []string{`image: "reg.example/app@sha256:abc"`, "pull_policy: never", `"io.haetae.image-ref": "reg.example/app:1"`, `"io.haetae.pinned-digest": "sha256:abc"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("override lacks %q:\n%s", want, got)
+		}
+	}
+	if got := string(overrideYAML("web", "reg.example/app@sha256:abc", "")); strings.Contains(got, "labels") {
+		t.Errorf("no ref, no label:\n%s", got)
 	}
 }

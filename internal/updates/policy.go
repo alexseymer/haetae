@@ -3,6 +3,9 @@
 package updates
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -150,4 +153,107 @@ func reasonOr(err, fallback string) string {
 		return err
 	}
 	return fallback
+}
+
+// InWindow reports whether now (UTC, minute precision) lies in window.
+// Empty window is always open. "HH:MM-HH:MM" uses two digits; both ends
+// are inclusive. A start after the end wraps midnight. Equal ends and a
+// malformed window are errors.
+func InWindow(window string, now time.Time) (bool, error) {
+	if window == "" {
+		return true, nil
+	}
+	start, end, err := parseWindow(window)
+	if err != nil {
+		return false, err
+	}
+	if start == end {
+		return false, fmt.Errorf("window start and end are the same")
+	}
+	now = now.UTC()
+	cur := now.Hour()*60 + now.Minute()
+	if start < end {
+		return cur >= start && cur <= end, nil
+	}
+	return cur >= start || cur <= end, nil
+}
+
+func parseWindow(window string) (start, end int, err error) {
+	if len(window) != 11 || window[2] != ':' || window[5] != '-' || window[8] != ':' {
+		return 0, 0, fmt.Errorf("window is malformed")
+	}
+	sh, sm := twoDigits(window[0:2]), twoDigits(window[3:5])
+	eh, em := twoDigits(window[6:8]), twoDigits(window[9:11])
+	if sh < 0 || sm < 0 || eh < 0 || em < 0 {
+		return 0, 0, fmt.Errorf("window is malformed")
+	}
+	if sh > 23 || eh > 23 || sm > 59 || em > 59 {
+		return 0, 0, fmt.Errorf("window is malformed")
+	}
+	return sh*60 + sm, eh*60 + em, nil
+}
+
+func twoDigits(s string) int {
+	if len(s) != 2 || s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' {
+		return -1
+	}
+	return int(s[0]-'0')*10 + int(s[1]-'0')
+}
+
+// PatchOnly reports whether candidate is a higher patch of running: both
+// X.Y.Z with an optional leading v, the same major and minor, a higher
+// patch, and the same suffix. Leading zeros, a missing parse, or an equal
+// or lower patch are false.
+func PatchOnly(running, candidate string) bool {
+	rMaj, rMin, rPat, rSuf, ok := parseImageVersion(running)
+	if !ok {
+		return false
+	}
+	cMaj, cMin, cPat, cSuf, ok := parseImageVersion(candidate)
+	if !ok {
+		return false
+	}
+	return rMaj == cMaj && rMin == cMin && cPat > rPat && rSuf == cSuf
+}
+
+func parseImageVersion(s string) (maj, min, pat uint64, suffix string, ok bool) {
+	s = strings.TrimPrefix(s, "v")
+	if s == "" {
+		return 0, 0, 0, "", false
+	}
+	maj, rest, ok := cutVersionPart(s)
+	if !ok || rest == "" || rest[0] != '.' {
+		return 0, 0, 0, "", false
+	}
+	min, rest, ok = cutVersionPart(rest[1:])
+	if !ok || rest == "" || rest[0] != '.' {
+		return 0, 0, 0, "", false
+	}
+	pat, suffix, ok = cutVersionPart(rest[1:])
+	if !ok {
+		return 0, 0, 0, "", false
+	}
+	if suffix != "" && suffix[0] != '-' && suffix[0] != '+' {
+		return 0, 0, 0, "", false
+	}
+	return maj, min, pat, suffix, true
+}
+
+func cutVersionPart(s string) (uint64, string, bool) {
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return 0, "", false
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	part := s[:i]
+	if len(part) > 1 && part[0] == '0' {
+		return 0, "", false
+	}
+	n, err := strconv.ParseUint(part, 10, 64)
+	if err != nil {
+		return 0, "", false
+	}
+	return n, s[i:], true
 }

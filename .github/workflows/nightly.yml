@@ -28,6 +28,8 @@ jobs:
             timeout: 40
           - target: test-deploy
             timeout: 40
+          - target: test-update-real   # image update on real Docker and Compose, local registry
+            timeout: 30
           - target: test-alerts
             timeout: 40
           - target: test-security

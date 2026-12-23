@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/alexseymer/haetae/internal/audit"
-	"github.com/alexseymer/haetae/internal/deploys"
 	agentv1 "github.com/alexseymer/haetae/internal/gen/haetae/agent/v1"
 	"github.com/alexseymer/haetae/internal/store"
 	"github.com/alexseymer/haetae/internal/updates"
@@ -20,6 +19,8 @@ import (
 func (a *API) registerUpdates(mux *http.ServeMux) {
 	a.route(mux, "POST /api/hosts/{id}/containers/{cid}/update", a.authenticate(http.HandlerFunc(a.handleStartUpdate)))
 	a.route(mux, "GET /api/hosts/{id}/update-runs", a.authenticate(http.HandlerFunc(a.handleListUpdateRuns)))
+	a.route(mux, "GET /api/hosts/{id}/update-policies", a.authenticate(http.HandlerFunc(a.handleListUpdatePolicies)))
+	a.route(mux, "PUT /api/hosts/{id}/stacks/{stack}/update-policy", a.authenticate(a.requireAdmin(http.HandlerFunc(a.handlePutUpdatePolicy))))
 }
 
 // updateRequest is the optional body of POST .../update.
@@ -204,41 +205,31 @@ func (a *API) handleStartUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "host not connected")
 		return
 	}
-	res, err := sender.Send(sendCtx, host.ID, &agentv1.Command{
-		Id:            uuid.NewString(),
+	out := updates.SendRun(sendCtx, sender, updates.SendRequest{
+		HostID: host.ID, Run: run,
 		Authorization: agentv1.Authorization_AUTHORIZATION_USER,
-		Kind: &agentv1.Command_UpdateService{
-			UpdateService: &agentv1.UpdateService{
-				RunId:           run.ID.String(),
-				ContainerId:     ct.ContainerID,
-				ImageRef:        img.Image,
-				RunningDigest:   img.RunningDigest,
-				CandidateDigest: img.CandidateDigest,
-				HealthSeconds:   0,
-			},
-		},
 	})
-	switch {
-	case errors.Is(err, deploys.ErrNotDelivered):
+	switch out.Kind {
+	case updates.SendNotDelivered:
 		a.finishUpdate(r.Context(), st, p.OrgID, host.ID, run.ID, store.UpdateFailed, "host not connected")
 		a.auditUpdate(r.Context(), st, p, host, ct, "failed", run, "host not connected")
 		writeError(w, http.StatusServiceUnavailable, "host not connected")
-	case err != nil:
+	case updates.SendError:
 		// The command may already be in the outbox. Leave the run pending.
-		a.log.Error("send update", "err", err, "run_id", run.ID)
+		a.log.Error("send update", "err", out.Err, "run_id", run.ID)
 		a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
 		writeJSON(w, http.StatusAccepted, map[string]string{"runId": run.ID.String()})
-	case res != nil && res.GetError() != "":
-		msg := truncateBytes(res.GetError(), 300)
+	case updates.SendTerminal:
+		msg := truncateBytes(out.Detail, 300)
+		a.finishUpdate(r.Context(), st, p.OrgID, host.ID, run.ID, out.Status, msg)
+		a.auditUpdate(r.Context(), st, p, host, ct, out.Result, run, msg)
+		writeError(w, http.StatusConflict, msg)
+	case updates.SendCommandError:
+		msg := truncateBytes(out.Detail, 300)
 		// The UpdateEvent is authoritative. Only a refusal from before any
 		// update logic, or an unimplemented command, is never followed by an
 		// event; every other error stays pending so the event can settle it.
-		if status, result, ok := terminalUpdateResult(res.GetError()); ok {
-			a.finishUpdate(r.Context(), st, p.OrgID, host.ID, run.ID, status, msg)
-			a.auditUpdate(r.Context(), st, p, host, ct, result, run, msg)
-		} else {
-			a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
-		}
+		a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
 		writeError(w, http.StatusConflict, msg)
 	default:
 		a.auditUpdate(r.Context(), st, p, host, ct, "started", run, "")
@@ -283,21 +274,6 @@ func criticalFixAllowed(p Principal, critical bool) bool {
 		return critical && (p.Scope == "update" || p.Scope == "admin")
 	}
 	return p.Role == "admin"
-}
-
-// terminalUpdateResult is a command error that will not be followed by an
-// UpdateEvent: the agent refused before it ran any update logic, or the
-// command is not implemented. Text that starts with "refused" is a policy
-// refusal; "unsupported command" is exact.
-func terminalUpdateResult(errText string) (status, result string, ok bool) {
-	switch {
-	case strings.HasPrefix(errText, "refused"):
-		return store.UpdateRefused, "refused", true
-	case errText == "unsupported command":
-		return store.UpdateFailed, "failed", true
-	default:
-		return "", "", false
-	}
 }
 
 func digestRun(img store.ImageUpdate) store.UpdateRun {
@@ -356,4 +332,145 @@ func updateRunLimit(r *http.Request) int {
 		return 100
 	}
 	return n
+}
+
+type updatePolicyJSON struct {
+	Stack        string `json:"stack"`
+	Mode         string `json:"mode"`
+	Window       string `json:"window"`
+	PatchOnly    bool   `json:"patchOnly"`
+	Paused       bool   `json:"paused"`
+	PausedReason string `json:"pausedReason"`
+	PausedAt     string `json:"pausedAt"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
+func policyJSON(p store.UpdatePolicy) updatePolicyJSON {
+	out := updatePolicyJSON{
+		Stack: p.Stack, Mode: p.Mode, Window: p.Window, PatchOnly: p.PatchOnly,
+		Paused: p.Paused, UpdatedAt: rfc3339(p.UpdatedAt),
+	}
+	if p.Paused {
+		out.PausedReason = p.PausedStatus
+		if !p.PausedAt.IsZero() {
+			out.PausedAt = rfc3339(p.PausedAt)
+		}
+	}
+	return out
+}
+
+func (a *API) handleListUpdatePolicies(w http.ResponseWriter, r *http.Request) {
+	st, p := a.scoped(r)
+	hostID, ok := parseHostID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if _, ok := a.requireHost(w, r, st, p.OrgID, hostID); !ok {
+		return
+	}
+	rows, err := st.ListUpdatePolicies(r.Context(), p.OrgID, hostID)
+	if err != nil {
+		a.log.Error("list update policies", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	out := make([]updatePolicyJSON, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, policyJSON(row))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"policies": out})
+}
+
+func (a *API) handlePutUpdatePolicy(w http.ResponseWriter, r *http.Request) {
+	st, p := a.scoped(r)
+	hostID, ok := parseHostID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	host, ok := a.requireHost(w, r, st, p.OrgID, hostID)
+	if !ok {
+		return
+	}
+	stack := r.PathValue("stack")
+	if stack == "" || len(stack) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid stack")
+		return
+	}
+	var in struct {
+		Mode      string `json:"mode"`
+		Window    string `json:"window"`
+		PatchOnly *bool  `json:"patchOnly"`
+		Resume    bool   `json:"resume"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Mode != store.UpdatePolicyManual && in.Mode != store.UpdatePolicyAuto {
+		writeError(w, http.StatusBadRequest, "invalid mode")
+		return
+	}
+	if _, err := updates.InWindow(in.Window, a.now()); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid window")
+		return
+	}
+	containers, err := st.ListContainers(r.Context(), p.OrgID, host.ID)
+	if err != nil {
+		a.log.Error("list containers for policy", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	found := false
+	for _, ct := range containers {
+		if ct.Stack == stack {
+			found = true
+			break
+		}
+	}
+	// A Stack that is gone can still be set to manual: otherwise a paused
+	// policy, and its alert, could never be cleared.
+	if !found && in.Mode == store.UpdatePolicyManual {
+		stored, err := st.ListUpdatePolicies(r.Context(), p.OrgID, host.ID)
+		if err != nil {
+			a.log.Error("list update policies", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "try again")
+			return
+		}
+		for _, row := range stored {
+			if row.Stack == stack {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if in.Mode == store.UpdatePolicyAuto && host.Info.Mode != "deploy" {
+		writeError(w, http.StatusConflict, "host is not in deploy mode")
+		return
+	}
+	patchOnly := true
+	if in.PatchOnly != nil {
+		patchOnly = *in.PatchOnly
+	}
+	actor := p.UserID
+	stored, err := st.PutUpdatePolicy(r.Context(), store.UpdatePolicy{
+		OrgID: p.OrgID, HostID: host.ID, Stack: stack,
+		Mode: in.Mode, Window: in.Window, PatchOnly: patchOnly, UpdatedBy: &actor,
+	}, in.Resume)
+	if err != nil {
+		a.log.Error("put update policy", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "try again")
+		return
+	}
+	a.recordAudit(r.Context(), st, audit.Entry{
+		OrgID: p.OrgID, At: a.now(), ActorKind: audit.ActorUser, ActorID: &actor,
+		Trigger: auditTrigger(p), ActionKind: audit.ActionSettingChange,
+		Target: host.Name + "/" + stack, Result: "ok",
+		Detail: map[string]any{
+			"mode": in.Mode, "window": in.Window, "patch_only": patchOnly, "resume": in.Resume,
+		},
+	})
+	writeJSON(w, http.StatusOK, policyJSON(stored))
 }

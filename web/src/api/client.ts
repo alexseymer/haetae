@@ -28,6 +28,9 @@ import type {
   HostOutboundResponse,
   HostSecurityResponse,
   HostVulnerabilitiesResponse,
+  PutUpdatePolicyRequest,
+  UpdatePoliciesResponse,
+  UpdatePolicy,
   UpdateRunsResponse,
   UpdateSettings,
   VulnException,
@@ -419,6 +422,17 @@ export const api = {
 
   putUpdateSettings: (body: UpdateSettings) =>
     request<UpdateSettings>("/api/settings/updates", { method: "PUT", body }),
+
+  hostUpdatePolicies: (id: string) =>
+    request<UpdatePoliciesResponse>(
+      `/api/hosts/${encodeURIComponent(id)}/update-policies`,
+    ),
+
+  putUpdatePolicy: (hostId: string, stack: string, body: PutUpdatePolicyRequest) =>
+    request<UpdatePolicy>(
+      `/api/hosts/${encodeURIComponent(hostId)}/stacks/${encodeURIComponent(stack)}/update-policy`,
+      { method: "PUT", body },
+    ),
 };
 
 interface MuteLike {

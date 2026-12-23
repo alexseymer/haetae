@@ -3666,8 +3666,12 @@ type UpdateService struct {
 	RunningDigest   string                 `protobuf:"bytes,4,opt,name=running_digest,json=runningDigest,proto3" json:"running_digest,omitempty"`       // sha256:… the container runs now
 	CandidateDigest string                 `protobuf:"bytes,5,opt,name=candidate_digest,json=candidateDigest,proto3" json:"candidate_digest,omitempty"` // sha256:… to move the service to
 	HealthSeconds   uint32                 `protobuf:"varint,6,opt,name=health_seconds,json=healthSeconds,proto3" json:"health_seconds,omitempty"`      // 0 means 120
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Set for runs a policy started. Before it changes anything, the agent
+	// refuses a service without a health check, and one whose Compose
+	// configuration changed since the container was started.
+	RequireHealthCheck bool `protobuf:"varint,7,opt,name=require_health_check,json=requireHealthCheck,proto3" json:"require_health_check,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *UpdateService) Reset() {
@@ -3740,6 +3744,13 @@ func (x *UpdateService) GetHealthSeconds() uint32 {
 		return x.HealthSeconds
 	}
 	return 0
+}
+
+func (x *UpdateService) GetRequireHealthCheck() bool {
+	if x != nil {
+		return x.RequireHealthCheck
+	}
+	return false
 }
 
 // UpdateEvent reports a phase change. detail is redacted on the host.
@@ -4801,14 +4812,15 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x06digest\x18\x02 \x01(\tR\x06digest\x12\x1f\n" +
 	"\vallow_young\x18\x03 \x01(\bR\n" +
 	"allowYoung\x12\"\n" +
-	"\rmin_age_hours\x18\x04 \x01(\rR\vminAgeHours\"\xdf\x01\n" +
+	"\rmin_age_hours\x18\x04 \x01(\rR\vminAgeHours\"\x91\x02\n" +
 	"\rUpdateService\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12!\n" +
 	"\fcontainer_id\x18\x02 \x01(\tR\vcontainerId\x12\x1b\n" +
 	"\timage_ref\x18\x03 \x01(\tR\bimageRef\x12%\n" +
 	"\x0erunning_digest\x18\x04 \x01(\tR\rrunningDigest\x12)\n" +
 	"\x10candidate_digest\x18\x05 \x01(\tR\x0fcandidateDigest\x12%\n" +
-	"\x0ehealth_seconds\x18\x06 \x01(\rR\rhealthSeconds\"\x8e\x01\n" +
+	"\x0ehealth_seconds\x18\x06 \x01(\rR\rhealthSeconds\x120\n" +
+	"\x14require_health_check\x18\a \x01(\bR\x12requireHealthCheck\"\x8e\x01\n" +
 	"\vUpdateEvent\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x122\n" +
 	"\x05phase\x18\x02 \x01(\x0e2\x1c.haetae.agent.v1.UpdatePhaseR\x05phase\x12\x16\n" +

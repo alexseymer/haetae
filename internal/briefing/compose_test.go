@@ -10,6 +10,36 @@ import (
 	"github.com/alexseymer/haetae/internal/store"
 )
 
+func TestComposeAutomaticUpdatesOnFirstLine(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 10, 25, 8, 0, 0, 0, loc)
+	facts := store.BriefingFacts{
+		Hosts:  3,
+		Online: 3,
+		Containers: map[string]int{
+			"running": 24,
+		},
+		AutoUpdates: 1,
+	}
+	got := Compose(facts, now, loc)
+	want := "08:00 briefing, 3 hosts, 24 containers, all running. 1 automatic update."
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if strings.Count(got, "\n") != 0 {
+		t.Fatalf("quiet day with updates must stay one line: %q", got)
+	}
+	facts.AutoUpdates = 3
+	got = Compose(facts, now, loc)
+	want = "08:00 briefing, 3 hosts, 24 containers, all running. 3 automatic updates."
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if utf8.RuneCountInString(got) > maxChars {
+		t.Fatalf("len %d > %d", utf8.RuneCountInString(got), maxChars)
+	}
+}
+
 func TestComposeQuietDayOneLine(t *testing.T) {
 	loc := time.UTC
 	now := time.Date(2026, 10, 25, 8, 0, 0, 0, loc)

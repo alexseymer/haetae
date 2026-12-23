@@ -22,16 +22,17 @@ const (
 
 // Alert rule names (match 0007 check constraints).
 const (
-	RuleCrashLoop    = "crash_loop"
-	RuleOOMKill      = "oom_kill"
-	RuleUnhealthy    = "unhealthy"
-	RuleHostOffline  = "host_offline"
-	RuleCPUHigh      = "cpu_high"
-	RuleMemHigh      = "mem_high"
-	RuleDiskHigh     = "disk_high"
-	RuleDeployFailed = "deploy_failed"
-	RuleNewCVE       = "new_cve"
-	RuleCertExpiring = "cert_expiring"
+	RuleCrashLoop        = "crash_loop"
+	RuleOOMKill          = "oom_kill"
+	RuleUnhealthy        = "unhealthy"
+	RuleHostOffline      = "host_offline"
+	RuleCPUHigh          = "cpu_high"
+	RuleMemHigh          = "mem_high"
+	RuleDiskHigh         = "disk_high"
+	RuleDeployFailed     = "deploy_failed"
+	RuleNewCVE           = "new_cve"
+	RuleCertExpiring     = "cert_expiring"
+	RuleAutoUpdateFailed = "auto_update_failed"
 )
 
 // DefaultOrgSettings returns the migration defaults for a missing org_settings row.

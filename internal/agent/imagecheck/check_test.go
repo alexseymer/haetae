@@ -143,3 +143,70 @@ func TestCandidateLookupCapPerRound(t *testing.T) {
 		t.Fatalf("last candidate %+v", last)
 	}
 }
+
+func TestCandidateDigestMultiPlatformIndex(t *testing.T) {
+	info := ManifestInfo{Digest: "sha256:child", IndexDigest: "sha256:index"}
+	for _, tc := range []struct {
+		name, running, want string
+	}{
+		{"running is the index digest: same image", "sha256:index", "sha256:index"},
+		{"running is the platform manifest: same image", "sha256:child", "sha256:child"},
+		{"running is an older index: changed", "sha256:oldindex", "sha256:child"},
+		{"running unknown", "", "sha256:child"},
+	} {
+		if got := candidateDigest(info, tc.running); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	single := ManifestInfo{Digest: "sha256:m"}
+	if got := candidateDigest(single, "sha256:m"); got != "sha256:m" {
+		t.Errorf("single manifest: got %s", got)
+	}
+	if got := candidateDigest(single, ""); got != "sha256:m" {
+		t.Errorf("single manifest, running unknown: got %s", got)
+	}
+	if got := candidateDigest(single, "sha256:old"); got != "sha256:m" {
+		t.Errorf("single manifest, tag changed: got %s", got)
+	}
+}
+
+// An update pins the container to repo@digest and leaves the Compose file
+// reference in a label; the check must follow it, and only it.
+func TestPinnedContainerFollowsComposeRefLabel(t *testing.T) {
+	manifest := []byte(`{"schemaVersion":2,"layers":[]}`)
+	newDigest := "sha256:" + sha256hex(manifest)
+	oldDigest := "sha256:" + strings.Repeat("a", 64)
+	var path atomic.Value
+	chk, ref, _ := fakeRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		path.Store(r.URL.Path)
+		w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+		w.Header().Set("Docker-Content-Digest", newDigest)
+		_, _ = w.Write(manifest)
+	})
+	repo := ref[:strings.LastIndex(ref, ":")]
+	pinned := repo + "@" + oldDigest
+	mk := func(label, pin string) []dockerapi.ContainerSummary {
+		return []dockerapi.ContainerSummary{{ID: "c1", Image: pinned, Labels: dockerapi.Labels{HaetaeImageRef: label, HaetaePinnedDigest: pin}}}
+	}
+
+	got := chk.round(context.Background(), mk(ref, oldDigest))
+	if len(got) != 1 || got[0].Status != "ok" || got[0].RunningDigest != oldDigest || got[0].CandidateDigest != newDigest || got[0].Image != ref {
+		t.Fatalf("with label: got %+v", got)
+	}
+	if p, _ := path.Load().(string); !strings.Contains(p, "/manifests/latest") {
+		t.Errorf("looked up %q, want the tag from the label", p)
+	}
+
+	for name, c := range map[string][2]string{
+		"no label":                           {"", oldDigest},
+		"other repository":                   {"127.0.0.1:1/other/app:latest", oldDigest},
+		"label is itself a pin":              {pinned, oldDigest},
+		"label from an image, no pin digest": {ref, ""},
+		"pin digest of another image":        {ref, newDigest},
+	} {
+		got := chk.round(context.Background(), mk(c[0], c[1]))
+		if len(got) != 1 || got[0].Status != "unknown" || got[0].Error != "digest-pinned reference cannot change" || got[0].RunningDigest != oldDigest {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}

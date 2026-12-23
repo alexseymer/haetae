@@ -41,8 +41,8 @@ jobs:
 
   integration:
     runs-on: ubuntu-24.04
-    # test/install alone takes about 9.5 minutes here, and the whole job 14 to
-    # 20 minutes; a 20 minute limit cancelled it without a failing test.
+    # The job took 14 to 20 minutes and a 20 minute limit cancelled it without a
+    # failing test. test/install now runs only in the selfhost job.
     timeout-minutes: 30
     services:
       postgres:

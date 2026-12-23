@@ -34,6 +34,7 @@ func EvaluateRules(snap Snapshot) []Candidate {
 	out = append(out, ruleDeployFailed(snap)...)
 	out = append(out, ruleNewCVE(snap)...)
 	out = append(out, ruleCertExpiring(snap)...)
+	out = append(out, ruleAutoUpdateFailed(snap)...)
 	return out
 }
 
@@ -216,6 +217,38 @@ func ruleCertExpiring(snap Snapshot) []Candidate {
 		})
 	}
 	return out
+}
+
+func ruleAutoUpdateFailed(snap Snapshot) []Candidate {
+	var out []Candidate
+	for _, p := range snap.PausedUpdates {
+		sev := store.SeverityHigh
+		if p.Status == store.UpdateRollbackFailed {
+			sev = store.SeverityCritical
+		}
+		out = append(out, Candidate{
+			HostID:    p.HostID,
+			HostName:  p.HostName,
+			Rule:      store.RuleAutoUpdateFailed,
+			Severity:  sev,
+			DedupeKey: fmt.Sprintf("%s|%s|%s", store.RuleAutoUpdateFailed, p.HostID, p.Stack),
+			Summary:   autoUpdateFailedSummary(p.Stack, p.Status),
+		})
+	}
+	return out
+}
+
+func autoUpdateFailedSummary(stack, status string) string {
+	switch status {
+	case store.UpdateRolledBack:
+		return fmt.Sprintf("automatic update of %s rolled back, automatic updates paused", stack)
+	case store.UpdateRollbackFailed:
+		return fmt.Sprintf("automatic update of %s rollback failed, automatic updates paused", stack)
+	case store.UpdateUnknown:
+		return fmt.Sprintf("automatic update of %s outcome unknown, automatic updates paused", stack)
+	default:
+		return fmt.Sprintf("automatic update of %s failed, automatic updates paused", stack)
+	}
 }
 
 func displayName(name, id string) string {

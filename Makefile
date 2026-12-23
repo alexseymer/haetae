@@ -6,7 +6,7 @@ LDFLAGS := -s -w -X github.com/alexseymer/haetae/internal/version.Version=$(VERS
 GOLANGCI_LINT_VERSION := v2.15.0
 GOVULNCHECK_VERSION   := v1.9.0
 
-.PHONY: build test test-integration test-e2e test-deploy test-alerts test-security test-operator test-digests eval-digests screenshots screenshots-phone test-load test-selfhost bench-m7 web dist docker-image release release-image test-release bench-release-rss verify-release lint vuln fmt generate clean
+.PHONY: build test test-integration test-e2e test-deploy test-update-real test-alerts test-security test-operator test-digests eval-digests screenshots screenshots-phone test-load test-selfhost bench-m7 web dist docker-image release release-image test-release bench-release-rss verify-release lint vuln fmt generate clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
@@ -15,8 +15,17 @@ test:
 	go test -race -count=1 ./...
 
 # Needs Docker, or HAETAE_TEST_DATABASE_URL pointing at a PostgreSQL admin connection.
+INTEGRATION_TIMEOUT ?= 15m
+GOTESTFLAGS ?=
+
+# test/install (about 10 to 16 minutes, one docker run per case) is left out here and runs
+# once in CI, in the selfhost job; run it alone with `make test-install`.
 test-integration:
-	go test -race -count=1 -tags integration -timeout 15m ./...
+	set -e; all=$$(go list -tags integration ./...); pkgs=$$(printf '%s\n' "$$all" | grep -v '/test/install$$'); go test -race -count=1 -tags integration -timeout $(INTEGRATION_TIMEOUT) $(GOTESTFLAGS) $$pkgs
+
+# The agent installer script tests, with the race detector as before. Needs Docker.
+test-install:
+	go test -race -count=1 -tags integration -timeout 30m ./test/install/
 
 # Real-browser acceptance against the embedded UI (needs Docker, Chromium, Playwright).
 test-e2e:
@@ -25,6 +34,13 @@ test-e2e:
 # M5 deploy acceptance: real server + agent + Docker (needs Docker, cached busybox/caddy).
 test-deploy:
 	bash -o pipefail -c "go test -count=1 -tags e2e_deploy -timeout 20m -v ./test/deploy/ 2>&1 | tee deploy-e2e.log | grep -E 'MEASURE|^(--- |ok|FAIL|PASS)'"
+
+# Image update (agent side) against real Docker, real Compose and a local registry:
+# a good update, a rollback, a second update, a refusal. Needs Docker; pulls busybox and registry.
+test-update-real:
+	docker pull -q busybox:1.37
+	docker pull -q registry:2
+	bash -o pipefail -c "go test -count=1 -tags deploy -timeout 20m -v -run TestUpdateRealDocker ./internal/agent/deploy/ 2>&1 | tee update-real-e2e.log | grep -E 'MEASURE|^(--- |\s+--- |ok|FAIL|PASS)'"
 
 # M6 alerts/chat acceptance: real server + agent + Docker + fake Telegram (needs Docker, busybox).
 test-alerts:

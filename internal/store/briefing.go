@@ -45,11 +45,12 @@ type HostChanges struct {
 
 // BriefingFacts is the snapshot Compose turns into briefing text.
 type BriefingFacts struct {
-	Hosts      int
-	Online     int
-	Containers map[string]int // Docker state → count (current, not removed)
-	Items      []BriefingItem // open incidents and firing alerts since the cutoff
-	Changes    []HostChanges  // Hosts with changes since their newest snapshot; quiet Hosts are left out
+	Hosts       int
+	Online      int
+	Containers  map[string]int // Docker state → count (current, not removed)
+	Items       []BriefingItem // open incidents and firing alerts since the cutoff
+	Changes     []HostChanges  // Hosts with changes since their newest snapshot; quiet Hosts are left out
+	AutoUpdates int            // healthy policy runs since the cutoff
 }
 
 // BriefingOrgs returns every organisation with its time zone and briefing hour.
@@ -193,6 +194,13 @@ func (s *Store) BriefingFacts(ctx context.Context, orgID uuid.UUID, since time.T
 	if err := arows.Err(); err != nil {
 		return BriefingFacts{}, fmt.Errorf("store: BriefingFacts alerts: %w", err)
 	}
+
+	n, err := s.CountPolicyUpdates(ctx, orgID, since)
+	if err != nil {
+		// An extra, like the change report: the Briefing goes out without it.
+		slog.Warn("briefing: automatic updates unavailable", "err", err)
+	}
+	f.AutoUpdates = n
 
 	// The change report is an extra: a failure there must not stop the Briefing.
 	if err := s.briefingChanges(ctx, orgID, &f); err != nil {

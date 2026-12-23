@@ -169,6 +169,16 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if detail != "" {
 		return upRefused, detail
 	}
+	// After an earlier update the labels name the agent's own snapshot files.
+	// Use the files it recorded before that first change instead.
+	fromRecord := false
+	if m.ownSnapshotFiles(files) {
+		rec, err := m.loadProjectRecord(project)
+		if err != nil || rec.WorkingDir != labels.ComposeWorkingDir {
+			return upRefused, detailFilesUnknown
+		}
+		files, fromRecord = rec.ConfigFiles, true
+	}
 	wd, fileReals, detail := resolveProjectPaths(labels.ComposeWorkingDir, files)
 	if detail != "" {
 		return upRefused, detail
@@ -194,6 +204,9 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	vols := anonymousVolumes(ctr.Mounts)
 
 	configText, err := m.composeConfig(ctx, project, wd, fileReals)
+	if errors.Is(err, errRemoteResource) {
+		return upRefused, detailRemote
+	}
 	if err != nil {
 		return upFailed, "compose config failed: " + err.Error()
 	}
@@ -204,16 +217,15 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if v, exists := svc["build"]; exists && v != nil {
 		return upRefused, detailBuild
 	}
-	if image, _ := svc["image"].(string); !sameRepo(image, up.GetImageRef()) {
+	composeRef, _ := svc["image"].(string)
+	if !sameRepo(composeRef, up.GetImageRef()) {
 		return upRefused, "image ref does not match the compose service"
 	}
 	if driftReason(doc, svc, project, ctr) != "" {
 		return upRefused, detailDrift
 	}
-
-	m.emitUpdate(runID, upPulling, "pulling")
-	if err := m.cfg.Runner.Run(ctx, Cmd{Name: "docker", Args: []string{"pull", repo + "@" + candidate}}); err != nil {
-		return upFailed, "pull failed: " + err.Error()
+	if up.GetRequireHealthCheck() && noHealthCheck(ctr) {
+		return upRefused, "service has no health check"
 	}
 
 	// Register before Mkdir. A concurrent update of another project sweeps this
@@ -232,7 +244,41 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	if err := writeFile600(snap, []byte(configText)); err != nil {
 		return upFailed, "cannot write snapshot"
 	}
-	if err := writeFile600(over, overrideYAML(service, repo+"@"+candidate)); err != nil {
+	pinned := ""
+	if digestRE.MatchString(labels.HaetaePinnedDigest) {
+		pinned = repo + "@" + labels.HaetaePinnedDigest
+	}
+	note := m.inputsChanged(ctx, inputsCheck{
+		project: project, wd: wd, service: service, snapDir: snapDir, config: configText, svc: svc,
+		composeRef: composeRef, pinned: pinned, label: labels.ComposeConfigHash,
+	})
+	if ctx.Err() != nil {
+		return upFailed, "agent stopped"
+	}
+	// Nobody looks at a run a policy started, so it may change the image and
+	// nothing else. A person who asked for the update gets the note instead.
+	if up.GetRequireHealthCheck() && note != "" {
+		return upRefused, note
+	}
+
+	// The files are validated and the service is as the file says. Remember
+	// them before the first change; a later update needs them (see
+	// update_project.go). A record from labels that name the project's own
+	// files is renewed each time, so an edit of the project is picked up.
+	if !fromRecord {
+		// The resolved directory and files, not the labels: Compose is given the
+		// resolved directory and writes exactly that into the next label.
+		if err := m.saveProjectRecord(project, projectRecord{WorkingDir: wd, ConfigFiles: fileReals}); err != nil {
+			return upFailed, "cannot record the project files"
+		}
+	}
+
+	m.emitUpdate(runID, upPulling, "pulling")
+	if err := m.cfg.Runner.Run(ctx, Cmd{Name: "docker", Args: []string{"pull", repo + "@" + candidate}}); err != nil {
+		return upFailed, "pull failed: " + err.Error()
+	}
+
+	if err := writeFile600(over, overrideYAML(service, repo+"@"+candidate, composeRef)); err != nil {
 		return upFailed, "cannot write override"
 	}
 
@@ -249,16 +295,17 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 			if noCheck {
 				detail = "running, no health check"
 			}
-			return upHealthy, withVols(detail, vols)
+			return upHealthy, withVols(withNote(detail, note), vols)
 		}
 		startErr = verr
 	}
-	return m.rollback(ctx, runID, project, service, wd, snap, over, repo, running, timeout, vols, startErr)
+	phase, detail := m.rollback(ctx, runID, project, service, wd, snap, over, repo, composeRef, running, timeout, vols, startErr)
+	return phase, withNote(detail, note)
 }
 
 // rollback puts the previous digest back with the same compose up and checks
 // that every container of the service runs it and is healthy.
-func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, snap, over, repo, running string, timeout uint32, vols []string, startErr error) (agentv1.UpdatePhase, string) {
+func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, snap, over, repo, composeRef, running string, timeout uint32, vols []string, startErr error) (agentv1.UpdatePhase, string) {
 	m.emitUpdate(runID, upRolling, "start failed: "+startErr.Error())
 	// The update context may already be cancelled (agent stopping, or the
 	// deadline cut the up). Rollback still has to put the old digest back.
@@ -270,7 +317,7 @@ func (m *Manager) rollback(ctx context.Context, runID, project, service, wd, sna
 			return upRollbackFailed, withVols(bothErr(startErr, perr), vols)
 		}
 	}
-	if err := writeFile600(over, overrideYAML(service, pinned)); err != nil {
+	if err := writeFile600(over, overrideYAML(service, pinned, composeRef)); err != nil {
 		return upRollbackFailed, withVols(bothErr(startErr, err), vols)
 	}
 	if err := m.composeUp(rbCtx, project, wd, snap, over, service, timeout); err != nil {
@@ -308,7 +355,7 @@ func (m *Manager) composeConfig(ctx context.Context, project, wd string, files [
 		args = append(args, "-f", f)
 	}
 	args = append(args, "config", "--format", "json")
-	return m.runCollect(ctx, Cmd{Name: "docker", Args: args})
+	return m.runConfig(ctx, args)
 }
 
 func (m *Manager) composeUp(ctx context.Context, project, wd, snap, over, service string, timeout uint32) error {
@@ -630,9 +677,20 @@ func writeFile600(path string, data []byte) error {
 	return os.Chmod(path, 0o600)
 }
 
-func overrideYAML(service, image string) []byte {
+// imageRefLabel keeps the Compose file reference on a container that an update
+// pinned to a digest, so the image check can look for the next candidate.
+const (
+	imageRefLabel     = "io.haetae.image-ref"
+	pinnedDigestLabel = "io.haetae.pinned-digest"
+)
+
+func overrideYAML(service, image, ref string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "services:\n  %s:\n    image: %s\n    pull_policy: never\n", strconv.Quote(service), strconv.Quote(image))
+	if ref != "" {
+		_, digest, _ := strings.Cut(image, "@")
+		fmt.Fprintf(&b, "    labels:\n      %s: %s\n      %s: %s\n", strconv.Quote(imageRefLabel), strconv.Quote(ref), strconv.Quote(pinnedDigestLabel), strconv.Quote(digest))
+	}
 	return []byte(b.String())
 }
 
@@ -1073,12 +1131,16 @@ func addDev(dst map[string]struct{}, host, cont string) {
 	dst[host+"\x00"+cont] = struct{}{}
 }
 
+func noHealthCheck(d dockerapi.ContainerDetail) bool {
+	return d.State.Health == nil || d.State.Health.Status == "" || strings.EqualFold(d.State.Health.Status, "none")
+}
+
 func containerOK(d dockerapi.ContainerDetail) (ok, noCheck bool) {
 	status := strings.ToLower(d.State.Status)
 	if !d.State.Running && status != "running" {
 		return false, false
 	}
-	if d.State.Health == nil || d.State.Health.Status == "" || strings.EqualFold(d.State.Health.Status, "none") {
+	if noHealthCheck(d) {
 		return true, true
 	}
 	if strings.EqualFold(d.State.Health.Status, "healthy") {
