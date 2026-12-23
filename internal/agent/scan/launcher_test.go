@@ -47,6 +47,18 @@ func TestHelperProcess(t *testing.T) {
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(doc)
 		os.Exit(0)
+	case "lockfd": // fd 3 must be the scratch directory
+		var inherited, dir syscall.Stat_t
+		if err := syscall.Fstat(3, &inherited); err != nil {
+			fmt.Fprintln(os.Stderr, "fd 3:", err)
+			os.Exit(1)
+		}
+		if err := syscall.Stat(os.Getenv("TMPDIR"), &dir); err != nil || dir.Ino != inherited.Ino || dir.Dev != inherited.Dev {
+			fmt.Fprintln(os.Stderr, "fd 3 is not the scratch directory")
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(HelperDocument{ToolVersion: "test-1", ImageID: "sha256:abc"})
+		os.Exit(0)
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom")
 		os.Exit(1)
@@ -56,6 +68,12 @@ func TestHelperProcess(t *testing.T) {
 	case "toomany":
 		fmt.Fprintln(os.Stderr, "too many packages")
 		os.Exit(3)
+	case "hold": // report the scratch directory, then stay alive
+		if err := os.WriteFile(os.Getenv("HELPER_PIDFILE"), []byte(os.Getenv("TMPDIR")), 0o600); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	case "timeout":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
@@ -870,11 +888,12 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	if _, err := os.Stat(oldRun); !os.IsNotExist(err) {
 		t.Fatalf("stale run dir = %v, want removed", err)
 	}
-	if _, err := os.Stat(fresh); err != nil {
-		t.Fatalf("fresh scratch dir: %v", err)
+	// An agent that restarted during a scan leaves a directory of a few seconds.
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Fatalf("fresh scratch dir = %v, want removed", err)
 	}
-	if _, err := os.Stat(freshRun); err != nil {
-		t.Fatalf("fresh run dir: %v", err)
+	if _, err := os.Stat(freshRun); !os.IsNotExist(err) {
+		t.Fatalf("fresh run dir = %v, want removed", err)
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("non-matching dir: %v", err)
@@ -884,6 +903,147 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	}
 	if _, err := os.Stat(note); err != nil {
 		t.Fatalf("non-directory run-* entry: %v", err)
+	}
+}
+
+func TestLauncherSweepKeepsSymlinks(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "target")
+	inTarget := filepath.Join(target, "run-elsewhere")
+	if err := os.MkdirAll(inTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("entry", func(t *testing.T) {
+		l := &Launcher{TempDir: t.TempDir()}
+		link := filepath.Join(l.TempDir, "run-link")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		l.sweepStaleScratch()
+		for _, p := range []string{link, inTarget} {
+			if _, err := os.Lstat(p); err != nil {
+				t.Errorf("%s: %v, want kept", p, err)
+			}
+		}
+	})
+	t.Run("scratch directory", func(t *testing.T) {
+		l := &Launcher{TempDir: filepath.Join(t.TempDir(), "scan-tmp")}
+		if err := os.Symlink(target, l.TempDir); err != nil {
+			t.Fatal(err)
+		}
+		l.sweepStaleScratch()
+		if _, err := os.Stat(inTarget); err != nil {
+			t.Errorf("%v, want kept", err)
+		}
+	})
+}
+
+// waitForRunDir returns the scratch directory a "hold" helper reported.
+func waitForRunDir(t *testing.T, helperPath string) string {
+	t.Helper()
+	file := filepath.Join(filepath.Dir(helperPath), "pid")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(file); err == nil && len(raw) > 0 {
+			return string(raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("helper did not start")
+	return ""
+}
+
+func TestLauncherSweepKeepsDirectoryOfRunningScan(t *testing.T) {
+	scratch := t.TempDir()
+	first := launcherFor(t, "hold", "oom_kill 0\n", "1")
+	first.TempDir = scratch
+	first.Timeout = 30 * time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	req := imageReq(t, "alpine:3.20")
+	go func() {
+		defer close(done)
+		first.Run(ctx, req)
+	}()
+	defer func() { cancel(); <-done }()
+	dir := waitForRunDir(t, first.HelperPath)
+
+	second := launcherFor(t, "ok", "oom_kill 0\n", "1")
+	second.TempDir = scratch
+	if res := second.Run(context.Background(), imageReq(t, "alpine:3.20")); res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("directory of a running scan: %v, want kept", err)
+	}
+}
+
+// A helper that outlives its agent keeps its directory; once it is gone, the
+// next sweep of the same launcher removes the directory.
+func TestLauncherSweepWaitsForSurvivingHelper(t *testing.T) {
+	l := &Launcher{TempDir: t.TempDir()}
+	dir, lock, err := makeRunDir(l.TempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := exec.Command("sleep", "30")
+	helper.ExtraFiles = []*os.File{lock}
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = helper.Process.Kill() }()
+	// The agent is gone: only the helper's copy is left.
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l.sweepStaleScratch()
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("directory of a surviving helper: %v, want kept", err)
+	}
+	_ = helper.Process.Kill()
+	_ = helper.Wait()
+	l.sweepStaleScratch()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("directory after the helper exited: %v, want removed", err)
+	}
+}
+
+// The helper started by Run holds the lock itself, not only the agent.
+func TestLauncherHelperInheritsLock(t *testing.T) {
+	l := launcherFor(t, "lockfd", "oom_kill 0\n", "1")
+	l.TempDir = t.TempDir()
+	if res := l.Run(context.Background(), imageReq(t, "alpine:3.20")); res.Status != StatusOK {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+}
+
+func TestLauncherSweepRacesWithNewRuns(t *testing.T) {
+	l := &Launcher{TempDir: t.TempDir()}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				l.sweepStaleScratch()
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for range 200 {
+		dir, lock, err := makeRunDir(l.TempDir)
+		if err != nil {
+			// Losing every attempt is allowed under this constant sweeping;
+			// handing out a removed directory is not.
+			continue
+		}
+		time.Sleep(100 * time.Microsecond)
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("locked run directory: %v", err)
+		}
+		_ = lock.Close()
 	}
 }
 
