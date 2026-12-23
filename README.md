@@ -13,7 +13,9 @@ Haetae tells you what changed on your servers and what needs you: once a day, in
 
 ## What is it
 
-Haetae is for solo developers and small teams (2 to 10 people, 2 to 20 Linux servers) who run Docker Compose without Kubernetes or an ops person, and who today glue together a deploy tool, a monitoring stack and a scanner.
+Haetae is for solo developers and small teams (2 to 10 people, 2 to 20 Linux servers) who run Docker Compose without Kubernetes or an ops person. Today they deploy to those servers themselves and run a separate monitoring and scanning stack, or none.
+
+Haetae is one tool for deploying, monitoring, scanning and chat. A small agent on each server keeps watch; it only connects outward and opens no port of its own. Haetae is not a platform that hosts your apps, databases and domains. If nothing may run on your servers, a tool that runs only when you ask fits better.
 
 - **The problem:** running servers takes more attention than your product deserves.
 - **The promise:** a small agent on each server, one control plane you run with Docker Compose, and a chat that tells you what happened and why, with a link to the evidence behind every statement. If the data shows no cause, it says "cause not found".
