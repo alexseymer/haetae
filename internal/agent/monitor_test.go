@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"math"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +72,42 @@ func TestRelevantEvent(t *testing.T) {
 		if got := relevantEvent(action); got != want {
 			t.Errorf("relevantEvent(%q) = %v, want %v", action, got, want)
 		}
+	}
+}
+
+// A scan starts from OnRunning. The server drops the result of a container it
+// does not know, so the snapshot has to be queued by then.
+func TestSnapshotIsQueuedBeforeOnRunning(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/version"):
+			_, _ = io.WriteString(w, `{"Version":"1"}`)
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			_, _ = io.WriteString(w, `[{"Id":"c1","Names":["/web"],"State":"running"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	out := NewOutbox(1)
+	m := NewMonitor(MonitorConfig{DockerSocket: sock}, out, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	called := false
+	m.OnRunning = func(running map[string]string) {
+		called = true
+		snap := out.take().GetState()
+		if len(running) != 1 || len(snap.GetContainers()) != 1 || snap.GetContainers()[0].GetId() != "c1" {
+			t.Errorf("running=%v, queued snapshot=%v, want c1 in both", running, snap)
+		}
+	}
+	m.snapshot(context.Background())
+	if !called {
+		t.Fatal("OnRunning was not called")
 	}
 }

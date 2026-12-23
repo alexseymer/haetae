@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -350,6 +351,9 @@ func TestScanResultForAllContainersOfAnImage(t *testing.T) {
 	replace(org.ID, h.ID, "c1", "c2", "removed")
 	replace(org.ID, h.ID, "c1", "c2")
 	also := []store.ScannedContainer{{ContainerID: "c2", Image: "app:2"}, {ContainerID: "c2", Image: "app:2"}, {ContainerID: "c1", Image: "app:1"}, {ContainerID: "removed"}, {ContainerID: "foreign"}, {}}
+	if got, err := s.CurrentContainers(ctx, org.ID, h.ID, []string{"c1", "removed", "foreign", "", "unknown"}); err != nil || len(got) != 1 || !got["c1"] {
+		t.Fatalf("current containers = %v, %v, want c1", got, err)
+	}
 	check := func(status, errText string) {
 		t.Helper()
 		var ids []uuid.UUID

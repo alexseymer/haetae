@@ -373,3 +373,31 @@ func TestOutboxSbomLatestPerImage(t *testing.T) {
 		t.Fatalf("same scan_id should replace, Len=%d", n)
 	}
 }
+
+// A candidate and a local image can have the same digest; neither report
+// replaces the other. A dropped report fails for every container it covers.
+func TestOutboxSbomCandidateAndLocalImage(t *testing.T) {
+	o := NewOutbox(3)
+	local := bigSbom("local", "img", 1)
+	local.Trigger, local.AlsoContainers = "daily", []*agentv1.ScannedContainer{{ContainerId: "c2"}}
+	cand := bigSbom("cand", "img", 1)
+	cand.Trigger = "candidate"
+	o.PutSbom(local)
+	o.PutSbom(cand)
+	newer := bigSbom("newer", "img", 1)
+	newer.Trigger = "daily"
+	if n := o.Len(); n != 2 {
+		t.Fatalf("Len=%d, want both", n)
+	}
+	o.PutSbom(newer)
+	got := map[string]*agentv1.SbomReport{}
+	for _, r := range drainSboms(t, o) {
+		got[r.GetScanId()] = r
+	}
+	if len(got) != 3 || got["cand"].GetStatus() != "ok" || got["newer"].GetStatus() != "ok" {
+		t.Fatalf("reports=%v, want the candidate and the newer local one intact", got)
+	}
+	if r := got["local"]; r.GetStatus() != "failed" || len(r.GetAlsoContainers()) != 1 {
+		t.Fatalf("replaced report = %v, want failed for both containers", r)
+	}
+}

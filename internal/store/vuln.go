@@ -282,6 +282,27 @@ func (s *Store) ContainerBelongsToHost(ctx context.Context, orgID, hostID uuid.U
 	return n > 0, nil
 }
 
+// CurrentContainers returns which of containerIDs are current containers on
+// hostID in orgID.
+func (s *Store) CurrentContainers(ctx context.Context, orgID, hostID uuid.UUID, containerIDs []string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT container_id FROM containers
+		WHERE org_id = $1 AND host_id = $2 AND container_id = ANY($3) AND removed_at IS NULL`,
+		orgID, hostID, containerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("store: CurrentContainers: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("store: CurrentContainers: %w", err)
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // SaveSbom writes a successful scan, replaces the SBOM and packages for the image,
 // and prunes old scans. Findings are not touched. All work is one transaction.
 func (s *Store) SaveSbom(ctx context.Context, orgID uuid.UUID, in SaveSbomInput) (Scan, error) {

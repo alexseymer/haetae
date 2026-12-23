@@ -106,7 +106,10 @@ var triggerRank = map[string]int{TriggerDaily: 0, TriggerStart: 1, TriggerDeploy
 // merge adds the request prev, which waits for the same image, to j. One scan
 // then answers both.
 func (j job) merge(prev job) job {
-	j.also = append(append(slices.Clone(prev.also), containerInfo{ID: prev.containerID, Image: prev.image}), j.also...)
+	j.also = prev.also
+	if !slices.ContainsFunc(j.also, func(c containerInfo) bool { return c.ID == prev.containerID }) {
+		j.also = append(j.also, containerInfo{ID: prev.containerID, Image: prev.image})
+	}
 	if triggerRank[prev.trigger] > triggerRank[j.trigger] {
 		j.trigger = prev.trigger
 	}

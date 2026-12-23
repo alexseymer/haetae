@@ -493,15 +493,15 @@ message SbomPackage {
   string purl = 4;
 }
 
-// SbomReport is the result of one inventory run. status is one of
-// ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
-// and no packages: the server shows "scan failed", never "no vulnerabilities".
 // ScannedContainer is one more container that runs the scanned image.
 message ScannedContainer {
   string container_id = 1;
   string image = 2; // the reference this container was started with
 }
 
+// SbomReport is the result of one inventory run. status is one of
+// ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
+// and no packages: the server shows "scan failed", never "no vulnerabilities".
 message SbomReport {
   string scan_id = 1;
   string container_id = 2; // empty for candidate scans

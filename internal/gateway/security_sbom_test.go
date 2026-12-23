@@ -23,16 +23,16 @@ type fakeSbomStore struct {
 	rejectForeign bool
 }
 
-func (f *fakeSbomStore) ContainerBelongsToHost(_ context.Context, _, _ uuid.UUID, containerID string) (bool, error) {
+func (f *fakeSbomStore) CurrentContainers(_ context.Context, _, _ uuid.UUID, ids []string) (map[string]bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if containerID == "" {
-		return true, nil
+	out := map[string]bool{}
+	for _, id := range ids {
+		if f.belong[id] || (f.belong == nil && !f.rejectForeign) {
+			out[id] = true
+		}
 	}
-	if f.belong != nil {
-		return f.belong[containerID], nil
-	}
-	return !f.rejectForeign, nil
+	return out, nil
 }
 
 func (f *fakeSbomStore) SaveSbom(_ context.Context, _ uuid.UUID, in store.SaveSbomInput) (store.Scan, error) {
@@ -201,7 +201,7 @@ func TestHandleSbomReportSharedImage(t *testing.T) {
 		name, cid, wantCID, wantImage string
 		also                          []store.ScannedContainer
 	}{
-		{"asking container exists", "c0", "c0", "a:0", []store.ScannedContainer{{ContainerID: "gone2", Image: "a:2"}, {ContainerID: "c1", Image: "a:1"}, {ContainerID: "c2", Image: "a:2"}}},
+		{"asking container exists", "c0", "c0", "a:0", []store.ScannedContainer{{ContainerID: "c1", Image: "a:1"}, {ContainerID: "c2", Image: "a:2"}}},
 		{"asking container is gone", "gone", "c1", "a:1", []store.ScannedContainer{{ContainerID: "c2", Image: "a:2"}}},
 		{"candidate", "", "", "a:0", nil},
 	} {

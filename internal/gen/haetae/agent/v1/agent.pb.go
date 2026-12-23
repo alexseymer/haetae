@@ -3890,9 +3890,6 @@ func (x *SbomPackage) GetPurl() string {
 	return ""
 }
 
-// SbomReport is the result of one inventory run. status is one of
-// ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
-// and no packages: the server shows "scan failed", never "no vulnerabilities".
 // ScannedContainer is one more container that runs the scanned image.
 type ScannedContainer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3946,6 +3943,9 @@ func (x *ScannedContainer) GetImage() string {
 	return ""
 }
 
+// SbomReport is the result of one inventory run. status is one of
+// ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
+// and no packages: the server shows "scan failed", never "no vulnerabilities".
 type SbomReport struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ScanId          string                 `protobuf:"bytes,1,opt,name=scan_id,json=scanId,proto3" json:"scan_id,omitempty"`
