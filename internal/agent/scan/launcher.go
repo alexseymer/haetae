@@ -65,7 +65,7 @@ type Launcher struct {
 	Now func() time.Time
 	// memAvailable reads MemAvailable in bytes for the oom retry; tests replace it.
 	memAvailable func() (uint64, error)
-	// scratchOnce removes stale helper directories once, before the first run.
+	// scratchOnce removes leftover helper directories once, before the first run.
 	scratchOnce sync.Once
 }
 
@@ -409,13 +409,15 @@ func (l *Launcher) now() time.Time {
 }
 
 // sweepStaleScratch removes direct child directories of TempDir named
-// haetae-inventory-* or run-* that are older than one hour. Best effort:
-// errors are ignored. Files and any other name are left in place. This is
-// the backstop for an agent crash; a finished run removes its own run-*
-// directory immediately.
+// haetae-inventory-* or run-*. It runs once, before the first run of this
+// process: the state directory belongs to one agent, so whatever is there now
+// was left by a process that is gone. There is no age limit, because an agent
+// that restarts during a scan leaves a directory that is only seconds old and
+// can hold gigabytes. Best effort: errors are ignored. Files and any other
+// name are left in place. A finished run removes its own run-* directory
+// immediately.
 func (l *Launcher) sweepStaleScratch() {
 	root := filepath.Clean(l.TempDir)
-	cutoff := l.now().Add(-time.Hour)
 	for _, prefix := range []string{"haetae-inventory-", "run-"} {
 		matches, err := filepath.Glob(filepath.Join(root, prefix+"*"))
 		if err != nil {
@@ -430,9 +432,7 @@ func (l *Launcher) sweepStaleScratch() {
 			if err != nil || !st.IsDir() {
 				continue
 			}
-			if st.ModTime().Before(cutoff) {
-				_ = os.RemoveAll(m)
-			}
+			_ = os.RemoveAll(m)
 		}
 	}
 }

@@ -870,11 +870,12 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	if _, err := os.Stat(oldRun); !os.IsNotExist(err) {
 		t.Fatalf("stale run dir = %v, want removed", err)
 	}
-	if _, err := os.Stat(fresh); err != nil {
-		t.Fatalf("fresh scratch dir: %v", err)
+	// An agent that restarted during a scan leaves a directory of a few seconds.
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Fatalf("fresh scratch dir = %v, want removed", err)
 	}
-	if _, err := os.Stat(freshRun); err != nil {
-		t.Fatalf("fresh run dir: %v", err)
+	if _, err := os.Stat(freshRun); !os.IsNotExist(err) {
+		t.Fatalf("fresh run dir = %v, want removed", err)
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("non-matching dir: %v", err)
@@ -884,6 +885,16 @@ func TestLauncherSweepsStaleScratch(t *testing.T) {
 	}
 	if _, err := os.Stat(note); err != nil {
 		t.Fatalf("non-directory run-* entry: %v", err)
+	}
+	// Only before the first run: later directories belong to this process.
+	if err := os.MkdirAll(freshRun, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if res := l.Run(context.Background(), imageReq(t, "alpine:3.20")); res.Status != StatusOK {
+		t.Fatalf("second run: status=%s err=%s", res.Status, res.Error)
+	}
+	if _, err := os.Stat(freshRun); err != nil {
+		t.Fatalf("directory of a run in this process: %v", err)
 	}
 }
 
