@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,21 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 		RedactionBudget: 5 * time.Second,
 	})
 	ctx := context.Background()
+	// ownEvents are the stored events of this test's container. The agent
+	// follows every container on the Docker host, also those of test packages
+	// that run at the same time.
+	ownEvents := func(minLevel int16) (own []store.LogEvent) {
+		evs, err := e.st.ListLogEvents(ctx, e.org.ID, hostID, time.Now().Add(-time.Hour), time.Now().Add(time.Minute), minLevel, 100000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range evs {
+			if ev.ContainerID == cid {
+				own = append(own, ev)
+			}
+		}
+		return own
+	}
 
 	// 1. The routine info template turns green and the agent is told.
 	var greenAt time.Time
@@ -90,10 +106,13 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ids) > 0 && greenAt.IsZero() {
-			greenAt = time.Now()
+		for _, ev := range ownEvents(store.LevelInfo) {
+			if ev.Level == store.LevelInfo && slices.Contains(ids, ev.TemplateID) {
+				greenAt = time.Now()
+				return true
+			}
 		}
-		return len(ids) > 0
+		return false
 	})
 	t.Logf("MEASURE S5 first template judged green %s after the agent started (windows 1 s, judging every 1 s)", greenAt.Sub(agentStart).Round(time.Second))
 
@@ -118,11 +137,7 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 
 	// 4. Every warning and error is on the server (sum of merged counts).
 	sum := func(minLevel, maxLevel int16) (n int) {
-		evs, err := e.st.ListLogEvents(ctx, e.org.ID, hostID, time.Now().Add(-time.Hour), time.Now().Add(time.Minute), minLevel, 100000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, ev := range evs {
+		for _, ev := range ownEvents(minLevel) {
 			if ev.Level <= maxLevel {
 				n += ev.Count
 			}
@@ -168,10 +183,7 @@ func TestLogPipelineEndToEnd(t *testing.T) {
 		sum(store.LevelError, store.LevelFatal)+sum(store.LevelWarn, store.LevelWarn))
 
 	// 5. Merging: the stored info events carry counts, far fewer events than lines.
-	infoEvents, err := e.st.ListLogEvents(ctx, e.org.ID, hostID, time.Now().Add(-time.Hour), time.Now().Add(time.Minute), store.LevelInfo, 100000)
-	if err != nil {
-		t.Fatal(err)
-	}
+	infoEvents := ownEvents(store.LevelInfo)
 	infoSent, infoEventsN, maxCount := 0, 0, 0
 	for _, ev := range infoEvents {
 		if ev.Level == store.LevelInfo {
