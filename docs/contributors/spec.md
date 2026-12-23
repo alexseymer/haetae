@@ -6,22 +6,22 @@ Haetae is an AI operator that watches your Docker servers and reports back in ch
 
 ## Who the user is
 
-A solo developer or a team of 2 to 10 running 2 to 20 Linux servers with Docker Compose, without Kubernetes or an ops person. They deploy to those servers themselves (from Git, from a `compose.yaml` or by hand) and today either run a separate monitoring and scanning stack next to that, or run none. They want to work on their own product, not on running Docker.
+A solo developer or a team of 2 to 10 running 2 to 20 Linux servers with Docker Compose, without Kubernetes or an ops person. Today they deploy to those servers themselves, from Git, from a `compose.yaml` or by hand, and either run a separate monitoring and scanning stack next to that, or run none. They want to work on their own product, not on running Docker.
 
-Three things make a team this user, and not a team that another kind of tool serves better:
+Three things mark this user:
 
-- **They accept a small agent on each server.** It only connects outward and opens no port. They accept it because they want the servers watched all the time, with a record of what changed and the evidence for it, not a check that runs only when someone asks.
+- **They accept a small agent on each server.** It only connects outward and opens no port of its own. They accept it because they want the servers watched all the time, with a record of what changed, not a check that runs only when someone asks.
 - **They want one tool** that deploys, monitors, scans and talks to them in chat. They do not want to build an alerting stack first and put an assistant on top of it.
 - **They keep their own servers and their own Compose files.** They want help watching and running them, not a platform that hosts their apps, databases and domains for them.
 
 Not this user, so that the roadmap does not drift toward them:
 
-- A single homelab server where nothing may run on the host and a check runs only when asked.
+- Someone who will not run anything on the host and wants a check only when asked.
 - A team that already runs an alerting stack (Alertmanager, Grafana and the like) and wants only an explanation of its alerts.
 - A team that wants a platform to host many apps with their databases and domains from one UI.
 - Kubernetes or Swarm, and organisations that need SAML or SCIM first. Both are already under Out of scope.
 
-[How Haetae compares](https://github.com/alexseymer/haetae/blob/main/docs/concepts/comparison.md) says where another tool is the better pick, with a source for each statement.
+[How Haetae compares](https://github.com/alexseymer/haetae/blob/main/docs/concepts/comparison.md) covers Portainer and homebutler: where another tool is the better pick, with a source and a check date for each statement about that product.
 
 ## Exact input
 
