@@ -107,24 +107,7 @@ func scenarioFailedScan(t *testing.T, h *harness) {
 	_, cid := h.runContainer("failbase", "nginx:alpine")
 	short := shortCID(cid)
 	h.waitContainerInAPI(short, 45*time.Second)
-	waitFor(t, 2*time.Minute, "ok scan for failbase", func() bool {
-		var out struct {
-			Containers []map[string]any `json:"containers"`
-		}
-		status, _ := h.api(h.admin, "GET", "/api/hosts/"+h.hostID+"/vulnerabilities", nil, &out)
-		if status != 200 {
-			return false
-		}
-		for _, c := range out.Containers {
-			if !strings.HasPrefix(containerIDField(c), short) && !strings.HasPrefix(short, containerIDField(c)) {
-				continue
-			}
-			scan, _ := c["scan"].(map[string]any)
-			match, _ := c["match"].(map[string]any)
-			return scan["status"] == "ok" && match["status"] == "ok"
-		}
-		return false
-	})
+	h.waitScanOK(short, 2*time.Minute, "failbase", true)
 	var imageID string
 	{
 		var out struct {
@@ -329,23 +312,7 @@ func scenarioNewCVE(t *testing.T, h *harness) {
 	_, cid := h.runContainer("newcve", "nginx:alpine")
 	short := shortCID(cid)
 	h.waitContainerInAPI(short, 45*time.Second)
-	waitFor(t, 3*time.Minute, "ok scan before advisory", func() bool {
-		var out struct {
-			Containers []map[string]any `json:"containers"`
-		}
-		status, _ := h.api(h.admin, "GET", "/api/hosts/"+h.hostID+"/vulnerabilities", nil, &out)
-		if status != 200 {
-			return false
-		}
-		for _, c := range out.Containers {
-			if !strings.HasPrefix(containerIDField(c), short) && !strings.HasPrefix(short, containerIDField(c)) {
-				continue
-			}
-			scan, _ := c["scan"].(map[string]any)
-			return scan["status"] == "ok"
-		}
-		return false
-	})
+	h.waitScanOK(short, 3*time.Minute, "newcve", false)
 
 	doc := runInventory(t, h.inventoryBin, "nginx:alpine")
 	pkg, _, major, minor := pickAPKPackage(doc)

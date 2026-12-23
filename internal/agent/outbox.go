@@ -59,7 +59,12 @@ type sbomEntry struct {
 	stub bool
 }
 
+// sbomKey names the work a report is about. A candidate is read from the
+// registry and is other work than a local image, even with the same digest.
 func sbomKey(r *agentv1.SbomReport) string {
+	if r.GetTrigger() == "candidate" {
+		return "registry " + r.GetImageId()
+	}
 	if r.GetImageId() != "" {
 		return r.GetImageId()
 	}
@@ -78,6 +83,7 @@ func sbomStub(r *agentv1.SbomReport) *agentv1.SbomReport {
 		StartedUnixMs:  r.GetStartedUnixMs(),
 		FinishedUnixMs: r.GetFinishedUnixMs(),
 		SourceRef:      r.GetSourceRef(),
+		AlsoContainers: r.GetAlsoContainers(),
 	}
 }
 

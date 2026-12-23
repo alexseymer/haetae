@@ -221,10 +221,12 @@ func (m *Monitor) snapshot(ctx context.Context) {
 		}
 	}
 	m.running = running
+	// The snapshot goes out first: the server drops a scan result for a
+	// container it does not know yet.
+	m.out.PutSnapshot(snap)
 	if m.OnRunning != nil {
 		m.OnRunning(names)
 	}
-	m.out.PutSnapshot(snap)
 }
 
 func containerState(c dockerapi.ContainerSummary) *agentv1.ContainerState {

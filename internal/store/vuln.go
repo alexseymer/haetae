@@ -195,6 +195,12 @@ type ContainerFinding struct {
 	Finding     Finding
 }
 
+// ScannedContainer is one more container a scan result applies to.
+type ScannedContainer struct {
+	ContainerID string
+	Image       string
+}
+
 // SaveSbomInput is the validated payload for a successful inventory.
 type SaveSbomInput struct {
 	HostID          uuid.UUID
@@ -211,6 +217,7 @@ type SaveSbomInput struct {
 	DistroVersion   string
 	DistroIDLike    string
 	Packages        []SbomPackage
+	Also            []ScannedContainer // each gets its own scan row
 }
 
 // FailedScanInput records a non-ok inventory without touching findings.
@@ -227,6 +234,7 @@ type FailedScanInput struct {
 	SourceRef       string
 	StartedAt       *time.Time
 	FinishedAt      *time.Time
+	Also            []ScannedContainer // each gets its own scan row
 }
 
 // ErrInvalidSbom is returned for validation failures on SaveSbom / RecordFailedScan.
@@ -272,6 +280,27 @@ func (s *Store) ContainerBelongsToHost(ctx context.Context, orgID, hostID uuid.U
 		return false, fmt.Errorf("store: ContainerBelongsToHost: %w", err)
 	}
 	return n > 0, nil
+}
+
+// CurrentContainers returns which of containerIDs are current containers on
+// hostID in orgID.
+func (s *Store) CurrentContainers(ctx context.Context, orgID, hostID uuid.UUID, containerIDs []string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT container_id FROM containers
+		WHERE org_id = $1 AND host_id = $2 AND container_id = ANY($3) AND removed_at IS NULL`,
+		orgID, hostID, containerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("store: CurrentContainers: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("store: CurrentContainers: %w", err)
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // SaveSbom writes a successful scan, replaces the SBOM and packages for the image,
@@ -351,6 +380,9 @@ func (s *Store) SaveSbom(ctx context.Context, orgID uuid.UUID, in SaveSbomInput)
 	)
 	if err != nil {
 		return Scan{}, fmt.Errorf("store: SaveSbom insert scan: %w", err)
+	}
+	if err := copyScanTx(ctx, tx, sc, in.Also); err != nil {
+		return Scan{}, err
 	}
 
 	_, err = tx.Exec(ctx, `
@@ -465,6 +497,9 @@ func (s *Store) RecordFailedScan(ctx context.Context, orgID uuid.UUID, in Failed
 	if err != nil {
 		return Scan{}, fmt.Errorf("store: RecordFailedScan insert: %w", err)
 	}
+	if err := copyScanTx(ctx, tx, sc, in.Also); err != nil {
+		return Scan{}, err
+	}
 
 	if err := pruneScansTx(ctx, tx, orgID, in.HostID, in.ContainerID); err != nil {
 		return Scan{}, err
@@ -473,6 +508,41 @@ func (s *Store) RecordFailedScan(ctx context.Context, orgID uuid.UUID, in Failed
 		return Scan{}, fmt.Errorf("store: RecordFailedScan commit: %w", err)
 	}
 	return sc, nil
+}
+
+// copyScanTx gives the other containers of a scanned image their own row with
+// the result of sc. A container that is not a current container of the host is
+// left out.
+func copyScanTx(ctx context.Context, tx pgx.Tx, sc Scan, also []ScannedContainer) error {
+	done := map[string]bool{"": true, sc.ContainerID: true}
+	for _, c := range also {
+		if done[c.ContainerID] {
+			continue
+		}
+		done[c.ContainerID] = true
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO scans (
+				org_id, host_id, container_id, image, image_id, trigger, status, error,
+				tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at
+			)
+			SELECT s.org_id, s.host_id, c.container_id, $3, s.image_id, s.trigger, s.status, s.error,
+				s.tool_version, s.package_count, s.peak_memory_bytes, s.source_ref, s.created_at, s.started_at, s.finished_at
+			FROM scans s
+			JOIN containers c ON c.org_id = s.org_id AND c.host_id = s.host_id
+			WHERE s.id = $1 AND c.container_id = $2 AND c.removed_at IS NULL`,
+			sc.ID, c.ContainerID, clipVuln(c.Image, MaxVulnStringBytes),
+		)
+		if err != nil {
+			return fmt.Errorf("store: copy scan: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		if err := pruneScansTx(ctx, tx, sc.OrgID, sc.HostID, c.ContainerID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func pruneScansTx(ctx context.Context, tx pgx.Tx, orgID, hostID uuid.UUID, containerID string) error {

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,16 +23,16 @@ type fakeSbomStore struct {
 	rejectForeign bool
 }
 
-func (f *fakeSbomStore) ContainerBelongsToHost(_ context.Context, _, _ uuid.UUID, containerID string) (bool, error) {
+func (f *fakeSbomStore) CurrentContainers(_ context.Context, _, _ uuid.UUID, ids []string) (map[string]bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if containerID == "" {
-		return true, nil
+	out := map[string]bool{}
+	for _, id := range ids {
+		if f.belong[id] || (f.belong == nil && !f.rejectForeign) {
+			out[id] = true
+		}
 	}
-	if f.belong != nil {
-		return f.belong[containerID], nil
-	}
-	return !f.rejectForeign, nil
+	return out, nil
 }
 
 func (f *fakeSbomStore) SaveSbom(_ context.Context, _ uuid.UUID, in store.SaveSbomInput) (store.Scan, error) {
@@ -191,5 +192,40 @@ func TestHandleSbomReportRateLimited(t *testing.T) {
 	defer st.mu.Unlock()
 	if len(st.failed) > 3 || s.droppedSecurity.Load() < 7 {
 		t.Fatalf("recorded=%d dropped=%d", len(st.failed), s.droppedSecurity.Load())
+	}
+}
+
+func TestHandleSbomReportSharedImage(t *testing.T) {
+	also := []*agentv1.ScannedContainer{{ContainerId: "gone2", Image: "a:2"}, {}, {ContainerId: "c1", Image: "a:1"}, {ContainerId: "c2", Image: "a:2"}}
+	for _, tc := range []struct {
+		name, cid, wantCID, wantImage string
+		also                          []store.ScannedContainer
+	}{
+		{"asking container exists", "c0", "c0", "a:0", []store.ScannedContainer{{ContainerID: "c1", Image: "a:1"}, {ContainerID: "c2", Image: "a:2"}}},
+		{"asking container is gone", "gone", "c1", "a:1", []store.ScannedContainer{{ContainerID: "c2", Image: "a:2"}}},
+		{"candidate", "", "", "a:0", nil},
+	} {
+		for _, status := range []string{store.ScanOK, store.ScanOOM} {
+			t.Run(tc.name+" "+status, func(t *testing.T) {
+				st := &fakeSbomStore{belong: map[string]bool{"c0": true, "c1": true, "c2": true}}
+				g := &Gateway{log: slog.Default(), sbomStore: st}
+				g.handleSbomReport(context.Background(), &session{hostID: uuid.New(), orgID: uuid.New()}, &agentv1.SbomReport{
+					ContainerId: tc.cid, Image: "a:0", ImageId: "sha256:a", Trigger: "daily", Status: status, Error: "x", AlsoContainers: also,
+				})
+				var cid, image string
+				var got []store.ScannedContainer
+				switch {
+				case len(st.saved) == 1 && len(st.failed) == 0 && status == store.ScanOK:
+					cid, image, got = st.saved[0].ContainerID, st.saved[0].Image, st.saved[0].Also
+				case len(st.failed) == 1 && len(st.saved) == 0 && status != store.ScanOK:
+					cid, image, got = st.failed[0].ContainerID, st.failed[0].Image, st.failed[0].Also
+				default:
+					t.Fatalf("saved=%v failed=%v", st.saved, st.failed)
+				}
+				if cid != tc.wantCID || image != tc.wantImage || !slices.Equal(got, tc.also) {
+					t.Fatalf("stored %q %q also %v, want %q %q also %v", cid, image, got, tc.wantCID, tc.wantImage, tc.also)
+				}
+			})
+		}
 	}
 }

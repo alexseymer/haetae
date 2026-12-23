@@ -493,6 +493,12 @@ message SbomPackage {
   string purl = 4;
 }
 
+// ScannedContainer is one more container that runs the scanned image.
+message ScannedContainer {
+  string container_id = 1;
+  string image = 2; // the reference this container was started with
+}
+
 // SbomReport is the result of one inventory run. status is one of
 // ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
 // and no packages: the server shows "scan failed", never "no vulnerabilities".
@@ -513,6 +519,9 @@ message SbomReport {
   string distro_id_like = 14;
   repeated SbomPackage packages = 15; // at most 20000
   string source_ref = 16;             // registry ref for candidate scans
+  // The other containers this result applies to: an image is scanned once,
+  // however many containers run it. At most 500; not set for candidate scans.
+  repeated ScannedContainer also_containers = 17;
 }
 
 message Misconfig {
