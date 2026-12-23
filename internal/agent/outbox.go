@@ -78,6 +78,7 @@ func sbomStub(r *agentv1.SbomReport) *agentv1.SbomReport {
 		StartedUnixMs:  r.GetStartedUnixMs(),
 		FinishedUnixMs: r.GetFinishedUnixMs(),
 		SourceRef:      r.GetSourceRef(),
+		AlsoContainers: r.GetAlsoContainers(),
 	}
 }
 

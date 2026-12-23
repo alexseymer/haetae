@@ -539,6 +539,36 @@ func insecureClient(t *testing.T) *http.Client {
 	}
 }
 
+// waitScanOK waits until the latest scan of a container is ok, and its match
+// too when withMatch is set. A timeout shows what the server said last.
+func (h *harness) waitScanOK(cidPrefix string, timeout time.Duration, what string, withMatch bool) {
+	h.t.Helper()
+	last := "no answer from the API"
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		var out struct {
+			Containers []map[string]any `json:"containers"`
+		}
+		status, _ := h.api(h.admin, "GET", "/api/hosts/"+h.hostID+"/vulnerabilities", nil, &out)
+		if status != 200 {
+			last = fmt.Sprintf("HTTP %d", status)
+			continue
+		}
+		last = fmt.Sprintf("container not among %d", len(out.Containers))
+		for _, c := range out.Containers {
+			if !strings.HasPrefix(containerIDField(c), cidPrefix) {
+				continue
+			}
+			scan, _ := c["scan"].(map[string]any)
+			match, _ := c["match"].(map[string]any)
+			last = fmt.Sprintf("scan=%v match=%v", scan, match)
+			if scan["status"] == "ok" && (!withMatch || match["status"] == "ok") {
+				return
+			}
+		}
+	}
+	h.t.Fatalf("timed out after %s waiting for ok scan of %s; last: %s", timeout, what, last)
+}
+
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

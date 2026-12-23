@@ -3893,6 +3893,59 @@ func (x *SbomPackage) GetPurl() string {
 // SbomReport is the result of one inventory run. status is one of
 // ok, failed, timeout, oom, unsupported. Anything but ok must carry an error
 // and no packages: the server shows "scan failed", never "no vulnerabilities".
+// ScannedContainer is one more container that runs the scanned image.
+type ScannedContainer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ContainerId   string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Image         string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"` // the reference this container was started with
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScannedContainer) Reset() {
+	*x = ScannedContainer{}
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScannedContainer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScannedContainer) ProtoMessage() {}
+
+func (x *ScannedContainer) ProtoReflect() protoreflect.Message {
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScannedContainer.ProtoReflect.Descriptor instead.
+func (*ScannedContainer) Descriptor() ([]byte, []int) {
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ScannedContainer) GetContainerId() string {
+	if x != nil {
+		return x.ContainerId
+	}
+	return ""
+}
+
+func (x *ScannedContainer) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
 type SbomReport struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ScanId          string                 `protobuf:"bytes,1,opt,name=scan_id,json=scanId,proto3" json:"scan_id,omitempty"`
@@ -3911,13 +3964,16 @@ type SbomReport struct {
 	DistroIdLike    string                 `protobuf:"bytes,14,opt,name=distro_id_like,json=distroIdLike,proto3" json:"distro_id_like,omitempty"`
 	Packages        []*SbomPackage         `protobuf:"bytes,15,rep,name=packages,proto3" json:"packages,omitempty"`                    // at most 20000
 	SourceRef       string                 `protobuf:"bytes,16,opt,name=source_ref,json=sourceRef,proto3" json:"source_ref,omitempty"` // registry ref for candidate scans
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The other containers this result applies to: an image is scanned once,
+	// however many containers run it. At most 500; not set for candidate scans.
+	AlsoContainers []*ScannedContainer `protobuf:"bytes,17,rep,name=also_containers,json=alsoContainers,proto3" json:"also_containers,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SbomReport) Reset() {
 	*x = SbomReport{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3929,7 +3985,7 @@ func (x *SbomReport) String() string {
 func (*SbomReport) ProtoMessage() {}
 
 func (x *SbomReport) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[45]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3942,7 +3998,7 @@ func (x *SbomReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SbomReport.ProtoReflect.Descriptor instead.
 func (*SbomReport) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{45}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SbomReport) GetScanId() string {
@@ -4057,6 +4113,13 @@ func (x *SbomReport) GetSourceRef() string {
 	return ""
 }
 
+func (x *SbomReport) GetAlsoContainers() []*ScannedContainer {
+	if x != nil {
+		return x.AlsoContainers
+	}
+	return nil
+}
+
 type Misconfig struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ContainerId string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"` // empty for host-level findings
@@ -4071,7 +4134,7 @@ type Misconfig struct {
 
 func (x *Misconfig) Reset() {
 	*x = Misconfig{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4083,7 +4146,7 @@ func (x *Misconfig) String() string {
 func (*Misconfig) ProtoMessage() {}
 
 func (x *Misconfig) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[46]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4096,7 +4159,7 @@ func (x *Misconfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Misconfig.ProtoReflect.Descriptor instead.
 func (*Misconfig) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{46}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *Misconfig) GetContainerId() string {
@@ -4138,7 +4201,7 @@ type ConntrackStatus struct {
 
 func (x *ConntrackStatus) Reset() {
 	*x = ConntrackStatus{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4150,7 +4213,7 @@ func (x *ConntrackStatus) String() string {
 func (*ConntrackStatus) ProtoMessage() {}
 
 func (x *ConntrackStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[47]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4163,7 +4226,7 @@ func (x *ConntrackStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConntrackStatus.ProtoReflect.Descriptor instead.
 func (*ConntrackStatus) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{47}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ConntrackStatus) GetState() string {
@@ -4200,7 +4263,7 @@ type SecurityReport struct {
 
 func (x *SecurityReport) Reset() {
 	*x = SecurityReport{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4212,7 +4275,7 @@ func (x *SecurityReport) String() string {
 func (*SecurityReport) ProtoMessage() {}
 
 func (x *SecurityReport) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[48]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4225,7 +4288,7 @@ func (x *SecurityReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityReport.ProtoReflect.Descriptor instead.
 func (*SecurityReport) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{48}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SecurityReport) GetTakenUnixMs() int64 {
@@ -4262,7 +4325,7 @@ type OutboundConn struct {
 
 func (x *OutboundConn) Reset() {
 	*x = OutboundConn{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4274,7 +4337,7 @@ func (x *OutboundConn) String() string {
 func (*OutboundConn) ProtoMessage() {}
 
 func (x *OutboundConn) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[49]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4287,7 +4350,7 @@ func (x *OutboundConn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutboundConn.ProtoReflect.Descriptor instead.
 func (*OutboundConn) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{49}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *OutboundConn) GetContainerId() string {
@@ -4337,7 +4400,7 @@ type OutboundBatch struct {
 
 func (x *OutboundBatch) Reset() {
 	*x = OutboundBatch{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4349,7 +4412,7 @@ func (x *OutboundBatch) String() string {
 func (*OutboundBatch) ProtoMessage() {}
 
 func (x *OutboundBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[50]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4362,7 +4425,7 @@ func (x *OutboundBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutboundBatch.ProtoReflect.Descriptor instead.
 func (*OutboundBatch) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{50}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *OutboundBatch) GetWindowStartUnixMs() int64 {
@@ -4410,7 +4473,7 @@ type ImageCandidate struct {
 
 func (x *ImageCandidate) Reset() {
 	*x = ImageCandidate{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4422,7 +4485,7 @@ func (x *ImageCandidate) String() string {
 func (*ImageCandidate) ProtoMessage() {}
 
 func (x *ImageCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[51]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4435,7 +4498,7 @@ func (x *ImageCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCandidate.ProtoReflect.Descriptor instead.
 func (*ImageCandidate) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{51}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ImageCandidate) GetContainerId() string {
@@ -4510,7 +4573,7 @@ type ImageCandidates struct {
 
 func (x *ImageCandidates) Reset() {
 	*x = ImageCandidates{}
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4522,7 +4585,7 @@ func (x *ImageCandidates) String() string {
 func (*ImageCandidates) ProtoMessage() {}
 
 func (x *ImageCandidates) ProtoReflect() protoreflect.Message {
-	mi := &file_haetae_agent_v1_agent_proto_msgTypes[52]
+	mi := &file_haetae_agent_v1_agent_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4535,7 +4598,7 @@ func (x *ImageCandidates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageCandidates.ProtoReflect.Descriptor instead.
 func (*ImageCandidates) Descriptor() ([]byte, []int) {
-	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{52}
+	return file_haetae_agent_v1_agent_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ImageCandidates) GetCandidates() []*ImageCandidate {
@@ -4831,7 +4894,10 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
 	"\x04type\x18\x03 \x01(\tR\x04type\x12\x12\n" +
-	"\x04purl\x18\x04 \x01(\tR\x04purl\"\xa9\x04\n" +
+	"\x04purl\x18\x04 \x01(\tR\x04purl\"K\n" +
+	"\x10ScannedContainer\x12!\n" +
+	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x14\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\"\xf5\x04\n" +
 	"\n" +
 	"SbomReport\x12\x17\n" +
 	"\ascan_id\x18\x01 \x01(\tR\x06scanId\x12!\n" +
@@ -4852,7 +4918,8 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x0edistro_id_like\x18\x0e \x01(\tR\fdistroIdLike\x128\n" +
 	"\bpackages\x18\x0f \x03(\v2\x1c.haetae.agent.v1.SbomPackageR\bpackages\x12\x1d\n" +
 	"\n" +
-	"source_ref\x18\x10 \x01(\tR\tsourceRef\"v\n" +
+	"source_ref\x18\x10 \x01(\tR\tsourceRef\x12J\n" +
+	"\x0falso_containers\x18\x11 \x03(\v2!.haetae.agent.v1.ScannedContainerR\x0ealsoContainers\"v\n" +
 	"\tMisconfig\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
@@ -4947,7 +5014,7 @@ func file_haetae_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_haetae_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_haetae_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_haetae_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_haetae_agent_v1_agent_proto_goTypes = []any{
 	(Authorization)(0),               // 0: haetae.agent.v1.Authorization
 	(LogLevel)(0),                    // 1: haetae.agent.v1.LogLevel
@@ -4998,14 +5065,15 @@ var file_haetae_agent_v1_agent_proto_goTypes = []any{
 	(*UpdateService)(nil),            // 46: haetae.agent.v1.UpdateService
 	(*UpdateEvent)(nil),              // 47: haetae.agent.v1.UpdateEvent
 	(*SbomPackage)(nil),              // 48: haetae.agent.v1.SbomPackage
-	(*SbomReport)(nil),               // 49: haetae.agent.v1.SbomReport
-	(*Misconfig)(nil),                // 50: haetae.agent.v1.Misconfig
-	(*ConntrackStatus)(nil),          // 51: haetae.agent.v1.ConntrackStatus
-	(*SecurityReport)(nil),           // 52: haetae.agent.v1.SecurityReport
-	(*OutboundConn)(nil),             // 53: haetae.agent.v1.OutboundConn
-	(*OutboundBatch)(nil),            // 54: haetae.agent.v1.OutboundBatch
-	(*ImageCandidate)(nil),           // 55: haetae.agent.v1.ImageCandidate
-	(*ImageCandidates)(nil),          // 56: haetae.agent.v1.ImageCandidates
+	(*ScannedContainer)(nil),         // 49: haetae.agent.v1.ScannedContainer
+	(*SbomReport)(nil),               // 50: haetae.agent.v1.SbomReport
+	(*Misconfig)(nil),                // 51: haetae.agent.v1.Misconfig
+	(*ConntrackStatus)(nil),          // 52: haetae.agent.v1.ConntrackStatus
+	(*SecurityReport)(nil),           // 53: haetae.agent.v1.SecurityReport
+	(*OutboundConn)(nil),             // 54: haetae.agent.v1.OutboundConn
+	(*OutboundBatch)(nil),            // 55: haetae.agent.v1.OutboundBatch
+	(*ImageCandidate)(nil),           // 56: haetae.agent.v1.ImageCandidate
+	(*ImageCandidates)(nil),          // 57: haetae.agent.v1.ImageCandidates
 }
 var file_haetae_agent_v1_agent_proto_depIdxs = []int32{
 	6,  // 0: haetae.agent.v1.EnrollRequest.host:type_name -> haetae.agent.v1.HostInfo
@@ -5018,10 +5086,10 @@ var file_haetae_agent_v1_agent_proto_depIdxs = []int32{
 	38, // 7: haetae.agent.v1.ConnectRequest.deploy_event:type_name -> haetae.agent.v1.DeployEvent
 	39, // 8: haetae.agent.v1.ConnectRequest.deploy_log:type_name -> haetae.agent.v1.DeployLog
 	40, // 9: haetae.agent.v1.ConnectRequest.branch_update:type_name -> haetae.agent.v1.BranchUpdate
-	49, // 10: haetae.agent.v1.ConnectRequest.sbom_report:type_name -> haetae.agent.v1.SbomReport
-	52, // 11: haetae.agent.v1.ConnectRequest.security_report:type_name -> haetae.agent.v1.SecurityReport
-	54, // 12: haetae.agent.v1.ConnectRequest.outbound_batch:type_name -> haetae.agent.v1.OutboundBatch
-	56, // 13: haetae.agent.v1.ConnectRequest.image_candidates:type_name -> haetae.agent.v1.ImageCandidates
+	50, // 10: haetae.agent.v1.ConnectRequest.sbom_report:type_name -> haetae.agent.v1.SbomReport
+	53, // 11: haetae.agent.v1.ConnectRequest.security_report:type_name -> haetae.agent.v1.SecurityReport
+	55, // 12: haetae.agent.v1.ConnectRequest.outbound_batch:type_name -> haetae.agent.v1.OutboundBatch
+	57, // 13: haetae.agent.v1.ConnectRequest.image_candidates:type_name -> haetae.agent.v1.ImageCandidates
 	10, // 14: haetae.agent.v1.ConnectRequest.renew_certificate:type_name -> haetae.agent.v1.RenewCertificateRequest
 	47, // 15: haetae.agent.v1.ConnectRequest.update_event:type_name -> haetae.agent.v1.UpdateEvent
 	13, // 16: haetae.agent.v1.ConnectResponse.welcome:type_name -> haetae.agent.v1.Welcome
@@ -5061,19 +5129,20 @@ var file_haetae_agent_v1_agent_proto_depIdxs = []int32{
 	42, // 50: haetae.agent.v1.WatchSet.branches:type_name -> haetae.agent.v1.WatchedBranch
 	3,  // 51: haetae.agent.v1.UpdateEvent.phase:type_name -> haetae.agent.v1.UpdatePhase
 	48, // 52: haetae.agent.v1.SbomReport.packages:type_name -> haetae.agent.v1.SbomPackage
-	50, // 53: haetae.agent.v1.SecurityReport.misconfigs:type_name -> haetae.agent.v1.Misconfig
-	51, // 54: haetae.agent.v1.SecurityReport.conntrack:type_name -> haetae.agent.v1.ConntrackStatus
-	53, // 55: haetae.agent.v1.OutboundBatch.conns:type_name -> haetae.agent.v1.OutboundConn
-	55, // 56: haetae.agent.v1.ImageCandidates.candidates:type_name -> haetae.agent.v1.ImageCandidate
-	4,  // 57: haetae.agent.v1.AgentGatewayService.Enroll:input_type -> haetae.agent.v1.EnrollRequest
-	7,  // 58: haetae.agent.v1.AgentGatewayService.Connect:input_type -> haetae.agent.v1.ConnectRequest
-	5,  // 59: haetae.agent.v1.AgentGatewayService.Enroll:output_type -> haetae.agent.v1.EnrollResponse
-	8,  // 60: haetae.agent.v1.AgentGatewayService.Connect:output_type -> haetae.agent.v1.ConnectResponse
-	59, // [59:61] is the sub-list for method output_type
-	57, // [57:59] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	49, // 53: haetae.agent.v1.SbomReport.also_containers:type_name -> haetae.agent.v1.ScannedContainer
+	51, // 54: haetae.agent.v1.SecurityReport.misconfigs:type_name -> haetae.agent.v1.Misconfig
+	52, // 55: haetae.agent.v1.SecurityReport.conntrack:type_name -> haetae.agent.v1.ConntrackStatus
+	54, // 56: haetae.agent.v1.OutboundBatch.conns:type_name -> haetae.agent.v1.OutboundConn
+	56, // 57: haetae.agent.v1.ImageCandidates.candidates:type_name -> haetae.agent.v1.ImageCandidate
+	4,  // 58: haetae.agent.v1.AgentGatewayService.Enroll:input_type -> haetae.agent.v1.EnrollRequest
+	7,  // 59: haetae.agent.v1.AgentGatewayService.Connect:input_type -> haetae.agent.v1.ConnectRequest
+	5,  // 60: haetae.agent.v1.AgentGatewayService.Enroll:output_type -> haetae.agent.v1.EnrollResponse
+	8,  // 61: haetae.agent.v1.AgentGatewayService.Connect:output_type -> haetae.agent.v1.ConnectResponse
+	60, // [60:62] is the sub-list for method output_type
+	58, // [58:60] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_haetae_agent_v1_agent_proto_init() }
@@ -5134,7 +5203,7 @@ func file_haetae_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_haetae_agent_v1_agent_proto_rawDesc), len(file_haetae_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -329,3 +329,65 @@ func TestImageUpdatesOfRemovedContainersAreNotListed(t *testing.T) {
 		t.Fatalf("decision of the removed container = %+v, %v, want kept", u, err)
 	}
 }
+
+// One scan of an image gives every container that runs it a result.
+func TestScanResultForAllContainersOfAnImage(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.New(t)
+	org, h := seedOrgHost(t, s)
+	otherOrg, otherHost := seedOrgHost(t, s)
+	replace := func(org, host uuid.UUID, ids ...string) {
+		t.Helper()
+		var cs []store.Container
+		for _, id := range ids {
+			cs = append(cs, store.Container{ContainerID: id, Name: id})
+		}
+		if err := s.ReplaceContainers(ctx, org, host, cs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(otherOrg.ID, otherHost.ID, "foreign")
+	replace(org.ID, h.ID, "c1", "c2", "removed")
+	replace(org.ID, h.ID, "c1", "c2")
+	also := []store.ScannedContainer{{ContainerID: "c2", Image: "app:2"}, {ContainerID: "c2", Image: "app:2"}, {ContainerID: "c1", Image: "app:1"}, {ContainerID: "removed"}, {ContainerID: "foreign"}, {}}
+	check := func(status, errText string) {
+		t.Helper()
+		var ids []uuid.UUID
+		for id, image := range map[string]string{"c1": "app:1", "c2": "app:2"} {
+			sc, err := s.LatestScanForContainer(ctx, org.ID, h.ID, id)
+			if err != nil || sc.Status != status || sc.Error != errText || sc.Image != image || sc.ImageID != "sha256:a" || sc.Trigger != "daily" {
+				t.Errorf("%s: %+v, %v, want %s %q", id, sc, err, status, errText)
+			}
+			ids = append(ids, sc.ID)
+		}
+		if ids[0] == ids[1] {
+			t.Error("containers share one scan row")
+		}
+		for _, id := range []string{"removed", "foreign", ""} {
+			if sc, err := s.LatestScanForContainer(ctx, org.ID, h.ID, id); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("%q has a scan: %+v, %v", id, sc, err)
+			}
+		}
+	}
+	at := time.Now().Add(-time.Minute)
+	if _, err := s.SaveSbom(ctx, org.ID, store.SaveSbomInput{
+		HostID: h.ID, ContainerID: "c1", Image: "app:1", ImageID: "sha256:a", Trigger: "daily", FinishedAt: &at, Also: also,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("ok", "")
+	for range store.MaxScansPerContainer + 1 {
+		at = at.Add(time.Second)
+		if _, err := s.RecordFailedScan(ctx, org.ID, store.FailedScanInput{
+			HostID: h.ID, ContainerID: "c1", Image: "app:1", ImageID: "sha256:a", Trigger: "daily", Status: "oom", Error: "too big", FinishedAt: &at, Also: also,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("oom", "too big")
+	for _, id := range []string{"c1", "c2"} {
+		if _, err := s.LatestOKScanForContainer(ctx, org.ID, h.ID, id); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s: old scans are not pruned: %v", id, err)
+		}
+	}
+}

@@ -83,23 +83,33 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 		g.log.Warn("sbom report: bad trigger", "host_id", s.hostID, "trigger", r.GetTrigger())
 		return
 	}
-	cid := clip(r.GetContainerId())
-	if cid != "" {
+	cid, image := clip(r.GetContainerId()), clip(r.GetImage())
+	var also []store.ScannedContainer
+	if cid != "" { // a candidate scan is about an image no container runs yet
+		also = scannedContainers(r)
+	}
+	// The container that asked for the scan can be gone by now. The result
+	// still applies to the others, so the first one that exists takes its place.
+	for cid != "" {
 		ok, err := st.ContainerBelongsToHost(ctx, s.orgID, s.hostID, cid)
 		if err != nil {
 			g.log.Error("sbom report: container check", "err", err)
 			return
 		}
-		if !ok {
+		if ok {
+			break
+		}
+		if len(also) == 0 {
 			g.log.Warn("sbom report: foreign container", "host_id", s.hostID, "container_id", cid)
 			return
 		}
+		cid, image, also = also[0].ContainerID, also[0].Image, also[1:]
 	}
 
 	if len(r.GetPackages()) > maxSbomPackages {
 		g.log.Warn("sbom report: too many packages", "host_id", s.hostID, "n", len(r.GetPackages()))
 		_, _ = st.RecordFailedScan(ctx, s.orgID, store.FailedScanInput{
-			HostID: s.hostID, ContainerID: clip(r.GetContainerId()), Image: clip(r.GetImage()),
+			HostID: s.hostID, ContainerID: cid, Image: image, Also: also,
 			ImageID: clip(r.GetImageId()), Trigger: trigger, Status: store.ScanFailed,
 			Error: "package count exceeds 20000", ToolVersion: clip(r.GetToolVersion()),
 			PeakMemoryBytes: r.GetPeakMemoryBytes(), SourceRef: clip(r.GetSourceRef()),
@@ -114,7 +124,7 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 			errText = "scan failed"
 		}
 		_, err := st.RecordFailedScan(ctx, s.orgID, store.FailedScanInput{
-			HostID: s.hostID, ContainerID: cid, Image: clip(r.GetImage()),
+			HostID: s.hostID, ContainerID: cid, Image: image, Also: also,
 			ImageID: clip(r.GetImageId()), Trigger: trigger, Status: status,
 			Error: errText, ToolVersion: clip(r.GetToolVersion()),
 			PeakMemoryBytes: r.GetPeakMemoryBytes(), SourceRef: clip(r.GetSourceRef()),
@@ -134,7 +144,7 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 		})
 	}
 	_, err := st.SaveSbom(ctx, s.orgID, store.SaveSbomInput{
-		HostID: s.hostID, ContainerID: cid, Image: clip(r.GetImage()),
+		HostID: s.hostID, ContainerID: cid, Image: image, Also: also,
 		ImageID: clip(r.GetImageId()), Trigger: trigger, ToolVersion: clip(r.GetToolVersion()),
 		PeakMemoryBytes: r.GetPeakMemoryBytes(), SourceRef: clip(r.GetSourceRef()),
 		StartedAt: unixMs(r.GetStartedUnixMs()), FinishedAt: unixMs(r.GetFinishedUnixMs()),
@@ -162,6 +172,21 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 			g.log.Error("sbom report: mark match pending", "err", err)
 		}
 	}
+}
+
+// scannedContainers returns the other containers of a report, bounded and
+// without empty ids.
+func scannedContainers(r *agentv1.SbomReport) []store.ScannedContainer {
+	var out []store.ScannedContainer
+	for _, c := range r.GetAlsoContainers() {
+		if len(out) == maxContainersPerSnapshot {
+			break
+		}
+		if id := clip(c.GetContainerId()); id != "" {
+			out = append(out, store.ScannedContainer{ContainerID: id, Image: clip(c.GetImage())})
+		}
+	}
+	return out
 }
 
 // MatchWorker is a bounded queue that matches SBOMs off the receive path.

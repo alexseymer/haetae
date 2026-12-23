@@ -3,8 +3,10 @@ package scan
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ const (
 	maxPackagesReport = 20000
 	syncTimeout       = 30 * time.Second
 	freeMemPackages   = 1000
+	maxAlsoContainers = 500 // the server stores at most this many containers per host
 )
 
 // Reporter sends completed SbomReports (implemented by the agent outbox).
@@ -57,7 +60,7 @@ type Scanner struct {
 
 	mu        sync.Mutex
 	queue     []job
-	pending   map[string]uint64 // image key -> generation of its newest queued/running job
+	pending   map[string]uint64 // job key -> generation of its newest queued/running job
 	gen       uint64
 	latestRun map[string]string // newest unprocessed OnRunning snapshot (latest wins)
 	runWake   chan struct{}
@@ -83,6 +86,31 @@ type job struct {
 	trigger     string
 	sourceRef   string
 	gen         uint64
+	also        []containerInfo // containers of merged jobs for the same image
+}
+
+// key identifies jobs that do the same work. A candidate is read from the
+// registry, so it never stands in for a scan of a local image, even where both
+// have the same digest.
+func (j job) key() string {
+	if j.registry != "" {
+		return "registry " + j.imageID
+	}
+	return j.imageID
+}
+
+// triggerRank orders triggers for merged jobs: the most specific one names the
+// scan.
+var triggerRank = map[string]int{TriggerDaily: 0, TriggerStart: 1, TriggerDeploy: 2, TriggerForced: 3}
+
+// merge adds the request prev, which waits for the same image, to j. One scan
+// then answers both.
+func (j job) merge(prev job) job {
+	j.also = append(append(slices.Clone(prev.also), containerInfo{ID: prev.containerID, Image: prev.image}), j.also...)
+	if triggerRank[prev.trigger] > triggerRank[j.trigger] {
+		j.trigger = prev.trigger
+	}
+	return j
 }
 
 // NewScanner returns a Scanner. Call Run in a goroutine.
@@ -374,48 +402,79 @@ func dedupeKey(imageID, image string) string {
 
 func (s *Scanner) enqueueLocked(j job) { s.enqueueLockedOpt(j, false) }
 
-// enqueueForcedLocked always results in a run: a queued job for the same image
-// is replaced, and a running one gets a follow-up job queued behind it.
+// enqueueForcedLocked always results in a run: it joins a queued job for the
+// same image, and a running one gets a follow-up job queued behind it.
 func (s *Scanner) enqueueForcedLocked(j job) { s.enqueueLockedOpt(j, true) }
 
 func (s *Scanner) enqueueLockedOpt(j job, forced bool) {
 	if j.imageID == "" {
 		return
 	}
-	if cur, ok := s.pending[j.imageID]; ok {
+	if _, ok := s.pending[j.key()]; ok {
 		if !forced {
+			// The report covers this container too, see othersLocked.
 			return
 		}
 		for i := range s.queue {
-			if s.queue[i].imageID == j.imageID {
-				if prev := s.queue[i]; prev.scanID != "" && prev.scanID != j.scanID {
-					// The server tracks the replaced request by its id.
+			if s.queue[i].key() == j.key() {
+				prev := s.queue[i]
+				if j.registry == "" {
+					j = j.merge(prev)
+				} else if prev.scanID != j.scanID {
 					s.reportFailedLocked(prev, "superseded by a newer scan request")
 				}
-				j.gen = s.queue[i].gen
+				j.gen = prev.gen
 				s.queue[i] = j
-				s.pending[j.imageID] = j.gen
 				s.kick()
 				return
 			}
 		}
-		_ = cur // running: fall through and queue a follow-up with a new generation
+		// Running: queue a follow-up with a new generation.
 	}
 	if len(s.queue) >= s.cfg.QueueCap {
 		// Bounded: drop the oldest, but tell the server it failed.
 		old := s.queue[0]
 		s.queue = s.queue[1:]
-		if s.pending[old.imageID] == old.gen {
-			delete(s.pending, old.imageID)
+		if s.pending[old.key()] == old.gen {
+			delete(s.pending, old.key())
 		}
 		s.log.Warn("scan queue full; dropped oldest", "image", old.imageID)
 		s.reportFailedLocked(old, "scan queue full")
 	}
 	s.gen++
 	j.gen = s.gen
-	s.pending[j.imageID] = j.gen
+	s.pending[j.key()] = j.gen
 	s.queue = append(s.queue, j)
 	s.kick()
+}
+
+// othersLocked returns the containers besides j.containerID that the result of
+// j applies to: those of merged jobs and every running container with the image.
+func (s *Scanner) othersLocked(j job) []*agentv1.ScannedContainer {
+	if j.registry != "" {
+		return nil
+	}
+	images := make(map[string]string)
+	for _, c := range j.also {
+		images[c.ID] = c.Image
+	}
+	for _, c := range s.running {
+		if dedupeKey(c.ImageID, c.Image) == j.imageID {
+			images[c.ID] = c.Image
+		}
+	}
+	delete(images, j.containerID)
+	delete(images, "")
+	ids := slices.Sorted(maps.Keys(images))
+	if len(ids) > maxAlsoContainers {
+		s.log.Warn("scan result covers too many containers", "image", j.imageID, "containers", len(ids))
+		ids = ids[:maxAlsoContainers]
+	}
+	out := make([]*agentv1.ScannedContainer, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, &agentv1.ScannedContainer{ContainerId: id, Image: images[id]})
+	}
+	return out
 }
 
 func (s *Scanner) reportFailedLocked(j job, msg string) {
@@ -427,6 +486,7 @@ func (s *Scanner) reportFailedLocked(j job, msg string) {
 		ScanId: j.scanID, ContainerId: j.containerID, Image: j.image, ImageId: j.imageID,
 		Trigger: j.trigger, Status: StatusFailed, Error: msg,
 		StartedUnixMs: now, FinishedUnixMs: now, SourceRef: j.sourceRef,
+		AlsoContainers: s.othersLocked(j),
 	})
 }
 
@@ -438,14 +498,6 @@ func (s *Scanner) kick() {
 }
 
 func (s *Scanner) execJob(ctx context.Context, j job) {
-	defer func() {
-		s.mu.Lock()
-		if s.pending[j.imageID] == j.gen {
-			delete(s.pending, j.imageID)
-		}
-		s.mu.Unlock()
-	}()
-
 	req := LaunchRequest{
 		DockerSocket: s.cfg.DockerSocket,
 		ScanID:       j.scanID,
@@ -526,6 +578,14 @@ func (s *Scanner) execJob(ctx context.Context, j job) {
 		// Return the parsed document / helper output pages to the OS.
 		debug.FreeOSMemory()
 	}
+	// In one step with taking the image off the pending list: a container that
+	// starts before this is covered here, one that starts after it is scanned.
+	s.mu.Lock()
+	report.AlsoContainers = s.othersLocked(j)
+	if s.pending[j.key()] == j.gen {
+		delete(s.pending, j.key())
+	}
+	s.mu.Unlock()
 	if s.out != nil {
 		s.out.PutSbom(report)
 	}
