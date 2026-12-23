@@ -54,6 +54,14 @@ func TestImageUpdateChangelog(t *testing.T) {
 		}
 	}
 
+	// Only decisions of containers that exist are listed.
+	cs := make([]store.Container, 0, len(cases))
+	for _, tc := range cases {
+		cs = append(cs, store.Container{ContainerID: tc.id, Name: tc.id})
+	}
+	if err := s.ReplaceContainers(ctx, org.ID, h.ID, cs, true); err != nil {
+		t.Fatal(err)
+	}
 	list, err := s.ListImageUpdates(ctx, org.ID, h.ID)
 	if err != nil {
 		t.Fatal(err)

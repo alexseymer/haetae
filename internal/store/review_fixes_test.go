@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -261,5 +262,61 @@ func TestImageUpdateDriftRoundTrip(t *testing.T) {
 	list, err := s.ListImageUpdates(ctx, org.ID, h.ID)
 	if err != nil || len(list) != 1 || list[0].Drift != store.DriftUnknown {
 		t.Fatalf("list = %+v, err=%v", list, err)
+	}
+}
+
+// An update replaces the container. The decision of the old one must not stay
+// in the lists the UI and the update loop read (#280).
+func TestImageUpdatesOfRemovedContainersAreNotListed(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.New(t)
+	org, h := seedOrgHost(t, s)
+	containers := func(ids ...string) {
+		t.Helper()
+		var cs []store.Container
+		for _, id := range ids {
+			cs = append(cs, store.Container{ContainerID: id, Name: "web"})
+		}
+		if err := s.ReplaceContainers(ctx, org.ID, h.ID, cs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func() (byHost, byDecision []string) {
+		t.Helper()
+		a, err := s.ListImageUpdates(ctx, org.ID, h.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := s.ListImageUpdatesByDecision(ctx, org.ID, []string{"eligible"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range a {
+			byHost = append(byHost, u.ContainerID)
+		}
+		for _, u := range b {
+			byDecision = append(byDecision, u.ContainerID)
+		}
+		slices.Sort(byHost)
+		slices.Sort(byDecision)
+		return byHost, byDecision
+	}
+	containers("old", "other")
+	for _, id := range []string{"old", "other", "never-seen"} {
+		if err := s.UpsertImageUpdate(ctx, store.ImageUpdate{
+			OrgID: org.ID, HostID: h.ID, ContainerID: id, Image: "app:1",
+			RunningDigest: "sha256:run", CandidateDigest: "sha256:cand", Decision: "eligible", Reason: "test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"old", "other"}
+	if a, b := listed(); !slices.Equal(a, want) || !slices.Equal(b, want) {
+		t.Fatalf("before: by host %v, by decision %v, want %v", a, b, want)
+	}
+	containers("new", "other")
+	want = []string{"other"}
+	if a, b := listed(); !slices.Equal(a, want) || !slices.Equal(b, want) {
+		t.Fatalf("after: by host %v, by decision %v, want %v", a, b, want)
 	}
 }

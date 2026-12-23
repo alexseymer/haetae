@@ -419,7 +419,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                         {formatRelativeTime(u.decidedAt)}
                       </td>
                       {isAdmin ? (
-                        <td>
+                        <td style={{ minWidth: "14rem" }}>
                           {u.decision === "eligible" ? (
                             <button
                               type="button"

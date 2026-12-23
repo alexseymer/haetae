@@ -450,11 +450,20 @@ func (s *Store) ListOutbound(ctx context.Context, orgID, hostID uuid.UUID, limit
 	return out, rows.Err()
 }
 
-// ListImageUpdates returns image update decisions for a host.
+// liveContainer keeps decisions of containers that still exist. A container
+// that was replaced keeps its row in image_updates, but nothing can be updated
+// there any more.
+const liveContainer = ` AND EXISTS (
+	SELECT 1 FROM containers c
+	WHERE c.org_id = image_updates.org_id AND c.host_id = image_updates.host_id
+	  AND c.container_id = image_updates.container_id AND c.removed_at IS NULL)`
+
+// ListImageUpdates returns the image update decisions for the containers that
+// exist on a host.
 func (s *Store) ListImageUpdates(ctx context.Context, orgID, hostID uuid.UUID) ([]ImageUpdate, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+imageUpdateCols+`
-		FROM image_updates WHERE org_id = $1 AND host_id = $2
+		FROM image_updates WHERE org_id = $1 AND host_id = $2`+liveContainer+`
 		ORDER BY decided_at DESC`, orgID, hostID)
 	if err != nil {
 		return nil, fmt.Errorf("store: ListImageUpdates: %w", err)
@@ -471,11 +480,12 @@ func (s *Store) ListImageUpdates(ctx context.Context, orgID, hostID uuid.UUID) (
 	return out, rows.Err()
 }
 
-// ListImageUpdatesByDecision returns updates matching decision across an org.
+// ListImageUpdatesByDecision returns updates matching decision across an org,
+// for containers that exist.
 func (s *Store) ListImageUpdatesByDecision(ctx context.Context, orgID uuid.UUID, decisions []string) ([]ImageUpdate, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+imageUpdateCols+`
-		FROM image_updates WHERE org_id = $1 AND decision = ANY($2)
+		FROM image_updates WHERE org_id = $1 AND decision = ANY($2)`+liveContainer+`
 		ORDER BY decided_at ASC`, orgID, decisions)
 	if err != nil {
 		return nil, fmt.Errorf("store: ListImageUpdatesByDecision: %w", err)
