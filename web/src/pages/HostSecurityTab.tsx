@@ -51,6 +51,9 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
   const [autoPullBusy, setAutoPullBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState<Record<string, boolean>>({});
   const [updateStatus, setUpdateStatus] = useState<Record<string, string>>({});
+  // Containers updated from this tab, id to name. A successful update replaces
+  // the container, so its row disappears; the result is then shown on its own.
+  const [startedUpdates, setStartedUpdates] = useState<Record<string, string>>({});
   const [confirmUpdate, setConfirmUpdate] = useState<{ id: string; critical: boolean } | null>(null);
   const [confirmErr, setConfirmErr] = useState("");
   const [updateMsg, setUpdateMsg] = useState<Record<string, string>>({});
@@ -78,7 +81,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
       let running = false;
       for (const run of res.runs) {
         if (next[run.containerId] !== undefined) continue;
-        next[run.containerId] = run.status;
+        next[run.containerId] = updateRunLabel(run.status, run.detail);
         if (!updateRunIsFinal(run.status)) running = true;
       }
       setUpdateStatus(next);
@@ -106,6 +109,8 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
       await api.startContainerUpdate(hostId, cid, critical ? { critical: true } : {});
       if (!mountedRef.current) return "";
       setUpdateMsg((m) => ({ ...m, [cid]: "" }));
+      const name = updates?.updates.find((u) => u.containerId === cid)?.containerName || cid;
+      setStartedUpdates((p) => ({ ...p, [cid]: name }));
       startUpdatePoll();
       await refreshUpdateRuns();
       return "";
@@ -121,6 +126,10 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
     setConfirmUpdate(null);
     setConfirmErr("");
   }, [active, hostId]);
+
+  useEffect(() => {
+    setStartedUpdates({});
+  }, [hostId]);
 
   const load = useCallback(async () => {
     if (!hostId) return;
@@ -362,6 +371,15 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
             Auto-pull is {autoPull ? "on" : "off"} (admins can change this).
           </p>
         )}
+        {updates
+          ? Object.entries(startedUpdates)
+              .filter(([id]) => updateStatus[id] && !updates.updates.some((u) => u.containerId === id))
+              .map(([id, name]) => (
+                <p key={id} role="status" style={{ margin: 0 }}>
+                  {name}: {updateStatus[id]}
+                </p>
+              ))
+          : null}
         {!updates ? (
           <Loading label="Loading…" variant="table" rows={3} />
         ) : updates.updates.length === 0 ? (
@@ -429,7 +447,7 @@ export function HostSecurityTab({ hostId, active }: HostSecurityTabProps) {
                           ) : null}
                           {status ? (
                             <p className="muted" role="status" style={{ margin: 0 }}>
-                              {updateStatusLabel(status)}
+                              {status}
                             </p>
                           ) : null}
                           {updateMsg[u.containerId] ? (
@@ -489,8 +507,12 @@ function updateRunIsFinal(status: string): boolean {
   );
 }
 
-function updateStatusLabel(status: string): string {
-  return "Update " + status.split("_").join(" ");
+// updateRunLabel adds the agent's detail once the run is final: the reason of a
+// refusal, or what else changed. A detail often starts with the status itself.
+export function updateRunLabel(status: string, detail: string): string {
+  const words = status.split("_").join(" ");
+  if (!detail || !updateRunIsFinal(status)) return `Update ${words}`;
+  return detail.startsWith(words) ? `Update ${detail}` : `Update ${words}: ${detail}`;
 }
 
 function VulnCard({

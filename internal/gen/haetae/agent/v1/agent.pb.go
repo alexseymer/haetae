@@ -3666,8 +3666,9 @@ type UpdateService struct {
 	RunningDigest   string                 `protobuf:"bytes,4,opt,name=running_digest,json=runningDigest,proto3" json:"running_digest,omitempty"`       // sha256:… the container runs now
 	CandidateDigest string                 `protobuf:"bytes,5,opt,name=candidate_digest,json=candidateDigest,proto3" json:"candidate_digest,omitempty"` // sha256:… to move the service to
 	HealthSeconds   uint32                 `protobuf:"varint,6,opt,name=health_seconds,json=healthSeconds,proto3" json:"health_seconds,omitempty"`      // 0 means 120
-	// Set for runs a policy started. The agent refuses a service without a
-	// health check before it changes anything.
+	// Set for runs a policy started. Before it changes anything, the agent
+	// refuses a service without a health check, and one whose Compose
+	// configuration changed since the container was started.
 	RequireHealthCheck bool `protobuf:"varint,7,opt,name=require_health_check,json=requireHealthCheck,proto3" json:"require_health_check,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache

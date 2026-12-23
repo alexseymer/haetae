@@ -204,6 +204,9 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 	vols := anonymousVolumes(ctr.Mounts)
 
 	configText, err := m.composeConfig(ctx, project, wd, fileReals)
+	if errors.Is(err, errRemoteResource) {
+		return upRefused, detailRemote
+	}
 	if err != nil {
 		return upFailed, "compose config failed: " + err.Error()
 	}
@@ -225,6 +228,39 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 		return upRefused, "service has no health check"
 	}
 
+	// Register before Mkdir. A concurrent update of another project sweeps this
+	// directory by age, and compose up --wait does not touch its mtime.
+	m.registerSnap(runID)
+	defer func() {
+		defer m.unregisterSnap(runID)
+		removeSnapshot(m.cfg.StateDir, filepath.Join(m.cfg.StateDir, "updates", runID))
+	}()
+	snapDir, err := m.snapshotDir(runID, wd)
+	if err != nil {
+		return upFailed, "cannot write snapshot"
+	}
+	snap := filepath.Join(snapDir, snapshotName)
+	over := filepath.Join(snapDir, overrideName)
+	if err := writeFile600(snap, []byte(configText)); err != nil {
+		return upFailed, "cannot write snapshot"
+	}
+	pinned := ""
+	if digestRE.MatchString(labels.HaetaePinnedDigest) {
+		pinned = repo + "@" + labels.HaetaePinnedDigest
+	}
+	note := m.inputsChanged(ctx, inputsCheck{
+		project: project, wd: wd, service: service, snapDir: snapDir, config: configText, svc: svc,
+		composeRef: composeRef, pinned: pinned, label: labels.ComposeConfigHash,
+	})
+	if ctx.Err() != nil {
+		return upFailed, "agent stopped"
+	}
+	// Nobody looks at a run a policy started, so it may change the image and
+	// nothing else. A person who asked for the update gets the note instead.
+	if up.GetRequireHealthCheck() && note != "" {
+		return upRefused, note
+	}
+
 	// The files are validated and the service is as the file says. Remember
 	// them before the first change; a later update needs them (see
 	// update_project.go). A record from labels that name the project's own
@@ -242,22 +278,6 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 		return upFailed, "pull failed: " + err.Error()
 	}
 
-	// Register before Mkdir. A concurrent update of another project sweeps this
-	// directory by age, and compose up --wait does not touch its mtime.
-	m.registerSnap(runID)
-	defer func() {
-		defer m.unregisterSnap(runID)
-		removeSnapshot(m.cfg.StateDir, filepath.Join(m.cfg.StateDir, "updates", runID))
-	}()
-	snapDir, err := m.snapshotDir(runID, wd)
-	if err != nil {
-		return upFailed, "cannot write snapshot"
-	}
-	snap := filepath.Join(snapDir, snapshotName)
-	over := filepath.Join(snapDir, overrideName)
-	if err := writeFile600(snap, []byte(configText)); err != nil {
-		return upFailed, "cannot write snapshot"
-	}
 	if err := writeFile600(over, overrideYAML(service, repo+"@"+candidate, composeRef)); err != nil {
 		return upFailed, "cannot write override"
 	}
@@ -275,11 +295,12 @@ func (m *Manager) applyUpdate(ctx context.Context, cmd *agentv1.Command) (agentv
 			if noCheck {
 				detail = "running, no health check"
 			}
-			return upHealthy, withVols(detail, vols)
+			return upHealthy, withVols(withNote(detail, note), vols)
 		}
 		startErr = verr
 	}
-	return m.rollback(ctx, runID, project, service, wd, snap, over, repo, composeRef, running, timeout, vols, startErr)
+	phase, detail := m.rollback(ctx, runID, project, service, wd, snap, over, repo, composeRef, running, timeout, vols, startErr)
+	return phase, withNote(detail, note)
 }
 
 // rollback puts the previous digest back with the same compose up and checks
@@ -334,7 +355,7 @@ func (m *Manager) composeConfig(ctx context.Context, project, wd string, files [
 		args = append(args, "-f", f)
 	}
 	args = append(args, "config", "--format", "json")
-	return m.runCollect(ctx, Cmd{Name: "docker", Args: args})
+	return m.runConfig(ctx, args)
 }
 
 func (m *Manager) composeUp(ctx context.Context, project, wd, snap, over, service string, timeout uint32) error {
