@@ -33,7 +33,7 @@ On the **Containers** tab each Stack shows `Updates: manual`. For a host in depl
 - **Patch versions only** is on by default: 1.2.3 to 1.2.4, not to 1.3.0. It compares the version labels of the images; an image without one is not updated automatically.
 - A daily time window limits when an update may start. The times are UTC.
 - Only containers that report `healthy` are updated. A service without a health check is not updated automatically.
-- If the service's Compose configuration changed since the container was started (environment, an `env_file`, command, labels and so on), it is not updated automatically. Apply the change yourself with `docker compose up -d`, or use **Update now**, which applies the change together with the image and says so in the result. An upgrade of Docker Compose can look like such a change. Haetae does not try the refused image again by itself; it continues with the next one.
+- If the service's Compose configuration changed since the container was started (environment, an `env_file`, command, labels and so on), or Haetae cannot check this, it is not updated automatically. Apply the change yourself with `docker compose up -d`, or use **Update now**, which applies the change together with the image and says so in the result. An upgrade of Docker Compose can look like such a change. Haetae does not try the refused image again by itself; it continues with the next one.
 - After a failed update the Stack pauses and you get an alert. **Resume** continues with the next image; the failed one is not tried again automatically.
 - Volumes are never touched, so Haetae cannot undo what a new version changed in its data. Keep databases on manual, and keep backups.
 
