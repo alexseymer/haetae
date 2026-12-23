@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -65,8 +64,6 @@ type Launcher struct {
 	Now func() time.Time
 	// memAvailable reads MemAvailable in bytes for the oom retry; tests replace it.
 	memAvailable func() (uint64, error)
-	// scratchOnce removes leftover helper directories once, before the first run.
-	scratchOnce sync.Once
 }
 
 // NewLauncher returns a Launcher with defaults.
@@ -211,6 +208,7 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 
 	var stdout, stderr bytes.Buffer
 	env := withEnv(helperEnv(os.Environ()), "GOMEMLIMIT", strconv.FormatInt(mem, 10))
+	var extraFiles []*os.File
 	if l.TempDir != "" {
 		if err := os.MkdirAll(l.TempDir, 0o700); err != nil {
 			// Same shape as the setup failures in Run: failed, with a reason,
@@ -221,11 +219,10 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 				Limited: true,
 			}, false, true
 		}
-		l.scratchOnce.Do(l.sweepStaleScratch)
+		l.sweepStaleScratch()
 		// One directory per run so an OOM-killed helper cannot leave
-		// haetae-inventory-* scratch behind in TempDir. MkdirTemp uses
-		// mode 0700.
-		runDir, err := os.MkdirTemp(l.TempDir, "run-*")
+		// haetae-inventory-* scratch behind in TempDir.
+		runDir, lock, err := makeRunDir(l.TempDir)
 		if err != nil {
 			return LaunchResult{
 				Status:  StatusFailed,
@@ -233,7 +230,13 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 				Limited: true,
 			}, false, true
 		}
-		defer func() { _ = os.RemoveAll(runDir) }()
+		defer func() {
+			_ = os.RemoveAll(runDir)
+			_ = lock.Close()
+		}()
+		// The helper inherits the lock, so its directory stays protected
+		// even if the agent dies before it.
+		extraFiles = []*os.File{lock}
 		// Replace any TMPDIR inherited from the agent.
 		env = withEnv(env, "TMPDIR", runDir)
 	}
@@ -248,6 +251,7 @@ func (l *Launcher) runOnce(ctx context.Context, bin string, args []string, mem i
 		// Only an allowlist of the agent's environment reaches the helper,
 		// which parses untrusted image content; GOMEMLIMIT is replaced.
 		cmd.Env = env
+		cmd.ExtraFiles = extraFiles
 		// New process group so timeout can kill the whole tree.
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		// On timeout kill the whole group, not just the helper: a surviving
@@ -408,32 +412,87 @@ func (l *Launcher) now() time.Time {
 	return time.Now()
 }
 
+// makeRunDir creates a run-* directory (mode 0700) in root and locks it. The
+// lock lasts until every copy of the returned file is closed, including the
+// one the helper inherits. A sweep can take the new directory before it is
+// locked; then another one is made.
+func makeRunDir(root string) (string, *os.File, error) {
+	var lastErr error
+	for range 5 {
+		dir, err := os.MkdirTemp(root, "run-*")
+		if err != nil {
+			return "", nil, err
+		}
+		f, err := openScratchDir(dir)
+		if err != nil {
+			lastErr = err
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		// Where the filesystem has no flock, the sweep cannot lock either and
+		// removes nothing, so the run may go on without a lock.
+		if err := lockScratchDir(f); errors.Is(err, syscall.EWOULDBLOCK) {
+			lastErr = err
+			_ = f.Close()
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		// A sweep may have removed the directory between open and lock.
+		if _, err := os.Lstat(dir); err != nil {
+			lastErr = err
+			_ = f.Close()
+			continue
+		}
+		return dir, f, nil
+	}
+	return "", nil, fmt.Errorf("lock run directory: %w", lastErr)
+}
+
+// openScratchDir opens a directory; it fails for a symlink or any other file.
+func openScratchDir(dir string) (*os.File, error) {
+	return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: direct child of the scratch directory
+}
+
+// lockScratchDir takes the exclusive lock without waiting for it.
+func lockScratchDir(f *os.File) error {
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // G115: a file descriptor fits in int
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
 // sweepStaleScratch removes direct child directories of TempDir named
-// haetae-inventory-* or run-*. It runs once, before the first run of this
-// process: the state directory belongs to one agent, so whatever is there now
-// was left by a process that is gone. There is no age limit, because an agent
-// that restarts during a scan leaves a directory that is only seconds old and
-// can hold gigabytes. Best effort: errors are ignored. Files and any other
-// name are left in place. A finished run removes its own run-* directory
-// immediately.
+// haetae-inventory-* or run-* that nobody has locked. A run holds the lock of
+// its directory and so does its helper, so a directory in use is kept, also
+// when it belongs to another agent or to a helper that outlived its agent.
+// Age says nothing: an agent that restarts during a scan leaves a directory
+// that is only seconds old and can hold gigabytes. Symlinks are not followed,
+// and nothing is removed if TempDir itself is one. Best effort: errors are
+// ignored, and the next run tries again.
 func (l *Launcher) sweepStaleScratch() {
 	root := filepath.Clean(l.TempDir)
-	for _, prefix := range []string{"haetae-inventory-", "run-"} {
-		matches, err := filepath.Glob(filepath.Join(root, prefix+"*"))
+	if st, err := os.Lstat(root); err != nil || !st.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "haetae-inventory-") && !strings.HasPrefix(e.Name(), "run-") {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		f, err := openScratchDir(dir)
 		if err != nil {
 			continue
 		}
-		for _, m := range matches {
-			base := filepath.Base(m)
-			if !strings.HasPrefix(base, prefix) || filepath.Dir(m) != root {
-				continue
-			}
-			st, err := os.Stat(m)
-			if err != nil || !st.IsDir() {
-				continue
-			}
-			_ = os.RemoveAll(m)
+		if lockScratchDir(f) == nil {
+			_ = os.RemoveAll(dir)
 		}
+		_ = f.Close()
 	}
 }
 
