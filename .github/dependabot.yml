@@ -20,3 +20,16 @@ updates:
       # vitepress-plugin-mermaid 2.x needs mermaid 11 (peer conflict with 12)
       - dependency-name: mermaid
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      # one PR a week instead of one per package
+      web-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Major versions (React, Vite, TypeScript) are planned by hand. This does
+      # not hold back security updates.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
