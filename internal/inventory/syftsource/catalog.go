@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -186,7 +187,7 @@ func isReadError(p, reason string, damaged func(path string) bool) bool {
 		}
 		// These two parsers skip lines they do not understand. The others
 		// (JSON, TOML, YAML) report damage with a reason of its own.
-		return lockfileEndMarks[path.Base(p)] != nil && damaged(p)
+		return intactLockfileLine[path.Base(p)] != nil && damaged(p)
 	case text == "no package identified in archive":
 		return false
 	case strings.HasPrefix(text, "unable to determine package version in requirements.txt line"): // not pinned
@@ -197,22 +198,24 @@ func isReadError(p, reason string, damaged func(path string) bool) bool {
 	return true
 }
 
-// lockfileEndMarks lists the lockfiles whose parser skips lines it does not
-// understand, with the lines that prove a file without packages is complete.
-var lockfileEndMarks = map[string][]string{
-	"yarn.lock":         {"__metadata:"}, // version 2+, parsed as YAML
-	"Gemfile.lock":      gemfileEndMarks,
-	"Gemfile.next.lock": gemfileEndMarks,
+// intactLockfileLine matches, per lockfile whose parser skips lines it does
+// not understand, a line that proves a file without packages was readable.
+var intactLockfileLine = map[string]*regexp.Regexp{
+	// Version 2+ is YAML and reports its own errors. In version 1, a complete
+	// entry without a package is a development dependency, which Syft leaves out.
+	"yarn.lock":         regexp.MustCompile(`^(__metadata:|  version "[^"]+")$`),
+	"Gemfile.lock":      gemfileAfterGems,
+	"Gemfile.next.lock": gemfileAfterGems,
 }
 
 // Bundler writes these sections after the gems.
-var gemfileEndMarks = []string{"PLATFORMS", "DEPENDENCIES"}
+var gemfileAfterGems = regexp.MustCompile(`^(PLATFORMS|DEPENDENCIES)$`)
 
 // maxLockfileBytes bounds how much of a lockfile lockfileDamaged looks at.
 const maxLockfileBytes = 64 << 10
 
 // lockfileDamaged reports whether a lockfile that gave no package has content
-// but no end mark. A file that cannot be opened counts as damaged.
+// but no line that proves it was readable. A file that cannot be opened counts as damaged.
 func lockfileDamaged(src source.Source, p string) bool {
 	resolver, err := src.FileResolver(source.SquashedScope)
 	if err != nil {
@@ -234,7 +237,7 @@ func lockfileDamaged(src source.Source, p string) bool {
 	content := false
 	for line := range strings.Lines(string(raw)) {
 		line = strings.TrimRight(line, " \t\r\n")
-		if slices.Contains(lockfileEndMarks[path.Base(p)], line) {
+		if re := intactLockfileLine[path.Base(p)]; re != nil && re.MatchString(line) {
 			return false
 		}
 		if line != "" && !strings.HasPrefix(line, "#") {

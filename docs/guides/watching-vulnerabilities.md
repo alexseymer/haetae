@@ -18,7 +18,7 @@ The most important rule: Haetae never turns a failure into "no vulnerabilities".
 
 Large images are the usual reason for a failed scan. The helper that lists packages may use 256 MiB; an image such as `node:22-bookworm` needs more, and `alpine` needs much less. On a small server expect big images to end as scan failed. The fix is in [A scan fails](../problems/#a-scan-fails).
 
-A scan can be valid and still incomplete. Some files in the image could not be read fully, so packages can be missing. The tab then says how many files could not be read. A damaged package database of the operating system makes the scan fail instead. Some lockfiles have no end marker (`yarn.lock` version 1, `Gemfile.lock`, `requirements.txt`): if such a file is cut off after its first packages, the scan cannot notice it.
+A scan can be valid and still incomplete. Some files in the image could not be read fully, so packages can be missing. The tab then says how many files could not be read. A damaged package database of the operating system makes the scan fail instead. One case stays invisible: a line-based lockfile (`yarn.lock`, `Gemfile.lock`, `requirements.txt`) that is cut off after its first complete entry.
 
 ## More on the tab
 
