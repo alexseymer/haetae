@@ -144,6 +144,7 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 			Type: clip(p.GetType()), PURL: clip(p.GetPurl()),
 		})
 	}
+	unreadableCount, unreadableFiles := boundReportUnreadable(r)
 	_, err := st.SaveSbom(ctx, s.orgID, store.SaveSbomInput{
 		HostID: s.hostID, ContainerID: cid, Image: image, Also: also,
 		ImageID: clip(r.GetImageId()), Trigger: trigger, ToolVersion: clip(r.GetToolVersion()),
@@ -151,6 +152,7 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 		StartedAt: unixMs(r.GetStartedUnixMs()), FinishedAt: unixMs(r.GetFinishedUnixMs()),
 		DistroName: clip(r.GetDistroName()), DistroVersion: clip(r.GetDistroVersion()),
 		DistroIDLike: clip(r.GetDistroIdLike()), Packages: pkgs,
+		UnreadableCount: unreadableCount, UnreadableFiles: unreadableFiles,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrForeignContainer) || errors.Is(err, store.ErrInvalidSbom) {
@@ -173,6 +175,31 @@ func (g *Gateway) handleSbomReport(ctx context.Context, s *session, r *agentv1.S
 			g.log.Error("sbom report: mark match pending", "err", err)
 		}
 	}
+}
+
+const (
+	maxUnreadableFiles = 20
+	maxUnreadableCount = 1_000_000
+)
+
+// boundReportUnreadable caps untrusted unreadable-file data from an agent.
+func boundReportUnreadable(r *agentv1.SbomReport) (int, []string) {
+	count := int(r.GetUnreadableCount())
+	if count < 0 {
+		count = 0
+	}
+	if count > maxUnreadableCount {
+		count = maxUnreadableCount
+	}
+	in := r.GetUnreadableFiles()
+	if len(in) > maxUnreadableFiles {
+		in = in[:maxUnreadableFiles]
+	}
+	out := make([]string, 0, len(in))
+	for _, p := range in {
+		out = append(out, clip(p))
+	}
+	return count, out
 }
 
 // scannedContainers returns the other containers of a report, bounded and

@@ -16,6 +16,7 @@ import (
 // Scan / SBOM field limits (agent reports are untrusted).
 const (
 	MaxSbomPackages       = 20000
+	MaxUnreadableFiles    = 20
 	MaxVulnStringBytes    = 512
 	MaxVulnDescBytes      = 4 << 10
 	MaxVulnErrorBytes     = 2 << 10
@@ -103,6 +104,8 @@ type Scan struct {
 	CreatedAt       time.Time
 	StartedAt       *time.Time
 	FinishedAt      *time.Time
+	UnreadableCount int
+	UnreadableFiles []string
 }
 
 // SbomPackage is one package row from an inventory.
@@ -164,13 +167,14 @@ type VulnDB struct {
 
 // ScanStatusView is the latest scan outcome for a container (API / UI).
 type ScanStatusView struct {
-	ContainerID string
-	Status      string // ok, failed, timeout, oom, unsupported, pending; or "none"
-	Error       string
-	FinishedAt  *time.Time
-	ImageID     string
-	MatchStatus string // ok, failed, or empty
-	MatchError  string
+	ContainerID     string
+	Status          string // ok, failed, timeout, oom, unsupported, pending; or "none"
+	Error           string
+	FinishedAt      *time.Time
+	ImageID         string
+	MatchStatus     string // ok, failed, or empty
+	MatchError      string
+	UnreadableCount int
 }
 
 // SeverityCounts aggregates findings by severity.
@@ -218,6 +222,8 @@ type SaveSbomInput struct {
 	DistroIDLike    string
 	Packages        []SbomPackage
 	Also            []ScannedContainer // each gets its own scan row
+	UnreadableCount int
+	UnreadableFiles []string
 }
 
 // FailedScanInput records a non-ok inventory without touching findings.
@@ -242,6 +248,29 @@ var ErrInvalidSbom = errors.New("store: invalid sbom report")
 
 // ErrForeignContainer is returned when a container_id is not on the session host.
 var ErrForeignContainer = errors.New("store: container does not belong to host")
+
+// boundUnreadable caps the stored unreadable-file list and count. A nil list
+// is stored as an empty array. A negative count becomes 0; the count is at
+// least the length of the stored list.
+func boundUnreadable(count int, files []string) (int, []string) {
+	if count < 0 {
+		count = 0
+	}
+	if files == nil {
+		files = []string{}
+	}
+	if len(files) > MaxUnreadableFiles {
+		files = files[:MaxUnreadableFiles]
+	}
+	out := make([]string, len(files))
+	for i, p := range files {
+		out[i] = clipVuln(p, MaxVulnStringBytes)
+	}
+	if count < len(out) {
+		count = len(out)
+	}
+	return count, out
+}
 
 func clipVuln(s string, max int) string {
 	if max <= 0 || len(s) <= max {
@@ -343,6 +372,7 @@ func (s *Store) SaveSbom(ctx context.Context, orgID uuid.UUID, in SaveSbomInput)
 			PURL:    clipVuln(p.PURL, MaxVulnStringBytes),
 		})
 	}
+	unreadableCount, unreadableFiles := boundUnreadable(in.UnreadableCount, in.UnreadableFiles)
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -366,17 +396,21 @@ func (s *Store) SaveSbom(ctx context.Context, orgID uuid.UUID, in SaveSbomInput)
 	err = tx.QueryRow(ctx, `
 		INSERT INTO scans (
 			org_id, host_id, container_id, image, image_id, trigger, status, error,
-			tool_version, package_count, peak_memory_bytes, source_ref, started_at, finished_at
+			tool_version, package_count, peak_memory_bytes, source_ref, started_at, finished_at,
+			unreadable_count, unreadable_files
 		) VALUES (
-			$1,$2,$3,$4,$5,$6,$7,'',$8,$9,$10,$11,$12,$13
+			$1,$2,$3,$4,$5,$6,$7,'',$8,$9,$10,$11,$12,$13,$14,$15
 		)
 		RETURNING id, org_id, host_id, container_id, image, image_id, trigger, status, error,
-			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at`,
+			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at,
+			unreadable_count, unreadable_files`,
 		orgID, in.HostID, in.ContainerID, in.Image, in.ImageID, in.Trigger, ScanOK,
 		in.ToolVersion, len(pkgs), in.PeakMemoryBytes, in.SourceRef, in.StartedAt, in.FinishedAt,
+		unreadableCount, unreadableFiles,
 	).Scan(
 		&sc.ID, &sc.OrgID, &sc.HostID, &sc.ContainerID, &sc.Image, &sc.ImageID, &sc.Trigger, &sc.Status, &sc.Error,
 		&sc.ToolVersion, &sc.PackageCount, &sc.PeakMemoryBytes, &sc.SourceRef, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt,
+		&sc.UnreadableCount, &sc.UnreadableFiles,
 	)
 	if err != nil {
 		return Scan{}, fmt.Errorf("store: SaveSbom insert scan: %w", err)
@@ -487,12 +521,14 @@ func (s *Store) RecordFailedScan(ctx context.Context, orgID uuid.UUID, in Failed
 			$1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$12,$13
 		)
 		RETURNING id, org_id, host_id, container_id, image, image_id, trigger, status, error,
-			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at`,
+			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at,
+			unreadable_count, unreadable_files`,
 		orgID, in.HostID, in.ContainerID, in.Image, in.ImageID, in.Trigger, in.Status, in.Error,
 		in.ToolVersion, in.PeakMemoryBytes, in.SourceRef, in.StartedAt, in.FinishedAt,
 	).Scan(
 		&sc.ID, &sc.OrgID, &sc.HostID, &sc.ContainerID, &sc.Image, &sc.ImageID, &sc.Trigger, &sc.Status, &sc.Error,
 		&sc.ToolVersion, &sc.PackageCount, &sc.PeakMemoryBytes, &sc.SourceRef, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt,
+		&sc.UnreadableCount, &sc.UnreadableFiles,
 	)
 	if err != nil {
 		return Scan{}, fmt.Errorf("store: RecordFailedScan insert: %w", err)
@@ -523,10 +559,12 @@ func copyScanTx(ctx context.Context, tx pgx.Tx, sc Scan, also []ScannedContainer
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO scans (
 				org_id, host_id, container_id, image, image_id, trigger, status, error,
-				tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at
+				tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at,
+				unreadable_count, unreadable_files
 			)
 			SELECT s.org_id, s.host_id, c.container_id, $3, s.image_id, s.trigger, s.status, s.error,
-				s.tool_version, s.package_count, s.peak_memory_bytes, s.source_ref, s.created_at, s.started_at, s.finished_at
+				s.tool_version, s.package_count, s.peak_memory_bytes, s.source_ref, s.created_at, s.started_at, s.finished_at,
+				s.unreadable_count, s.unreadable_files
 			FROM scans s
 			JOIN containers c ON c.org_id = s.org_id AND c.host_id = s.host_id
 			WHERE s.id = $1 AND c.container_id = $2 AND c.removed_at IS NULL`,
@@ -917,12 +955,12 @@ func (s *Store) ScanStatusForContainer(ctx context.Context, orgID, hostID uuid.U
 	v.ContainerID = containerID
 	v.Status = "none"
 	err := s.pool.QueryRow(ctx, `
-		SELECT status, error, finished_at, image_id FROM scans
+		SELECT status, error, finished_at, image_id, unreadable_count FROM scans
 		WHERE org_id = $1 AND host_id = $2 AND container_id = $3
 		ORDER BY COALESCE(finished_at, created_at) DESC
 		LIMIT 1`,
 		orgID, hostID, containerID,
-	).Scan(&v.Status, &v.Error, &v.FinishedAt, &v.ImageID)
+	).Scan(&v.Status, &v.Error, &v.FinishedAt, &v.ImageID, &v.UnreadableCount)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			v.Status = "none"

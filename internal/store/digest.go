@@ -147,15 +147,16 @@ func (s *Store) LogDigestGroups(ctx context.Context, orgID, hostID uuid.UUID, co
 
 // ContainerScanHealth is the scan and matching state of one running container.
 type ContainerScanHealth struct {
-	HostID      uuid.UUID
-	HostName    string
-	ContainerID string
-	Name        string
-	Image       string
-	ScanStatus  string // pending|ok|failed|timeout|oom|unsupported, or "none" (never scanned)
-	ScanError   string
-	ImageID     string
-	MatchStatus string // ok|failed|unsupported|pending, or "none" (no match row)
+	HostID          uuid.UUID
+	HostName        string
+	ContainerID     string
+	Name            string
+	Image           string
+	ScanStatus      string // pending|ok|failed|timeout|oom|unsupported, or "none" (never scanned)
+	ScanError       string
+	ImageID         string
+	MatchStatus     string // ok|failed|unsupported|pending, or "none" (no match row)
+	UnreadableCount int
 }
 
 // RunningContainerScanHealth returns the latest scan and match state of every
@@ -167,11 +168,12 @@ func (s *Store) RunningContainerScanHealth(ctx context.Context, orgID, hostID uu
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.host_id, h.name, c.container_id, c.name, c.image,
-			COALESCE(ls.status, 'none'), COALESCE(ls.error, ''), COALESCE(ls.image_id, ''), COALESCE(ms.status, 'none')
+			COALESCE(ls.status, 'none'), COALESCE(ls.error, ''), COALESCE(ls.image_id, ''), COALESCE(ms.status, 'none'),
+			COALESCE(ls.unreadable_count, 0)
 		FROM containers c
 		JOIN hosts h ON h.id = c.host_id AND h.org_id = $1 AND h.revoked_at IS NULL
 		LEFT JOIN LATERAL (
-			SELECT status, error, image_id FROM scans s
+			SELECT status, error, image_id, unreadable_count FROM scans s
 			WHERE s.org_id = $1 AND s.host_id = c.host_id AND s.container_id = c.container_id
 			ORDER BY COALESCE(s.finished_at, s.created_at) DESC LIMIT 1
 		) ls ON true
@@ -187,7 +189,7 @@ func (s *Store) RunningContainerScanHealth(ctx context.Context, orgID, hostID uu
 	for rows.Next() {
 		var v ContainerScanHealth
 		if err := rows.Scan(&v.HostID, &v.HostName, &v.ContainerID, &v.Name, &v.Image,
-			&v.ScanStatus, &v.ScanError, &v.ImageID, &v.MatchStatus); err != nil {
+			&v.ScanStatus, &v.ScanError, &v.ImageID, &v.MatchStatus, &v.UnreadableCount); err != nil {
 			return nil, fmt.Errorf("store: RunningContainerScanHealth: %w", err)
 		}
 		out = append(out, v)

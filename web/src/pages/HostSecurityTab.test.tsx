@@ -30,6 +30,9 @@ function payload(over: {
   urls?: string[];
   conntrackState?: string;
   conntrackReason?: string;
+  unreadableCount?: number;
+  unreadableFiles?: string[];
+  findingsEmpty?: boolean;
 } = {}) {
   return {
     security: {
@@ -64,6 +67,8 @@ function payload(over: {
             error: over.scanError ?? "",
             at: "2026-01-01T00:00:00Z",
             tool: "syft",
+            unreadableCount: over.unreadableCount ?? 0,
+            unreadableFiles: over.unreadableFiles ?? [],
           },
           match: {
             status: over.matchStatus ?? "ok",
@@ -72,7 +77,9 @@ function payload(over: {
           },
           counts: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
           findings:
-            (over.scanStatus ?? "ok") === "ok" && (over.matchStatus ?? "ok") === "ok"
+            over.findingsEmpty
+              ? []
+              : (over.scanStatus ?? "ok") === "ok" && (over.matchStatus ?? "ok") === "ok"
               ? [
                   {
                     vulnId: "CVE-2024-1",
@@ -94,7 +101,7 @@ function payload(over: {
           name: "db",
           image: "postgres:16",
           imageId: "",
-          scan: { status: "none", error: "", at: null, tool: "" },
+          scan: { status: "none", error: "", at: null, tool: "", unreadableCount: 0, unreadableFiles: [] },
           match: { status: "none", error: "", dbBuiltAt: null },
           counts: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
           findings: [],
@@ -299,6 +306,17 @@ describe("HostSecurityTab", () => {
     );
     expect(await screen.findByText("Matching pending")).toBeInTheDocument();
     expect(screen.queryByText(/^critical 0$/)).not.toBeInTheDocument();
+  });
+
+  it("shows unreadable files while the match is pending", async () => {
+    renderTab(
+      admin,
+      stubFetch(
+        payload({ scanStatus: "ok", matchStatus: "pending", unreadableCount: 2, unreadableFiles: ["/a", "/b"] }),
+      ) as unknown as typeof fetch,
+    );
+    expect(await screen.findByText("Matching pending")).toBeInTheDocument();
+    expect(screen.getByText("/a")).toBeInTheDocument();
   });
 
   it("shows degraded conntrack banner with reason", async () => {
@@ -647,5 +665,81 @@ describe("UpdateConfirm", () => {
     );
     expect(screen.getByText(/no longer offered/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
+  });
+
+  it("warns when one file could not be read fully", async () => {
+    renderTab(
+      admin,
+      stubFetch(
+        payload({
+          unreadableCount: 1,
+          unreadableFiles: ["/var/lib/dpkg/status"],
+          findingsEmpty: true,
+        }),
+      ) as unknown as typeof fetch,
+    );
+    expect(
+      await screen.findByText("1 file could not be read fully. Vulnerabilities can be missing."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Show files")).toBeInTheDocument();
+    expect(screen.getByText("/var/lib/dpkg/status")).toBeInTheDocument();
+    expect(
+      screen.getByText("No known vulnerabilities found in the files that could be read."),
+    ).toBeInTheDocument();
+  });
+
+  it("warns when many files could not be read fully", async () => {
+    renderTab(
+      admin,
+      stubFetch(
+        payload({
+          unreadableCount: 3,
+          unreadableFiles: ["/a", "/b", "/c"],
+        }),
+      ) as unknown as typeof fetch,
+    );
+    expect(
+      await screen.findByText("3 files could not be read fully. Vulnerabilities can be missing."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("/a")).toBeInTheDocument();
+    expect(screen.getByText("/c")).toBeInTheDocument();
+  });
+
+  it("says and N more when the path list is shorter than the count", async () => {
+    renderTab(
+      admin,
+      stubFetch(
+        payload({
+          unreadableCount: 25,
+          unreadableFiles: Array.from({ length: 20 }, (_, i) => `/f${i}`),
+        }),
+      ) as unknown as typeof fetch,
+    );
+    expect(
+      await screen.findByText("25 files could not be read fully. Vulnerabilities can be missing."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("and 5 more")).toBeInTheDocument();
+  });
+
+  it("does not warn when every file could be read", async () => {
+    renderTab(admin, stubFetch() as unknown as typeof fetch);
+    expect(await screen.findByText(/Scanned /)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be read fully/)).not.toBeInTheDocument();
+  });
+
+  it("treats missing unreadable fields from an older server as none", async () => {
+    const data = payload({ findingsEmpty: true });
+    const scan = data.vulns.containers[0]?.scan as {
+      unreadableCount?: number;
+      unreadableFiles?: string[];
+    };
+    if (!scan) throw new Error("missing scan fixture");
+    delete scan.unreadableCount;
+    delete scan.unreadableFiles;
+    renderTab(admin, stubFetch(data) as unknown as typeof fetch);
+    expect(
+      await screen.findByText("No known vulnerabilities found in the last completed scan."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/could not be read fully/)).not.toBeInTheDocument();
   });
 });

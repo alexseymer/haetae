@@ -90,6 +90,8 @@ export interface ContainerVuln {
     error: string;
     at: string | null;
     tool: string;
+    unreadableCount: number;
+    unreadableFiles: string[];
   };
   match: {
     status: MatchStatus;

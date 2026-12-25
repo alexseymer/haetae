@@ -26,13 +26,15 @@ const (
 
 // HelperDocument mirrors the helper's JSON (one document in memory).
 type HelperDocument struct {
-	ToolVersion  string       `json:"toolVersion"`
-	ImageID      string       `json:"imageId"`
-	Distro       HelperDistro `json:"distro"`
-	Packages     []HelperPkg  `json:"packages"`
-	PeakRSSBytes int64        `json:"peakRssBytes"`
-	StartedMs    int64        `json:"startedMs"`
-	FinishedMs   int64        `json:"finishedMs"`
+	ToolVersion     string       `json:"toolVersion"`
+	ImageID         string       `json:"imageId"`
+	Distro          HelperDistro `json:"distro"`
+	Packages        []HelperPkg  `json:"packages"`
+	UnreadableCount int          `json:"unreadableCount"`
+	UnreadableFiles []string     `json:"unreadableFiles"`
+	PeakRSSBytes    int64        `json:"peakRssBytes"`
+	StartedMs       int64        `json:"startedMs"`
+	FinishedMs      int64        `json:"finishedMs"`
 }
 
 // HelperDistro is the helper distro object.

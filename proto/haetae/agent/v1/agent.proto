@@ -522,6 +522,10 @@ message SbomReport {
   // The other containers this result applies to: an image is scanned once,
   // however many containers run it. At most 500; not set for candidate scans.
   repeated ScannedContainer also_containers = 17;
+  // Files the scan could not read fully; packages can be missing. At most 20
+  // paths; unreadable_count is the full number. 0 also from an older agent.
+  int32 unreadable_count = 18;
+  repeated string unreadable_files = 19;
 }
 
 message Misconfig {

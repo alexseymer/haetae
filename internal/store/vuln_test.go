@@ -226,3 +226,93 @@ func TestLatestOKScanForContainer(t *testing.T) {
 		t.Fatalf("other org: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestSaveSbomUnreadableCopiedAndCleared(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	org, h := seedOrgHost(t, s)
+	if err := s.ReplaceContainers(ctx, org.ID, h.ID, []store.Container{
+		{ContainerID: "c1", Name: "web", State: "running", Image: "img:1"},
+		{ContainerID: "c2", Name: "web2", State: "running", Image: "img:1"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	files := []string{"/var/lib/dpkg/status", "/usr/lib/os-release"}
+	sc, err := s.SaveSbom(ctx, org.ID, store.SaveSbomInput{
+		HostID: h.ID, ContainerID: "c1", Image: "img:1", ImageID: "sha256:abc",
+		Trigger: "start", Packages: []store.SbomPackage{{Name: "libfoo", Version: "1", Type: "apk"}},
+		UnreadableCount: 5, UnreadableFiles: files,
+		Also: []store.ScannedContainer{{ContainerID: "c2", Image: "img:1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.UnreadableCount != 5 || len(sc.UnreadableFiles) != 2 {
+		t.Fatalf("saved scan = %+v", sc)
+	}
+
+	for _, id := range []string{"c1", "c2"} {
+		got, err := s.LatestScanForContainer(ctx, org.ID, h.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.UnreadableCount != 5 || len(got.UnreadableFiles) != 2 || got.UnreadableFiles[0] != files[0] {
+			t.Fatalf("%s latest = %+v", id, got)
+		}
+		ok, err := s.LatestOKScanForContainer(ctx, org.ID, h.ID, id)
+		if err != nil || ok.UnreadableCount != 5 {
+			t.Fatalf("%s latest ok = %+v %v", id, ok, err)
+		}
+		st, err := s.ScanStatusForContainer(ctx, org.ID, h.ID, id)
+		if err != nil || st.UnreadableCount != 5 {
+			t.Fatalf("%s status = %+v %v", id, st, err)
+		}
+	}
+
+	views, err := s.ContainerVulnViews(ctx, org.ID, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, v := range views {
+		if v.ContainerID == "c1" || v.ContainerID == "c2" {
+			found++
+			if v.UnreadableCount != 5 || len(v.UnreadableFiles) != 2 {
+				t.Fatalf("view %s = %+v", v.ContainerID, v)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("views missing containers: %+v", views)
+	}
+
+	if _, err := s.RecordFailedScan(ctx, org.ID, store.FailedScanInput{
+		HostID: h.ID, ContainerID: "c1", Image: "img:1", ImageID: "sha256:abc",
+		Trigger: "daily", Status: store.ScanFailed, Error: "helper crashed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := s.LatestScanForContainer(ctx, org.ID, h.ID, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.UnreadableCount != 0 || len(failed.UnreadableFiles) != 0 {
+		t.Fatalf("failed scan kept unreadable: %+v", failed)
+	}
+
+	clean, err := s.SaveSbom(ctx, org.ID, store.SaveSbomInput{
+		HostID: h.ID, ContainerID: "c1", Image: "img:1", ImageID: "sha256:abc",
+		Trigger: "forced", Packages: []store.SbomPackage{{Name: "libfoo", Version: "1", Type: "apk"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clean.UnreadableCount != 0 || len(clean.UnreadableFiles) != 0 {
+		t.Fatalf("clean scan = %+v", clean)
+	}
+	st, err := s.ScanStatusForContainer(ctx, org.ID, h.ID, "c1")
+	if err != nil || st.UnreadableCount != 0 {
+		t.Fatalf("clean status = %+v %v", st, err)
+	}
+}

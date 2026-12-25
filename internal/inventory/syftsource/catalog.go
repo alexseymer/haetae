@@ -6,6 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/anchore/stereoscope/pkg/image"
@@ -29,6 +33,9 @@ type Result struct {
 	DistroVer   string
 	DistroLike  string
 	Packages    []Pkg
+	// Unreadable are the paths of files that Syft could not read, or not
+	// fully: packages listed there can be missing from Packages. Sorted.
+	Unreadable []string
 }
 
 // Pkg is one discovered package.
@@ -96,6 +103,9 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 			"javascript", "python", "go", "java", "ruby", "php", "rust",
 		).WithRemovals("file")).
 		WithParallelism(1).
+		// The defaults drop a read error once the file gave at least one package,
+		// which hides a half-read package database.
+		WithUnknownsConfig(cataloging.UnknownsConfig{}).
 		WithTool("haetae-inventory", toolVersion())
 
 	doc, err := syft.CreateSBOM(ctx, src, cfg)
@@ -103,6 +113,10 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
 	res := fromSBOM(doc, src)
+	res.Unreadable = unreadableFiles(doc, func(p string) bool { return lockfileDamaged(src, p) })
+	if err := checkOSPackageDB(res.Unreadable); err != nil {
+		return nil, err
+	}
 	if err := checkOSPackages(res); err != nil {
 		return nil, err
 	}
@@ -135,6 +149,139 @@ func osPkgType(ids ...string) string {
 		}
 	}
 	return ""
+}
+
+// unreadableFiles returns the sorted paths Syft reported a read error for.
+// damaged is asked about lockfiles whose parser cannot tell damage from "empty".
+func unreadableFiles(doc *sbom.SBOM, damaged func(path string) bool) []string {
+	var out []string
+	for c, reasons := range doc.Artifacts.Unknowns {
+		p := "/" + strings.TrimLeft(c.RealPath, "/")
+		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r, damaged) }) {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// isReadError tells a file that could not be read from one that was read and
+// holds nothing to match: Syft lists both. Without this, most images with npm
+// inside would carry a note about a harmless file. A reason we do not know
+// counts as a read error, so a new wording in Syft shows too much, not too little.
+func isReadError(p, reason string, damaged func(path string) bool) bool {
+	_, text, ok := strings.Cut(reason, ": ") // "<cataloger>: <text>"
+	if !ok {
+		return true
+	}
+	switch {
+	case text == "unable to determine packages": // no package in the file
+		// An entry of the OS package database is never empty. Distroless images
+		// keep other files of a package next to its entry.
+		if isOSPackageDB(p) {
+			switch path.Ext(p) {
+			case ".md5sums", ".list", ".conffiles":
+				return false
+			}
+			return true
+		}
+		// These two parsers skip lines they do not understand. The others
+		// (JSON, TOML, YAML) report damage with a reason of its own.
+		return intactLockfileLine[path.Base(p)] != nil && damaged(p)
+	case text == "no package identified in archive":
+		return false
+	case strings.HasPrefix(text, "unable to determine package version in requirements.txt line"): // not pinned
+		return false
+	case strings.HasPrefix(text, "unable to parse listing of installed files for RPM DB entry"):
+		return false // the files of a package, not the package
+	}
+	return true
+}
+
+// intactLockfileLine matches, per lockfile whose parser skips lines it does
+// not understand, a line that proves a file without packages was readable.
+var intactLockfileLine = map[string]*regexp.Regexp{
+	// Version 2+ is YAML and reports its own errors. In version 1, a complete
+	// entry without a package is a development dependency, which Syft leaves out.
+	"yarn.lock":         regexp.MustCompile(`^(__metadata:|  version "[^"]+")$`),
+	"Gemfile.lock":      gemfileAfterGems,
+	"Gemfile.next.lock": gemfileAfterGems,
+}
+
+// Bundler writes these sections after the gems.
+var gemfileAfterGems = regexp.MustCompile(`^(PLATFORMS|DEPENDENCIES)$`)
+
+// maxLockfileBytes bounds how much of a lockfile lockfileDamaged looks at.
+const maxLockfileBytes = 64 << 10
+
+// lockfileDamaged reports whether a lockfile that gave no package has content
+// but no line that proves it was readable. A file that cannot be opened counts as damaged.
+func lockfileDamaged(src source.Source, p string) bool {
+	resolver, err := src.FileResolver(source.SquashedScope)
+	if err != nil {
+		return true
+	}
+	locs, err := resolver.FilesByPath(p)
+	if err != nil || len(locs) == 0 {
+		return true
+	}
+	r, err := resolver.FileContentsByLocation(locs[0])
+	if err != nil {
+		return true
+	}
+	defer r.Close() //nolint:errcheck // read only
+	raw, err := io.ReadAll(io.LimitReader(r, maxLockfileBytes))
+	if err != nil {
+		return true
+	}
+	content := false
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimRight(line, " \t\r\n")
+		if re := intactLockfileLine[path.Base(p)]; re != nil && re.MatchString(line) {
+			return false
+		}
+		if line != "" && !strings.HasPrefix(line, "#") {
+			content = true
+		}
+	}
+	return content
+}
+
+// osPackageDBs are the package databases of the image's own OS. The same files
+// deeper in the tree belong to something else, such as an unpacked chroot.
+var osPackageDBs = []string{
+	"/lib/apk/db/installed",
+	"/usr/lib/apk/db/installed",
+	"/var/lib/dpkg/status",
+	"/var/lib/dpkg/status.d/*",
+	"/usr/lib/dpkg/status",
+	"/usr/lib/dpkg/status.d/*",
+	"/var/lib/rpm/Packages",
+	"/var/lib/rpm/Packages.db",
+	"/var/lib/rpm/rpmdb.sqlite",
+	"/usr/share/rpm/Packages",
+	"/usr/share/rpm/Packages.db",
+	"/usr/share/rpm/rpmdb.sqlite",
+	"/usr/lib/sysimage/rpm/Packages",
+	"/usr/lib/sysimage/rpm/Packages.db",
+	"/usr/lib/sysimage/rpm/rpmdb.sqlite",
+	"/var/lib/rpmmanifest/container-manifest-2", // distroless Azure Linux
+}
+
+func isOSPackageDB(p string) bool {
+	return slices.ContainsFunc(osPackageDBs, func(db string) bool {
+		ok, _ := path.Match(db, p)
+		return ok
+	})
+}
+
+// checkOSPackageDB fails a scan whose OS package database could not be read
+// fully: the OS packages are most of what the scan is for.
+func checkOSPackageDB(unreadable []string) error {
+	if i := slices.IndexFunc(unreadable, isOSPackageDB); i >= 0 {
+		return fmt.Errorf("OS package database could not be read fully: %s", unreadable[i])
+	}
+	return nil
 }
 
 // checkOSPackages fails a scan that detected a distro but found none of that

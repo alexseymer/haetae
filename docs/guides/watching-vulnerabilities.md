@@ -18,6 +18,8 @@ The most important rule: Haetae never turns a failure into "no vulnerabilities".
 
 Large images are the usual reason for a failed scan. The helper that lists packages may use 256 MiB; an image such as `node:22-bookworm` needs more, and `alpine` needs much less. On a small server expect big images to end as scan failed. The fix is in [A scan fails](../problems/#a-scan-fails).
 
+A scan can be valid and still incomplete. Some files in the image could not be read fully, so packages can be missing. The tab then says how many files could not be read. A damaged package database of the operating system makes the scan fail instead. One case stays invisible: a line-based lockfile (`yarn.lock`, `Gemfile.lock`, `requirements.txt`) that is cut off after its first complete entry.
+
 ## More on the tab
 
 Besides vulnerabilities, the tab reports risky settings of your containers: published ports (database ports rank higher), the Docker socket mounted into a container (critical), running as root, privileged mode, host network, host process view, dangerous capabilities, and certificates that are about to expire. It also lists outbound connections per container, grouped by destination, so you can notice that `shop-web` suddenly talks to an address it never used. That needs the `nf_conntrack` module on the host. If it is missing, the tab says so; containers on the host network cannot be attributed and are listed as not monitored.

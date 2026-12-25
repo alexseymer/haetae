@@ -178,16 +178,22 @@ func (a *API) handleHostVulnerabilities(w http.ResponseWriter, r *http.Request) 
 		if matchStatus == "" {
 			matchStatus = "none"
 		}
+		unreadableFiles := v.UnreadableFiles
+		if unreadableFiles == nil {
+			unreadableFiles = []string{}
+		}
 		containers = append(containers, map[string]any{
 			"containerId": v.ContainerID,
 			"name":        v.Name,
 			"image":       v.Image,
 			"imageId":     v.ImageID,
 			"scan": map[string]any{
-				"status": v.ScanStatus,
-				"error":  v.ScanError,
-				"at":     rfc3339Ptr(v.ScanAt),
-				"tool":   v.ToolVersion,
+				"status":          v.ScanStatus,
+				"error":           v.ScanError,
+				"at":              rfc3339Ptr(v.ScanAt),
+				"tool":            v.ToolVersion,
+				"unreadableCount": v.UnreadableCount,
+				"unreadableFiles": unreadableFiles,
 			},
 			"match": map[string]any{
 				"status":    matchStatus,

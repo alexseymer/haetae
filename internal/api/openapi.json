@@ -441,12 +441,14 @@
                 "scan": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["status", "error", "at", "tool"],
+                  "required": ["status", "error", "at", "tool", "unreadableCount", "unreadableFiles"],
                   "properties": {
                     "status": { "type": "string" },
                     "error": { "type": "string" },
                     "at": { "$ref": "#/components/schemas/NullableDateTime" },
-                    "tool": { "type": "string" }
+                    "tool": { "type": "string" },
+                    "unreadableCount": { "type": "integer", "description": "How many files the last scan could not read fully. Packages can be missing. 0 when every file was read, the scan failed, or the container was never scanned." },
+                    "unreadableFiles": { "type": "array", "items": { "type": "string" }, "description": "Absolute paths of files the last scan could not read fully, at most 20. Always an array, never null. The count can be larger than this list." }
                   }
                 },
                 "match": {

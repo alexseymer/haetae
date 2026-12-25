@@ -3967,8 +3967,12 @@ type SbomReport struct {
 	// The other containers this result applies to: an image is scanned once,
 	// however many containers run it. At most 500; not set for candidate scans.
 	AlsoContainers []*ScannedContainer `protobuf:"bytes,17,rep,name=also_containers,json=alsoContainers,proto3" json:"also_containers,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Files the scan could not read fully; packages can be missing. At most 20
+	// paths; unreadable_count is the full number. 0 also from an older agent.
+	UnreadableCount int32    `protobuf:"varint,18,opt,name=unreadable_count,json=unreadableCount,proto3" json:"unreadable_count,omitempty"`
+	UnreadableFiles []string `protobuf:"bytes,19,rep,name=unreadable_files,json=unreadableFiles,proto3" json:"unreadable_files,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SbomReport) Reset() {
@@ -4116,6 +4120,20 @@ func (x *SbomReport) GetSourceRef() string {
 func (x *SbomReport) GetAlsoContainers() []*ScannedContainer {
 	if x != nil {
 		return x.AlsoContainers
+	}
+	return nil
+}
+
+func (x *SbomReport) GetUnreadableCount() int32 {
+	if x != nil {
+		return x.UnreadableCount
+	}
+	return 0
+}
+
+func (x *SbomReport) GetUnreadableFiles() []string {
+	if x != nil {
+		return x.UnreadableFiles
 	}
 	return nil
 }
@@ -4897,7 +4915,7 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\x04purl\x18\x04 \x01(\tR\x04purl\"K\n" +
 	"\x10ScannedContainer\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x14\n" +
-	"\x05image\x18\x02 \x01(\tR\x05image\"\xf5\x04\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\"\xcb\x05\n" +
 	"\n" +
 	"SbomReport\x12\x17\n" +
 	"\ascan_id\x18\x01 \x01(\tR\x06scanId\x12!\n" +
@@ -4919,7 +4937,9 @@ const file_haetae_agent_v1_agent_proto_rawDesc = "" +
 	"\bpackages\x18\x0f \x03(\v2\x1c.haetae.agent.v1.SbomPackageR\bpackages\x12\x1d\n" +
 	"\n" +
 	"source_ref\x18\x10 \x01(\tR\tsourceRef\x12J\n" +
-	"\x0falso_containers\x18\x11 \x03(\v2!.haetae.agent.v1.ScannedContainerR\x0ealsoContainers\"v\n" +
+	"\x0falso_containers\x18\x11 \x03(\v2!.haetae.agent.v1.ScannedContainerR\x0ealsoContainers\x12)\n" +
+	"\x10unreadable_count\x18\x12 \x01(\x05R\x0funreadableCount\x12)\n" +
+	"\x10unreadable_files\x18\x13 \x03(\tR\x0funreadableFiles\"v\n" +
 	"\tMisconfig\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
