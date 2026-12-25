@@ -174,3 +174,70 @@ func waitReports(t *testing.T, out *fakeOut, n int, d time.Duration) {
 	defer out.mu.Unlock()
 	t.Fatalf("got %d reports, want %d", len(out.got), n)
 }
+
+func TestScannerUnreadableOnOKReport(t *testing.T) {
+	out := &fakeOut{}
+	files := make([]string, 25)
+	for i := range files {
+		files[i] = "/f" + string(rune('a'+i%26))
+	}
+	run := &fakeRunner{fn: func(LaunchRequest) LaunchResult {
+		return LaunchResult{
+			Status: StatusOK,
+			Doc: &HelperDocument{
+				ToolVersion:     "t",
+				Packages:        []HelperPkg{{Name: "musl", Version: "1", Type: "apk"}},
+				UnreadableCount: 25,
+				UnreadableFiles: files,
+			},
+		}
+	}}
+	s := NewScanner(Config{}, nil, run, out, nil)
+	s.execJob(context.Background(), job{scanID: "s1", containerID: "c1", image: "alpine", imageID: "sha256:a", trigger: TriggerStart})
+	if len(out.got) != 1 {
+		t.Fatalf("reports=%d", len(out.got))
+	}
+	r := out.got[0]
+	if r.GetStatus() != StatusOK {
+		t.Fatalf("status=%s", r.GetStatus())
+	}
+	if r.GetUnreadableCount() != 25 {
+		t.Fatalf("count=%d want 25", r.GetUnreadableCount())
+	}
+	if len(r.GetUnreadableFiles()) != 20 {
+		t.Fatalf("files=%d want 20", len(r.GetUnreadableFiles()))
+	}
+}
+
+func TestScannerUnreadableOmittedOnFailedReport(t *testing.T) {
+	out := &fakeOut{}
+	run := &fakeRunner{fn: func(LaunchRequest) LaunchResult {
+		return LaunchResult{
+			Status: StatusFailed,
+			Error:  "helper crashed",
+			Doc: &HelperDocument{
+				UnreadableCount: 3,
+				UnreadableFiles: []string{"/a", "/b", "/c"},
+			},
+		}
+	}}
+	s := NewScanner(Config{}, nil, run, out, nil)
+	s.execJob(context.Background(), job{scanID: "s1", containerID: "c1", image: "alpine", imageID: "sha256:a", trigger: TriggerStart})
+	if len(out.got) != 1 {
+		t.Fatalf("reports=%d", len(out.got))
+	}
+	r := out.got[0]
+	if r.GetStatus() != StatusFailed {
+		t.Fatalf("status=%s", r.GetStatus())
+	}
+	if r.GetUnreadableCount() != 0 || len(r.GetUnreadableFiles()) != 0 {
+		t.Fatalf("failed report carried unreadable count=%d files=%v", r.GetUnreadableCount(), r.GetUnreadableFiles())
+	}
+}
+
+func TestCapUnreadableClampsCount(t *testing.T) {
+	count, files := capUnreadable(-4, []string{"/a"})
+	if count != 0 || len(files) != 1 {
+		t.Fatalf("negative: count=%d files=%v", count, files)
+	}
+}

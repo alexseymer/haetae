@@ -55,3 +55,34 @@ func TestSecurityDigestNeedsAttentionWhenNeverScanned(t *testing.T) {
 		t.Fatalf("never-scanned digest: quiet=%v needsAttention=%v", d.Quiet, d.NeedsAttention)
 	}
 }
+
+func TestSecurityDigestUnreadableFilesLine(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.s.SaveSbom(ctx, e.org.ID, store.SaveSbomInput{
+		HostID: e.host.ID, ContainerID: e.okC, Image: "nginx", ImageID: "sha256:web",
+		Trigger: "start", Packages: []store.SbomPackage{{Name: "libfoo", Version: "1.0.0", Type: "apk"}},
+		UnreadableCount: 2, UnreadableFiles: []string{"/var/lib/dpkg/status", "/etc/os-release"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetMatchState(ctx, e.org.ID, "sha256:web", store.MatchOK, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.svc(nil).RuleSecurityDigest(ctx, e.org.ID, operator.SecurityScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range d.Statements {
+		if strings.Contains(s.Text, "could not read every file: vulnerabilities can be missing") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unreadable-files line missing from %+v", d.Statements)
+	}
+	if d.Quiet || !d.NeedsAttention {
+		t.Fatalf("incomplete scan digest: quiet=%v needsAttention=%v", d.Quiet, d.NeedsAttention)
+	}
+}

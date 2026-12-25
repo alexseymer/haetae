@@ -23,19 +23,21 @@ type SeveritySummary struct {
 
 // ContainerScanView is the vulnerability panel for one container (API / UI).
 type ContainerScanView struct {
-	ContainerID string
-	Name        string
-	Image       string
-	ImageID     string
-	ScanStatus  string // ok|failed|timeout|oom|unsupported|pending|none
-	ScanError   string
-	ScanAt      *time.Time
-	ToolVersion string
-	MatchStatus string // ok|failed|unsupported|pending|none (none = never matched)
-	MatchError  string
-	DBBuiltAt   *time.Time
-	Counts      SeverityCounts
-	Findings    []Finding
+	ContainerID     string
+	Name            string
+	Image           string
+	ImageID         string
+	ScanStatus      string // ok|failed|timeout|oom|unsupported|pending|none
+	ScanError       string
+	ScanAt          *time.Time
+	ToolVersion     string
+	MatchStatus     string // ok|failed|unsupported|pending|none (none = never matched)
+	MatchError      string
+	DBBuiltAt       *time.Time
+	Counts          SeverityCounts
+	Findings        []Finding
+	UnreadableCount int
+	UnreadableFiles []string
 }
 
 // HostVulnSummary is a compact badge view for the hosts list.
@@ -127,7 +129,8 @@ func (s *Store) LatestScanForContainer(ctx context.Context, orgID, hostID uuid.U
 	var sc Scan
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, org_id, host_id, container_id, image, image_id, trigger, status, error,
-			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at
+			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at,
+			unreadable_count, unreadable_files
 		FROM scans
 		WHERE org_id = $1 AND host_id = $2 AND container_id = $3
 		ORDER BY COALESCE(finished_at, created_at) DESC
@@ -136,12 +139,16 @@ func (s *Store) LatestScanForContainer(ctx context.Context, orgID, hostID uuid.U
 	).Scan(
 		&sc.ID, &sc.OrgID, &sc.HostID, &sc.ContainerID, &sc.Image, &sc.ImageID, &sc.Trigger, &sc.Status, &sc.Error,
 		&sc.ToolVersion, &sc.PackageCount, &sc.PeakMemoryBytes, &sc.SourceRef, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt,
+		&sc.UnreadableCount, &sc.UnreadableFiles,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Scan{}, ErrNotFound
 		}
 		return Scan{}, fmt.Errorf("store: LatestScanForContainer: %w", err)
+	}
+	if sc.UnreadableFiles == nil {
+		sc.UnreadableFiles = []string{}
 	}
 	return sc, nil
 }
@@ -152,7 +159,8 @@ func (s *Store) LatestOKScanForContainer(ctx context.Context, orgID, hostID uuid
 	var sc Scan
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, org_id, host_id, container_id, image, image_id, trigger, status, error,
-			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at
+			tool_version, package_count, peak_memory_bytes, source_ref, created_at, started_at, finished_at,
+			unreadable_count, unreadable_files
 		FROM scans
 		WHERE org_id = $1 AND host_id = $2 AND container_id = $3 AND status = 'ok'
 		ORDER BY COALESCE(finished_at, created_at) DESC
@@ -161,12 +169,16 @@ func (s *Store) LatestOKScanForContainer(ctx context.Context, orgID, hostID uuid
 	).Scan(
 		&sc.ID, &sc.OrgID, &sc.HostID, &sc.ContainerID, &sc.Image, &sc.ImageID, &sc.Trigger, &sc.Status, &sc.Error,
 		&sc.ToolVersion, &sc.PackageCount, &sc.PeakMemoryBytes, &sc.SourceRef, &sc.CreatedAt, &sc.StartedAt, &sc.FinishedAt,
+		&sc.UnreadableCount, &sc.UnreadableFiles,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Scan{}, ErrNotFound
 		}
 		return Scan{}, fmt.Errorf("store: LatestOKScanForContainer: %w", err)
+	}
+	if sc.UnreadableFiles == nil {
+		sc.UnreadableFiles = []string{}
 	}
 	return sc, nil
 }
@@ -236,12 +248,13 @@ func (s *Store) ContainerVulnViews(ctx context.Context, orgID, hostID uuid.UUID)
 	out := make([]ContainerScanView, 0, len(cs))
 	for _, c := range cs {
 		v := ContainerScanView{
-			ContainerID: c.ContainerID,
-			Name:        c.Name,
-			Image:       c.Image,
-			ScanStatus:  "none",
-			MatchStatus: "none",
-			Findings:    []Finding{},
+			ContainerID:     c.ContainerID,
+			Name:            c.Name,
+			Image:           c.Image,
+			ScanStatus:      "none",
+			MatchStatus:     "none",
+			Findings:        []Finding{},
+			UnreadableFiles: []string{},
 		}
 		sc, err := s.LatestScanForContainer(ctx, orgID, hostID, c.ContainerID)
 		if err != nil {
@@ -260,6 +273,11 @@ func (s *Store) ContainerVulnViews(ctx context.Context, orgID, hostID uuid.UUID)
 		}
 		v.ToolVersion = sc.ToolVersion
 		v.ImageID = sc.ImageID
+		v.UnreadableCount = sc.UnreadableCount
+		v.UnreadableFiles = sc.UnreadableFiles
+		if v.UnreadableFiles == nil {
+			v.UnreadableFiles = []string{}
+		}
 		if sc.Image != "" {
 			v.Image = sc.Image
 		}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/anchore/stereoscope/pkg/image"
@@ -29,6 +31,9 @@ type Result struct {
 	DistroVer   string
 	DistroLike  string
 	Packages    []Pkg
+	// Unreadable are the paths of files that Syft could not read, or not
+	// fully: packages listed there can be missing from Packages. Sorted.
+	Unreadable []string
 }
 
 // Pkg is one discovered package.
@@ -96,6 +101,9 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 			"javascript", "python", "go", "java", "ruby", "php", "rust",
 		).WithRemovals("file")).
 		WithParallelism(1).
+		// The defaults drop a read error once the file gave at least one package,
+		// which hides a half-read package database.
+		WithUnknownsConfig(cataloging.UnknownsConfig{}).
 		WithTool("haetae-inventory", toolVersion())
 
 	doc, err := syft.CreateSBOM(ctx, src, cfg)
@@ -103,6 +111,10 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
 	res := fromSBOM(doc, src)
+	res.Unreadable = unreadableFiles(doc)
+	if err := checkOSPackageDB(res.Unreadable); err != nil {
+		return nil, err
+	}
 	if err := checkOSPackages(res); err != nil {
 		return nil, err
 	}
@@ -135,6 +147,75 @@ func osPkgType(ids ...string) string {
 		}
 	}
 	return ""
+}
+
+// unreadableFiles returns the sorted paths Syft reported a read error for.
+func unreadableFiles(doc *sbom.SBOM) []string {
+	var out []string
+	for c, reasons := range doc.Artifacts.Unknowns {
+		p := "/" + strings.TrimLeft(c.RealPath, "/")
+		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r) }) {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// isReadError tells a file that could not be read from one that was read and
+// holds nothing to match: Syft lists both. Without this, most images with npm
+// inside would carry a note about a harmless file. A reason we do not know
+// counts as a read error, so a new wording in Syft shows too much, not too little.
+func isReadError(p, reason string) bool {
+	_, text, ok := strings.Cut(reason, ": ") // "<cataloger>: <text>"
+	if !ok {
+		return true
+	}
+	switch {
+	case text == "unable to determine packages": // no package in the file
+		// An entry of the OS package database is never empty. Distroless images
+		// keep checksums next to the entries, and those are no entries.
+		return isOSPackageDB(p) && !strings.HasSuffix(p, ".md5sums")
+	case text == "no package identified in archive":
+		return false
+	case strings.HasPrefix(text, "unable to determine package version in requirements.txt line"): // not pinned
+		return false
+	}
+	return true
+}
+
+// osPackageDBs are the package databases of the image's own OS. The same files
+// deeper in the tree belong to something else, such as an unpacked chroot.
+var osPackageDBs = []string{
+	"/lib/apk/db/installed",
+	"/usr/lib/apk/db/installed",
+	"/var/lib/dpkg/status",
+	"/var/lib/dpkg/status.d/*",
+	"/var/lib/rpm/Packages",
+	"/var/lib/rpm/Packages.db",
+	"/var/lib/rpm/rpmdb.sqlite",
+	"/usr/share/rpm/Packages",
+	"/usr/share/rpm/Packages.db",
+	"/usr/share/rpm/rpmdb.sqlite",
+	"/usr/lib/sysimage/rpm/Packages",
+	"/usr/lib/sysimage/rpm/Packages.db",
+	"/usr/lib/sysimage/rpm/rpmdb.sqlite",
+}
+
+func isOSPackageDB(p string) bool {
+	return slices.ContainsFunc(osPackageDBs, func(db string) bool {
+		ok, _ := path.Match(db, p)
+		return ok
+	})
+}
+
+// checkOSPackageDB fails a scan whose OS package database could not be read
+// fully: the OS packages are most of what the scan is for.
+func checkOSPackageDB(unreadable []string) error {
+	if i := slices.IndexFunc(unreadable, isOSPackageDB); i >= 0 {
+		return fmt.Errorf("OS package database could not be read fully: %s", unreadable[i])
+	}
+	return nil
 }
 
 // checkOSPackages fails a scan that detected a distro but found none of that

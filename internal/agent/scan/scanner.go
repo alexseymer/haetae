@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"runtime/debug"
 	"slices"
@@ -17,13 +18,14 @@ import (
 )
 
 const (
-	defaultQueueCap   = 64
-	defaultDailyEvery = 24 * time.Hour
-	maxDailyJitter    = time.Hour
-	maxPackagesReport = 20000
-	syncTimeout       = 30 * time.Second
-	freeMemPackages   = 1000
-	maxAlsoContainers = 500 // the server stores at most this many containers per host
+	defaultQueueCap    = 64
+	defaultDailyEvery  = 24 * time.Hour
+	maxDailyJitter     = time.Hour
+	maxPackagesReport  = 20000
+	maxUnreadableFiles = 20
+	syncTimeout        = 30 * time.Second
+	freeMemPackages    = 1000
+	maxAlsoContainers  = 500 // the server stores at most this many containers per host
 )
 
 // Reporter sends completed SbomReports (implemented by the agent outbox).
@@ -403,6 +405,25 @@ func dedupeKey(imageID, image string) string {
 	return image
 }
 
+// capUnreadable bounds the helper's unreadable-file report for the wire.
+func capUnreadable(count int, files []string) (int32, []string) {
+	if count < 0 {
+		count = 0
+	}
+	if count > math.MaxInt32 {
+		count = math.MaxInt32
+	}
+	if len(files) > maxUnreadableFiles {
+		files = files[:maxUnreadableFiles]
+	}
+	if len(files) == 0 {
+		return int32(count), nil
+	}
+	out := make([]string, len(files))
+	copy(out, files)
+	return int32(count), out
+}
+
 func (s *Scanner) enqueueLocked(j job) { s.enqueueLockedOpt(j, false) }
 
 // enqueueForcedLocked always results in a run: it joins a queued job for the
@@ -563,6 +584,9 @@ func (s *Scanner) execJob(ctx context.Context, j job) {
 					Name: p.Name, Version: p.Version, Type: p.Type, Purl: p.PURL,
 				})
 			}
+			if report.Status == StatusOK {
+				report.UnreadableCount, report.UnreadableFiles = capUnreadable(lr.Doc.UnreadableCount, lr.Doc.UnreadableFiles)
+			}
 		}
 		// Free the document promptly (the stdout buffer is already gone with Run).
 		lr.Doc = nil
@@ -572,6 +596,8 @@ func (s *Scanner) execJob(ctx context.Context, j job) {
 	}
 	if report.Status != StatusOK {
 		report.Packages = nil
+		report.UnreadableCount = 0
+		report.UnreadableFiles = nil
 		if report.Error == "" {
 			report.Error = "scan failed"
 		}

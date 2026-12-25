@@ -8,6 +8,11 @@ import {
   isMatchFailedStatus,
   isScanFailedStatus,
   misconfigKindLabel,
+  noKnownVulnerabilitiesText,
+  scanUnreadableCount,
+  scanUnreadableFiles,
+  unreadableFilesMoreText,
+  unreadableFilesSentence,
   vulnIdHref,
 } from "./security";
 
@@ -17,7 +22,7 @@ function baseContainer(over: Partial<ContainerVuln> = {}): ContainerVuln {
     name: "web",
     image: "nginx:1",
     imageId: "",
-    scan: { status: "none", error: "", at: null, tool: "" },
+    scan: { status: "none", error: "", at: null, tool: "", unreadableCount: 0, unreadableFiles: [] },
     match: { status: "none", error: "", dbBuiltAt: null },
     counts: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
     findings: [],
@@ -43,7 +48,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "failed", error: "oom killed", at: null, tool: "" },
+          scan: { status: "failed", error: "oom killed", at: null, tool: "", unreadableCount: 0, unreadableFiles: [] },
         }),
         () => "x",
         () => "y",
@@ -52,7 +57,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "timeout", error: "deadline", at: null, tool: "" },
+          scan: { status: "timeout", error: "deadline", at: null, tool: "", unreadableCount: 0, unreadableFiles: [] },
         }),
         () => "x",
         () => "y",
@@ -61,7 +66,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft", unreadableCount: 0, unreadableFiles: [] },
           match: { status: "failed", error: "db missing", dbBuiltAt: null },
         }),
         () => "1 hr ago",
@@ -71,7 +76,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft", unreadableCount: 0, unreadableFiles: [] },
           match: {
             status: "ok",
             error: "",
@@ -99,7 +104,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft", unreadableCount: 0, unreadableFiles: [] },
           match: {
             status: "unsupported",
             error: "unsupported distro: notadistribution 1.0",
@@ -116,7 +121,7 @@ describe("security helpers", () => {
     expect(
       containerScanStatusLine(
         baseContainer({
-          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft" },
+          scan: { status: "ok", error: "", at: "2026-01-01T00:00:00Z", tool: "syft", unreadableCount: 0, unreadableFiles: [] },
           match: {
             status: "failed",
             error: "empty SBOM: no packages found",
@@ -148,5 +153,24 @@ describe("security helpers", () => {
     const fmt = (iso: string | null) => (iso ? "1 Jan 2027" : "");
     expect(acceptedBadgeText("2027-01-01T00:00:00Z", fmt)).toBe("accepted until 1 Jan 2027");
     expect(acceptedBadgeText(null, fmt)).toBe("accepted");
+  });
+
+  it("words unreadable files and treats missing fields as none", () => {
+    expect(scanUnreadableCount({})).toBe(0);
+    expect(scanUnreadableFiles({})).toEqual([]);
+    expect(unreadableFilesSentence(1)).toBe(
+      "1 file could not be read fully. Vulnerabilities can be missing.",
+    );
+    expect(unreadableFilesSentence(3)).toBe(
+      "3 files could not be read fully. Vulnerabilities can be missing.",
+    );
+    expect(noKnownVulnerabilitiesText(0)).toBe(
+      "No known vulnerabilities found in the last completed scan.",
+    );
+    expect(noKnownVulnerabilitiesText(2)).toBe(
+      "No known vulnerabilities found in the files that could be read.",
+    );
+    expect(unreadableFilesMoreText(25, 20)).toBe("and 5 more");
+    expect(unreadableFilesMoreText(2, 2)).toBeNull();
   });
 });

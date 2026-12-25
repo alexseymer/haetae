@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -156,6 +157,55 @@ func TestHandleSbomReportMarksPendingWhenQueueFullOrNotReady(t *testing.T) {
 				t.Fatalf("saved=%d matchStates=%v", len(st.saved), st.matchStates)
 			}
 		})
+	}
+}
+
+func TestHandleSbomReportCapsUnreadable(t *testing.T) {
+	g := New(nil, nil, Config{}, slog.Default())
+	st := &fakeSbomStore{}
+	g.SetSbomHandlers(st, &fakeMatchQueue{ready: true})
+	s := &session{hostID: uuid.New(), orgID: uuid.New()}
+	files := make([]string, 25)
+	long := strings.Repeat("p", 300)
+	for i := range files {
+		files[i] = "/f" + string(rune('a'+i%26))
+	}
+	files[0] = long
+	g.handleSbomReport(context.Background(), s, &agentv1.SbomReport{
+		ImageId: "sha256:x", Status: "ok", Trigger: "start",
+		Packages:        []*agentv1.SbomPackage{{Name: "p", Version: "1"}},
+		UnreadableCount: 2_000_000,
+		UnreadableFiles: files,
+	})
+	st.mu.Lock()
+	if len(st.saved) != 1 {
+		st.mu.Unlock()
+		t.Fatalf("saved=%d", len(st.saved))
+	}
+	in := st.saved[0]
+	st.mu.Unlock()
+	if in.UnreadableCount != 1_000_000 {
+		t.Fatalf("count=%d want 1000000", in.UnreadableCount)
+	}
+	if len(in.UnreadableFiles) != 20 {
+		t.Fatalf("files=%d want 20", len(in.UnreadableFiles))
+	}
+	if len(in.UnreadableFiles[0]) != 256 {
+		t.Fatalf("clipped path len=%d want 256", len(in.UnreadableFiles[0]))
+	}
+
+	st.mu.Lock()
+	st.saved = nil
+	st.mu.Unlock()
+	g.handleSbomReport(context.Background(), s, &agentv1.SbomReport{
+		ImageId: "sha256:y", Status: "ok", Trigger: "start",
+		Packages:        []*agentv1.SbomPackage{{Name: "p", Version: "1"}},
+		UnreadableCount: -3,
+	})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.saved) != 1 || st.saved[0].UnreadableCount != 0 {
+		t.Fatalf("negative count saved as %+v", st.saved)
 	}
 }
 

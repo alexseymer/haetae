@@ -29,17 +29,24 @@ const (
 	MaxPackages = 20000
 	// MaxOutputBytes caps the JSON document written to --out.
 	MaxOutputBytes = 8 << 20
+	// MaxUnreadableFiles caps the listed paths; UnreadableCount is the full number.
+	MaxUnreadableFiles = 20
+	// maxPathBytes drops longer paths from the list (they still count).
+	maxPathBytes = 512
 )
 
 // Document is the one JSON object the helper prints.
 type Document struct {
-	ToolVersion  string `json:"toolVersion"`
-	ImageID      string `json:"imageId"`
-	Distro       Distro `json:"distro"`
-	Packages     []Pkg  `json:"packages"`
-	PeakRSSBytes int64  `json:"peakRssBytes"`
-	StartedMs    int64  `json:"startedMs"`
-	FinishedMs   int64  `json:"finishedMs"`
+	ToolVersion string `json:"toolVersion"`
+	ImageID     string `json:"imageId"`
+	Distro      Distro `json:"distro"`
+	Packages    []Pkg  `json:"packages"`
+	// Files that could not be read, or not fully: packages can be missing.
+	UnreadableCount int      `json:"unreadableCount"`
+	UnreadableFiles []string `json:"unreadableFiles,omitempty"`
+	PeakRSSBytes    int64    `json:"peakRssBytes"`
+	StartedMs       int64    `json:"startedMs"`
+	FinishedMs      int64    `json:"finishedMs"`
 }
 
 // Distro is the OS release identity.
@@ -111,6 +118,16 @@ func Run(ctx context.Context, tempRoot string, opt Options) (exitCode int) {
 	}
 	for _, p := range res.Packages {
 		doc.Packages = append(doc.Packages, Pkg{Name: p.Name, Version: p.Version, Type: p.Type, PURL: p.PURL})
+	}
+
+	doc.UnreadableCount = len(res.Unreadable)
+	for _, p := range res.Unreadable {
+		if len(doc.UnreadableFiles) == MaxUnreadableFiles {
+			break
+		}
+		if len(p) <= maxPathBytes {
+			doc.UnreadableFiles = append(doc.UnreadableFiles, p)
+		}
 	}
 
 	raw, err := json.Marshal(doc)

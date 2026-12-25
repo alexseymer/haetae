@@ -261,6 +261,25 @@ func TestVulnerabilitiesNoneVsOK(t *testing.T) {
 	if dbc["scan"].(map[string]any)["status"] != "none" {
 		t.Fatalf("unscanned must be none, got %v", dbc["scan"])
 	}
+	okScan := web["scan"].(map[string]any)
+	if okScan["unreadableCount"].(float64) != 0 {
+		t.Fatalf("unreadableCount=%v want 0", okScan["unreadableCount"])
+	}
+	files, ok := okScan["unreadableFiles"].([]any)
+	if !ok || files == nil {
+		t.Fatalf("unreadableFiles=%v want []", okScan["unreadableFiles"])
+	}
+	if len(files) != 0 {
+		t.Fatalf("unreadableFiles=%v want empty", files)
+	}
+	noneScan := dbc["scan"].(map[string]any)
+	if noneScan["unreadableCount"].(float64) != 0 {
+		t.Fatalf("none unreadableCount=%v", noneScan["unreadableCount"])
+	}
+	noneFiles, ok := noneScan["unreadableFiles"].([]any)
+	if !ok || noneFiles == nil || len(noneFiles) != 0 {
+		t.Fatalf("none unreadableFiles=%v want []", noneScan["unreadableFiles"])
+	}
 
 	var sec map[string]any
 	if s := f.admin.get("/api/hosts/"+f.host.ID.String()+"/security", &sec); s != http.StatusOK {

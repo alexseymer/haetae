@@ -28,6 +28,11 @@ import {
   isMatchFailedStatus,
   isScanFailedStatus,
   misconfigKindLabel,
+  noKnownVulnerabilitiesText,
+  scanUnreadableCount,
+  scanUnreadableFiles,
+  unreadableFilesMoreText,
+  unreadableFilesSentence,
   vulnIdHref,
 } from "../lib/security";
 
@@ -539,6 +544,9 @@ function VulnCard({
   const statusLine = containerScanStatusLine(c, formatRelativeTime, formatDateTime);
   const failed = isScanFailedStatus(c.scan.status) || isMatchFailedStatus(c.match.status);
   const showCounts = c.scan.status === "ok" && c.match.status === "ok";
+  const unreadableCount = scanUnreadableCount(c.scan);
+  const unreadableFiles = scanUnreadableFiles(c.scan);
+  const unreadableMore = unreadableFilesMoreText(unreadableCount, unreadableFiles.length);
 
   return (
     <div className="stack" style={{ gap: "0.35rem", borderBottom: "1px solid var(--color-border, #ddd)", paddingBottom: "0.75rem" }}>
@@ -569,13 +577,30 @@ function VulnCard({
       <p className={failed ? "app-error" : "muted"} role="status" style={{ margin: 0 }}>
         {statusLine}
       </p>
+      {showCounts && unreadableCount > 0 ? (
+        <div className="warning-banner" role="status">
+          <p style={{ margin: 0 }}>{unreadableFilesSentence(unreadableCount)}</p>
+          <details>
+            <summary>Show files</summary>
+            <ul
+              className="stack"
+              style={{ listStyle: "none", padding: 0, margin: 0, gap: "0.35rem" }}
+            >
+              {unreadableFiles.map((path, i) => (
+                <li key={`${path}-${i}`} style={{ overflowWrap: "anywhere" }}>{path}</li>
+              ))}
+              {unreadableMore ? <li>{unreadableMore}</li> : null}
+            </ul>
+          </details>
+        </div>
+      ) : null}
       {failed ? <InfoTip term="scanFailed" /> : null}
       {c.scan.status === "ok" && c.match.status !== "ok" && !failed ? (
         <InfoTip term="matchingPending" />
       ) : null}
       {showCounts && c.findings.length === 0 ? (
         <p className="muted" style={{ margin: 0 }}>
-          No known vulnerabilities found in the last completed scan.
+          {noKnownVulnerabilitiesText(unreadableCount)}
         </p>
       ) : null}
       {message ? (

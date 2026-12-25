@@ -86,6 +86,46 @@ export function containerScanStatusLine(
   return c.scan.status;
 }
 
+/** Unreadable-file count from a scan, treating a missing field as 0. */
+export function scanUnreadableCount(scan: {
+  unreadableCount?: number;
+}): number {
+  const n = scan.unreadableCount;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** Unreadable-file paths from a scan, treating a missing field as []. */
+export function scanUnreadableFiles(scan: {
+  unreadableFiles?: string[] | null;
+}): string[] {
+  return Array.isArray(scan.unreadableFiles) ? scan.unreadableFiles : [];
+}
+
+/** Warning shown when a completed scan could not read every file. */
+export function unreadableFilesSentence(count: number): string {
+  if (count === 1) {
+    return "1 file could not be read fully. Vulnerabilities can be missing.";
+  }
+  return `${count} files could not be read fully. Vulnerabilities can be missing.`;
+}
+
+/** Empty-findings line; incomplete scans must not sound complete. */
+export function noKnownVulnerabilitiesText(unreadableCount: number): string {
+  if (unreadableCount > 0) {
+    return "No known vulnerabilities found in the files that could be read.";
+  }
+  return "No known vulnerabilities found in the last completed scan.";
+}
+
+/** Extra line when the stored path list is shorter than the full count. */
+export function unreadableFilesMoreText(
+  count: number,
+  listed: number,
+): string | null {
+  if (count > listed) return `and ${count - listed} more`;
+  return null;
+}
+
 /** CVE id as a link only when a https URL is available. */
 export function vulnIdHref(vulnId: string, urls: string[]): string | null {
   for (const u of urls) {

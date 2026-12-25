@@ -3,8 +3,10 @@ package inventory_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/alexseymer/haetae/internal/inventory"
@@ -84,4 +86,134 @@ func readDoc(t *testing.T, path string) inventory.Document {
 		t.Fatalf("json: %v\n%s", err, raw)
 	}
 	return doc
+}
+
+// catalogDir runs the helper on a directory with the given files.
+func catalogDir(t *testing.T, files map[string]string) (code int, out string) {
+	t.Helper()
+	t.Setenv("HAETAE_INVENTORY_TEST", "1")
+	dir := t.TempDir()
+	for name, content := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out = filepath.Join(t.TempDir(), "out.json")
+	return inventory.Run(context.Background(), filepath.Join(t.TempDir(), "work"), inventory.Options{
+		SourceDir: "dir:" + dir, Out: out,
+	}), out
+}
+
+const (
+	alpineRelease = "ID=alpine\nVERSION_ID=3.20.0\n"
+	debianRelease = "ID=debian\nVERSION_ID=12\n"
+	apkInstalled  = "P:musl\nV:1.2.5-r0\nA:x86_64\n\nP:busybox\nV:1.36.1-r0\nA:x86_64\n\n"
+	lockfile      = `{"name":"a","version":"1.0.0","lockfileVersion":2,"packages":{"node_modules/lodash":{"version":"4.17.11"}}}`
+)
+
+func TestUnreadableFilesAreReported(t *testing.T) {
+	code, out := catalogDir(t, map[string]string{
+		"etc/os-release":        alpineRelease,
+		"lib/apk/db/installed":  apkInstalled,
+		"app/package-lock.json": lockfile[:60],
+	})
+	if code != inventory.ExitOK {
+		t.Fatalf("exit %d, want ok: the other packages are known", code)
+	}
+	doc := readDoc(t, out)
+	if doc.UnreadableCount != 1 || !slices.Equal(doc.UnreadableFiles, []string{"/app/package-lock.json"}) {
+		t.Fatalf("unreadable = %d %q, want the lockfile", doc.UnreadableCount, doc.UnreadableFiles)
+	}
+	if len(doc.Packages) != 2 {
+		t.Fatalf("packages = %#v, want musl and busybox", doc.Packages)
+	}
+}
+
+func TestUnreadableListIsCapped(t *testing.T) {
+	files := map[string]string{"etc/os-release": alpineRelease, "lib/apk/db/installed": apkInstalled}
+	n := inventory.MaxUnreadableFiles + 5
+	for i := range n {
+		files[fmt.Sprintf("app%02d/package-lock.json", i)] = lockfile[:60]
+	}
+	code, out := catalogDir(t, files)
+	if code != inventory.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	doc := readDoc(t, out)
+	if doc.UnreadableCount != n || len(doc.UnreadableFiles) != inventory.MaxUnreadableFiles {
+		t.Fatalf("count %d, listed %d; want %d and %d", doc.UnreadableCount, len(doc.UnreadableFiles), n, inventory.MaxUnreadableFiles)
+	}
+}
+
+// Syft lists files without a usable package as unknown too.
+func TestReadableFilesReportNothing(t *testing.T) {
+	code, out := catalogDir(t, map[string]string{
+		"etc/os-release":        alpineRelease,
+		"lib/apk/db/installed":  apkInstalled,
+		"app/package-lock.json": lockfile,
+		"app/data.tar.gz":       "not cataloged",
+		"py/requirements.txt":   "flake8\n",
+		"php/composer.lock":     `{"packages":[],"packages-dev":[]}`,
+	})
+	if code != inventory.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	if doc := readDoc(t, out); doc.UnreadableCount != 0 || len(doc.Packages) != 3 {
+		t.Fatalf("unreadable %q, packages %#v", doc.UnreadableFiles, doc.Packages)
+	}
+}
+
+func TestDamagedOSPackageDBFails(t *testing.T) {
+	entry := "Package: netbase\nStatus: install ok installed\nArchitecture: all\nVersion: 6.4\n"
+	cases := map[string]map[string]string{
+		// Both keep at least one package, so "no OS packages" does not catch them.
+		"apk": {"etc/os-release": alpineRelease, "lib/apk/db/installed": "P:musl\nV:1.2.5-r0\n\nP:busybox\nBROKENLINE\n"},
+		"distroless dpkg": {
+			"etc/os-release": debianRelease, "var/lib/dpkg/status.d/netbase": entry,
+			"var/lib/dpkg/status.d/tzdata": " no key before this line\n",
+		},
+		"rpm": {"etc/os-release": "ID=fedora\nVERSION_ID=42\n", "usr/lib/sysimage/rpm/rpmdb.sqlite": "not a database"},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			if code, _ := catalogDir(t, files); code != inventory.ExitError {
+				t.Fatalf("exit %d, want %d", code, inventory.ExitError)
+			}
+		})
+	}
+}
+
+// Distroless images keep "<package>.md5sums" next to the entries; Syft cannot
+// read those as packages. That must not fail the scan of every such image.
+func TestDistrolessChecksumsAreIgnored(t *testing.T) {
+	code, out := catalogDir(t, map[string]string{
+		"etc/os-release":                        debianRelease,
+		"var/lib/dpkg/status.d/netbase":         "Package: netbase\nStatus: install ok installed\nArchitecture: all\nVersion: 6.4\n",
+		"var/lib/dpkg/status.d/netbase.md5sums": "d41d8cd98f00b204e9800998ecf8427e  etc/protocols\n",
+	})
+	if code != inventory.ExitOK {
+		t.Fatalf("exit %d, want ok", code)
+	}
+	if doc := readDoc(t, out); doc.UnreadableCount != 0 || len(doc.Packages) != 1 {
+		t.Fatalf("unreadable %q, packages %#v", doc.UnreadableFiles, doc.Packages)
+	}
+}
+
+// A package database deeper in the tree is not the image's own.
+func TestNestedPackageDBIsReportedOnly(t *testing.T) {
+	code, out := catalogDir(t, map[string]string{
+		"etc/os-release":                  alpineRelease,
+		"lib/apk/db/installed":            apkInstalled,
+		"srv/chroot/lib/apk/db/installed": "P:zlib\nBROKENLINE\n",
+	})
+	if code != inventory.ExitOK {
+		t.Fatalf("exit %d, want ok", code)
+	}
+	if doc := readDoc(t, out); !slices.Equal(doc.UnreadableFiles, []string{"/srv/chroot/lib/apk/db/installed"}) {
+		t.Fatalf("unreadable %q", doc.UnreadableFiles)
+	}
 }
