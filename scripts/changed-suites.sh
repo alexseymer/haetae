@@ -33,8 +33,9 @@ match_path() {
     test/alerts/*|internal/alerts/*|internal/chat/*|internal/briefing/*) mark test-alerts ;;
   esac
   # The store and the gateway carry scan state; the scan code itself is the S8 path.
+  # go.mod and go.sum pin Grype and Syft, whose updates can change what a scan finds.
   case "$f" in
-    test/security/*|internal/vuln/*|internal/inventory/*|internal/updates/*|internal/store/*|internal/gateway/*|internal/agent/scan/*|internal/agent/imagecheck/*|internal/agent/conntrack/*|cmd/haetae-inventory/*) mark test-security ;;
+    test/security/*|internal/vuln/*|internal/inventory/*|internal/updates/*|internal/store/*|internal/gateway/*|internal/agent/scan/*|internal/agent/imagecheck/*|internal/agent/conntrack/*|cmd/haetae-inventory/*|go.mod|go.sum) mark test-security ;;
   esac
   case "$f" in
     test/operator/*|internal/operator/*|internal/redact/*|internal/dailydigest/*) mark test-operator ;;
