@@ -112,7 +112,7 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
 	res := fromSBOM(doc, src)
-	res.Unreadable = unreadableFiles(doc, func(p string) bool { return hasEntries(src, p) })
+	res.Unreadable = unreadableFiles(doc, func(p string) bool { return lockfileDamaged(src, p) })
 	if err := checkOSPackageDB(res.Unreadable); err != nil {
 		return nil, err
 	}
@@ -151,12 +151,12 @@ func osPkgType(ids ...string) string {
 }
 
 // unreadableFiles returns the sorted paths Syft reported a read error for.
-// hasEntries is asked about files whose parser cannot tell damage from "empty".
-func unreadableFiles(doc *sbom.SBOM, hasEntries func(path string) bool) []string {
+// damaged is asked about lockfiles whose parser cannot tell damage from "empty".
+func unreadableFiles(doc *sbom.SBOM, damaged func(path string) bool) []string {
 	var out []string
 	for c, reasons := range doc.Artifacts.Unknowns {
 		p := "/" + strings.TrimLeft(c.RealPath, "/")
-		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r, hasEntries) }) {
+		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r, damaged) }) {
 			out = append(out, p)
 		}
 	}
@@ -168,7 +168,7 @@ func unreadableFiles(doc *sbom.SBOM, hasEntries func(path string) bool) []string
 // holds nothing to match: Syft lists both. Without this, most images with npm
 // inside would carry a note about a harmless file. A reason we do not know
 // counts as a read error, so a new wording in Syft shows too much, not too little.
-func isReadError(p, reason string, hasEntries func(path string) bool) bool {
+func isReadError(p, reason string, damaged func(path string) bool) bool {
 	_, text, ok := strings.Cut(reason, ": ") // "<cataloger>: <text>"
 	if !ok {
 		return true
@@ -176,16 +176,17 @@ func isReadError(p, reason string, hasEntries func(path string) bool) bool {
 	switch {
 	case text == "unable to determine packages": // no package in the file
 		// An entry of the OS package database is never empty. Distroless images
-		// keep checksums next to the entries, and those are no entries.
+		// keep other files of a package next to its entry.
 		if isOSPackageDB(p) {
-			return !strings.HasSuffix(p, ".md5sums")
+			switch path.Ext(p) {
+			case ".md5sums", ".list", ".conffiles":
+				return false
+			}
+			return true
 		}
 		// These two parsers skip lines they do not understand. The others
 		// (JSON, TOML, YAML) report damage with a reason of its own.
-		if b := path.Base(p); b == "yarn.lock" || b == "Gemfile.lock" {
-			return hasEntries(p)
-		}
-		return false
+		return lockfileEndMarks[path.Base(p)] != nil && damaged(p)
 	case text == "no package identified in archive":
 		return false
 	case strings.HasPrefix(text, "unable to determine package version in requirements.txt line"): // not pinned
@@ -196,12 +197,23 @@ func isReadError(p, reason string, hasEntries func(path string) bool) bool {
 	return true
 }
 
-// maxLockfileBytes bounds how much of a lockfile hasEntries looks at.
+// lockfileEndMarks lists the lockfiles whose parser skips lines it does not
+// understand, with the lines that prove a file without packages is complete.
+var lockfileEndMarks = map[string][]string{
+	"yarn.lock":         {"__metadata:"}, // version 2+, parsed as YAML
+	"Gemfile.lock":      gemfileEndMarks,
+	"Gemfile.next.lock": gemfileEndMarks,
+}
+
+// Bundler writes these sections after the gems.
+var gemfileEndMarks = []string{"PLATFORMS", "DEPENDENCIES"}
+
+// maxLockfileBytes bounds how much of a lockfile lockfileDamaged looks at.
 const maxLockfileBytes = 64 << 10
 
-// hasEntries reports whether a file has a line that is neither blank nor a
-// comment. A file that cannot be opened counts as having entries.
-func hasEntries(src source.Source, p string) bool {
+// lockfileDamaged reports whether a lockfile that gave no package has content
+// but no end mark. A file that cannot be opened counts as damaged.
+func lockfileDamaged(src source.Source, p string) bool {
 	resolver, err := src.FileResolver(source.SquashedScope)
 	if err != nil {
 		return true
@@ -219,12 +231,17 @@ func hasEntries(src source.Source, p string) bool {
 	if err != nil {
 		return true
 	}
+	content := false
 	for line := range strings.Lines(string(raw)) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
-			return true
+		line = strings.TrimRight(line, " \t\r\n")
+		if slices.Contains(lockfileEndMarks[path.Base(p)], line) {
+			return false
+		}
+		if line != "" && !strings.HasPrefix(line, "#") {
+			content = true
 		}
 	}
-	return false
+	return content
 }
 
 // osPackageDBs are the package databases of the image's own OS. The same files
