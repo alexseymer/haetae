@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -111,7 +112,7 @@ func Catalog(ctx context.Context, kind SourceKind, input, dockerSocket, tempDir 
 		return nil, fmt.Errorf("catalog: %w", err)
 	}
 	res := fromSBOM(doc, src)
-	res.Unreadable = unreadableFiles(doc)
+	res.Unreadable = unreadableFiles(doc, func(p string) bool { return hasEntries(src, p) })
 	if err := checkOSPackageDB(res.Unreadable); err != nil {
 		return nil, err
 	}
@@ -150,11 +151,12 @@ func osPkgType(ids ...string) string {
 }
 
 // unreadableFiles returns the sorted paths Syft reported a read error for.
-func unreadableFiles(doc *sbom.SBOM) []string {
+// hasEntries is asked about files whose parser cannot tell damage from "empty".
+func unreadableFiles(doc *sbom.SBOM, hasEntries func(path string) bool) []string {
 	var out []string
 	for c, reasons := range doc.Artifacts.Unknowns {
 		p := "/" + strings.TrimLeft(c.RealPath, "/")
-		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r) }) {
+		if slices.ContainsFunc(reasons, func(r string) bool { return isReadError(p, r, hasEntries) }) {
 			out = append(out, p)
 		}
 	}
@@ -166,7 +168,7 @@ func unreadableFiles(doc *sbom.SBOM) []string {
 // holds nothing to match: Syft lists both. Without this, most images with npm
 // inside would carry a note about a harmless file. A reason we do not know
 // counts as a read error, so a new wording in Syft shows too much, not too little.
-func isReadError(p, reason string) bool {
+func isReadError(p, reason string, hasEntries func(path string) bool) bool {
 	_, text, ok := strings.Cut(reason, ": ") // "<cataloger>: <text>"
 	if !ok {
 		return true
@@ -175,13 +177,54 @@ func isReadError(p, reason string) bool {
 	case text == "unable to determine packages": // no package in the file
 		// An entry of the OS package database is never empty. Distroless images
 		// keep checksums next to the entries, and those are no entries.
-		return isOSPackageDB(p) && !strings.HasSuffix(p, ".md5sums")
+		if isOSPackageDB(p) {
+			return !strings.HasSuffix(p, ".md5sums")
+		}
+		// These two parsers skip lines they do not understand. The others
+		// (JSON, TOML, YAML) report damage with a reason of its own.
+		if b := path.Base(p); b == "yarn.lock" || b == "Gemfile.lock" {
+			return hasEntries(p)
+		}
+		return false
 	case text == "no package identified in archive":
 		return false
 	case strings.HasPrefix(text, "unable to determine package version in requirements.txt line"): // not pinned
 		return false
+	case strings.HasPrefix(text, "unable to parse listing of installed files for RPM DB entry"):
+		return false // the files of a package, not the package
 	}
 	return true
+}
+
+// maxLockfileBytes bounds how much of a lockfile hasEntries looks at.
+const maxLockfileBytes = 64 << 10
+
+// hasEntries reports whether a file has a line that is neither blank nor a
+// comment. A file that cannot be opened counts as having entries.
+func hasEntries(src source.Source, p string) bool {
+	resolver, err := src.FileResolver(source.SquashedScope)
+	if err != nil {
+		return true
+	}
+	locs, err := resolver.FilesByPath(p)
+	if err != nil || len(locs) == 0 {
+		return true
+	}
+	r, err := resolver.FileContentsByLocation(locs[0])
+	if err != nil {
+		return true
+	}
+	defer r.Close() //nolint:errcheck // read only
+	raw, err := io.ReadAll(io.LimitReader(r, maxLockfileBytes))
+	if err != nil {
+		return true
+	}
+	for line := range strings.Lines(string(raw)) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			return true
+		}
+	}
+	return false
 }
 
 // osPackageDBs are the package databases of the image's own OS. The same files
@@ -191,6 +234,8 @@ var osPackageDBs = []string{
 	"/usr/lib/apk/db/installed",
 	"/var/lib/dpkg/status",
 	"/var/lib/dpkg/status.d/*",
+	"/usr/lib/dpkg/status",
+	"/usr/lib/dpkg/status.d/*",
 	"/var/lib/rpm/Packages",
 	"/var/lib/rpm/Packages.db",
 	"/var/lib/rpm/rpmdb.sqlite",
@@ -200,6 +245,7 @@ var osPackageDBs = []string{
 	"/usr/lib/sysimage/rpm/Packages",
 	"/usr/lib/sysimage/rpm/Packages.db",
 	"/usr/lib/sysimage/rpm/rpmdb.sqlite",
+	"/var/lib/rpmmanifest/container-manifest-2", // distroless Azure Linux
 }
 
 func isOSPackageDB(p string) bool {

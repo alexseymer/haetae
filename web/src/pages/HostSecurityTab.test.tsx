@@ -308,6 +308,17 @@ describe("HostSecurityTab", () => {
     expect(screen.queryByText(/^critical 0$/)).not.toBeInTheDocument();
   });
 
+  it("shows unreadable files while the match is pending", async () => {
+    renderTab(
+      admin,
+      stubFetch(
+        payload({ scanStatus: "ok", matchStatus: "pending", unreadableCount: 2, unreadableFiles: ["/a", "/b"] }),
+      ) as unknown as typeof fetch,
+    );
+    expect(await screen.findByText("Matching pending")).toBeInTheDocument();
+    expect(screen.getByText("/a")).toBeInTheDocument();
+  });
+
   it("shows degraded conntrack banner with reason", async () => {
     renderTab(
       admin,

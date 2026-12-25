@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,6 +293,41 @@ func TestVulnerabilitiesNoneVsOK(t *testing.T) {
 	if sec["scanFailed"] == true {
 		t.Fatal("should not be scanFailed")
 	}
+}
+
+func TestVulnerabilitiesIncompleteScan(t *testing.T) {
+	f := newSecurityFixture(t, true)
+	if _, err := f.e.st.SaveSbom(context.Background(), f.org.ID, store.SaveSbomInput{
+		HostID: f.host.ID, ContainerID: "ctr1", Image: "nginx:1", ImageID: "sha256:part",
+		Trigger: "start", Packages: []store.SbomPackage{{Name: "openssl", Version: "1.0", Type: "deb"}},
+		UnreadableCount: 3, UnreadableFiles: []string{"/app/a.jar", "/app/yarn.lock"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Containers []struct {
+			ContainerID string `json:"containerId"`
+			Scan        struct {
+				Status          string   `json:"status"`
+				UnreadableCount int      `json:"unreadableCount"`
+				UnreadableFiles []string `json:"unreadableFiles"`
+			} `json:"scan"`
+		} `json:"containers"`
+	}
+	if s := f.member.get("/api/hosts/"+f.host.ID.String()+"/vulnerabilities", &resp); s != http.StatusOK {
+		t.Fatalf("vulns: %d", s)
+	}
+	for _, c := range resp.Containers {
+		if c.ContainerID != "ctr1" {
+			continue
+		}
+		if c.Scan.Status != "ok" || c.Scan.UnreadableCount != 3 ||
+			strings.Join(c.Scan.UnreadableFiles, " ") != "/app/a.jar /app/yarn.lock" {
+			t.Fatalf("scan=%+v", c.Scan)
+		}
+		return
+	}
+	t.Fatal("ctr1 missing")
 }
 
 func TestForceScanAdminCSRFRateLimit(t *testing.T) {

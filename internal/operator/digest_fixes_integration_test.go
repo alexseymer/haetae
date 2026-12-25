@@ -78,6 +78,9 @@ func TestSecurityDigestUnreadableFilesLine(t *testing.T) {
 		if strings.Contains(s.Text, "could not read every file: vulnerabilities can be missing") {
 			found = true
 		}
+		if strings.Contains(s.Text, "No open critical or high vulnerabilities") {
+			t.Errorf("an incomplete scan is counted as clean: %q", s.Text)
+		}
 	}
 	if !found {
 		t.Fatalf("unreadable-files line missing from %+v", d.Statements)

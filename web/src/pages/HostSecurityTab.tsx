@@ -577,7 +577,7 @@ function VulnCard({
       <p className={failed ? "app-error" : "muted"} role="status" style={{ margin: 0 }}>
         {statusLine}
       </p>
-      {showCounts && unreadableCount > 0 ? (
+      {c.scan.status === "ok" && unreadableCount > 0 ? (
         <div className="warning-banner" role="status">
           <p style={{ margin: 0 }}>{unreadableFilesSentence(unreadableCount)}</p>
           <details>

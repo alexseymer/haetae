@@ -251,10 +251,12 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 	for _, v := range health {
 		switch healthKind(v) {
 		case "ok":
-			okScans++
+			// An incomplete scan is no proof that nothing is open.
 			if v.UnreadableCount > 0 {
 				hh := ensureHost(v)
 				hh.unreadable = append(hh.unreadable, v)
+			} else {
+				okScans++
 			}
 			continue
 		}
@@ -335,7 +337,7 @@ func (s *Service) securityDigestInput(ctx context.Context, orgID uuid.UUID, scop
 		data: map[string]any{
 			"critical_open": critTotal, "high_open": hiTotal, "new_since_last_digest": newTotal,
 			"since": since.Format(time.RFC3339), "containers_running": len(health),
-			"containers_scanned_ok": okScans, "containers_scan_failed": failedTotal,
+			"containers_scanned_ok": okScans, "containers_scan_incomplete": unreadableTotal, "containers_scan_failed": failedTotal,
 			"containers_scan_problem": problemTotal, "groups_total": groupsTotal,
 			"accepted_findings": acceptedTotal,
 		},
